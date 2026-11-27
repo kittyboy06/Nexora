@@ -63,16 +63,23 @@ public class NexoraApiClient : INexoraApiClient
         return (await response.Content.ReadFromJsonAsync<HealthResponse>(JsonOptions, cancellationToken))!;
     }
 
-    public async Task<OllamaStatusResponse> GetOllamaStatusAsync(CancellationToken cancellationToken = default)
+    public async Task<LocalModelStatusResponse> GetModelsStatusAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _httpClient.GetAsync("/api/ollama/status", cancellationToken);
+        var response = await _httpClient.GetAsync("/api/models/status", cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<OllamaStatusResponse>(JsonOptions, cancellationToken))!;
+        return (await response.Content.ReadFromJsonAsync<LocalModelStatusResponse>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ModelListResponseDto> ListLocalModelsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync("/api/models", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ModelListResponseDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _httpClient.GetAsync("/api/ollama/active-model", cancellationToken);
+        var response = await _httpClient.GetAsync("/api/models/active", cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         var body = await response.Content.ReadFromJsonAsync<SetActiveModelResponse>(JsonOptions, cancellationToken);
         return body?.ActiveModel ?? string.Empty;
@@ -81,14 +88,60 @@ public class NexoraApiClient : INexoraApiClient
     public async Task<bool> SetActiveModelAsync(string modelName, CancellationToken cancellationToken = default)
     {
         var request = new SetActiveModelRequest(modelName);
-        var response = await _httpClient.PostAsJsonAsync("/api/ollama/active-model", request, JsonOptions, cancellationToken);
+        var response = await _httpClient.PostAsJsonAsync("/api/models/active", request, JsonOptions, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         return response.IsSuccessStatusCode;
     }
 
+    public async Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.DeleteAsync($"/api/models/item?model={Uri.EscapeDataString(modelName)}", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
+    public async Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, CancellationToken cancellationToken = default)
+    {
+        var request = new SetModelsDirectoryRequest(modelsDir);
+        var response = await _httpClient.PostAsJsonAsync("/api/models/directory", request, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<SetModelsDirectoryResponse>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/models/hf/files?repo_id={Uri.EscapeDataString(repoId)}&revision={Uri.EscapeDataString(revision)}";
+        var response = await _httpClient.GetAsync(url, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<HuggingFaceRepoFilesResponseDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ModelDownloadJobDto> StartModelDownloadAsync(string repoId, string filename, string revision = "main", CancellationToken cancellationToken = default)
+    {
+        var request = new ModelDownloadRequestDto(repoId, filename, revision);
+        var response = await _httpClient.PostAsJsonAsync("/api/models/download", request, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ModelDownloadJobDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<IReadOnlyList<ModelDownloadJobDto>> ListModelDownloadsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync("/api/models/downloads", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<List<ModelDownloadJobDto>>(JsonOptions, cancellationToken)
+            ?? new List<ModelDownloadJobDto>();
+    }
+
+    public async Task<ModelDownloadJobDto> CancelModelDownloadAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.PostAsync($"/api/models/downloads/{Uri.EscapeDataString(jobId)}/cancel", null, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ModelDownloadJobDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<ModelProfileListResponse> GetModelProfilesAsync(bool refresh = false, CancellationToken cancellationToken = default)
     {
-        var url = refresh ? "/api/ollama/profiles?refresh=true" : "/api/ollama/profiles";
+        var url = refresh ? "/api/models/profiles?refresh=true" : "/api/models/profiles";
         var response = await _httpClient.GetAsync(url, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ModelProfileListResponse>(JsonOptions, cancellationToken))!;

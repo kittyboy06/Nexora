@@ -7,7 +7,7 @@ from backend.app.core.guard import InferenceGuard
 from backend.app.core.json_utils import extract_json_object
 from backend.app.models.agent import AgentTask, PlanStep, StepResult, ToolCall
 from backend.app.models.chat import ChatMessage, ChatRequest
-from backend.app.services.ollama_service import OllamaService
+from backend.app.services.model_provider import ModelProvider
 from backend.app.tools.registry import ToolRegistry
 
 logger = logging.getLogger("nexora.result_evaluator")
@@ -44,15 +44,15 @@ Respond with valid JSON adhering to this schema:
 
 
 class ResultEvaluator:
-    """Evaluates failed tool execution logs and queries LLM for recovery suggestions."""
+    """Evaluates failed tool execution logs and queries local model for recovery suggestions."""
 
     def __init__(
         self,
-        ollama_service: OllamaService,
+        model_service: ModelProvider,
         registry: ToolRegistry,
         guard: InferenceGuard,
     ):
-        self.ollama = ollama_service
+        self.model_service = model_service
         self.registry = registry
         self.guard = guard
 
@@ -79,7 +79,7 @@ class ResultEvaluator:
 
         try:
             async with self.guard.acquire():
-                resp = await self.ollama.generate_chat(
+                resp = await self.model_service.generate_chat(
                     ChatRequest(messages=messages, temperature=0.1)
                 )
 

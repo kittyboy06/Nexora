@@ -1,7 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,9 +11,11 @@ from backend.app.api.routes.agent import router as agent_router
 from backend.app.api.routes.chat import router as chat_router
 from backend.app.api.routes.conversation import router as conversation_router
 from backend.app.api.routes.health import router as health_router
-from backend.app.api.routes.ollama import router as ollama_router
+from backend.app.api.routes.models import router as models_router
 from backend.app.conversation.intent_classifier import IntentClassifier
 from backend.app.services.conversation_service import ConversationService
+from backend.app.services.hf_downloader import HuggingFaceDownloader
+from backend.app.services.local_model_service import LocalModelService
 from backend.app.skills.router import router as skills_router
 from backend.app.skills.manager import SkillManager
 from backend.app.skills.discovery import GitHubDiscoveryService
@@ -65,7 +66,6 @@ from backend.app.permissions.manager import PermissionManager
 from backend.app.services.app_service import AppService
 from backend.app.services.filesystem_service import FilesystemService
 from backend.app.services.model_registry import ModelProfileRegistry
-from backend.app.services.ollama_service import OllamaService
 from backend.app.services.terminal_service import TerminalService
 from backend.app.tools.filesystem import register_filesystem_tools
 from backend.app.tools.registry import ToolRegistry
@@ -77,22 +77,12 @@ logger = logging.getLogger("nexora.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan managing logger, HTTP client, and concurrency guard."""
+    """Application lifespan managing logger, local GGUF runtime, and concurrency guard."""
     settings = get_settings()
     setup_logging(settings)
     logger.info("Starting %s v%s in %s mode", settings.APP_NAME, settings.APP_VERSION, settings.APP_ENV)
 
-    # Initialize shared AsyncClient
-    client = httpx.AsyncClient(
-        base_url=settings.OLLAMA_BASE_URL,
-        timeout=httpx.Timeout(
-            timeout=settings.OLLAMA_INFERENCE_TIMEOUT_SECONDS,
-            connect=settings.OLLAMA_CONNECT_TIMEOUT_SECONDS,
-        ),
-    )
-    app.state.http_client = client
-
-    # Initialize GPU inference concurrency guard
+    # Initialize inference concurrency guard
     guard = InferenceGuard(
         limit=settings.INFERENCE_CONCURRENCY_LIMIT,
         timeout=settings.INFERENCE_SEMAPHORE_TIMEOUT_SECONDS,
@@ -160,13 +150,13 @@ async def lifespan(app: FastAPI):
     )
     app.state.desktop_service = desktop_service
 
-    ollama_service = OllamaService(client=client, settings=settings)
-    app.state.ollama_service = ollama_service
+    local_model_service = LocalModelService(settings=settings)
+    app.state.local_model_service = local_model_service
     plan_validator = PlanValidator(registry=tool_registry, settings=settings)
     model_profile_registry = ModelProfileRegistry(settings)
     app.state.model_profile_registry = model_profile_registry
     planner = Planner(
-        ollama_service=ollama_service,
+        model_service=local_model_service,
         validator=plan_validator,
         registry=tool_registry,
         settings=settings,
@@ -182,7 +172,7 @@ async def lifespan(app: FastAPI):
         settings=settings,
     )
     evaluator = ResultEvaluator(
-        ollama_service=ollama_service,
+        model_service=local_model_service,
         registry=tool_registry,
         guard=guard,
     )
@@ -206,6 +196,14 @@ async def lifespan(app: FastAPI):
     app.state.mcp_vault = mcp_vault
     app.state.mcp_registry = mcp_registry
     app.state.mcp_session_pool = mcp_session_pool
+
+    # Initialize Hugging Face GGUF Downloader
+    hf_downloader = HuggingFaceDownloader(
+        settings=settings,
+        models_dir_provider=lambda: local_model_service.models_dir,
+        token_provider=lambda: mcp_vault.get_secret("hf_token"),
+    )
+    app.state.hf_downloader = hf_downloader
 
     # Initialize Phase 9 Browser and Internet Research Service
     research_evidence_store = ResearchEvidenceStore(settings.get_research_data_dir())
@@ -276,10 +274,10 @@ async def lifespan(app: FastAPI):
     app.state.quarantine_pruner = quarantine_pruner
 
     # Phase 15 Chat-First Conversation Service
-    intent_classifier = IntentClassifier(ollama=ollama_service, guard=guard)
+    intent_classifier = IntentClassifier(model_service=local_model_service, guard=guard)
     conversation_service = ConversationService(
         settings=settings,
-        ollama=ollama_service,
+        model_service=local_model_service,
         guard=guard,
         intent_classifier=intent_classifier,
         task_manager=task_manager,
@@ -295,7 +293,7 @@ async def lifespan(app: FastAPI):
     await quarantine_pruner.stop_background_sweep()
     await mcp_session_pool.disconnect_all()
     await scheduler_service.stop()
-    await client.aclose()
+    await local_model_service.unload_model()
     logger.info("Application shutdown complete.")
 
 
@@ -370,7 +368,7 @@ def create_app() -> FastAPI:
 
     # Register API Routers
     app.include_router(health_router, prefix="/api")
-    app.include_router(ollama_router, prefix="/api")
+    app.include_router(models_router, prefix="/api")
     app.include_router(chat_router, prefix="/api")
     app.include_router(conversation_router, prefix="/api")
     app.include_router(agent_router, prefix="/api")

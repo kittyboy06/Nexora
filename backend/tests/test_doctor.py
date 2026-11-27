@@ -1,13 +1,11 @@
 """Unit tests for the NEXORA Pre-Flight Diagnostics Doctor."""
 
-import io
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 import pytest
 
 from backend.app.cli.doctor import (
     check_dotnet_environment,
-    check_ollama_service,
+    check_local_model_runtime,
     check_python_environment,
     check_storage_and_wal,
     check_windows_capabilities,
@@ -24,32 +22,26 @@ def test_check_python_environment():
 
 def test_check_dotnet_environment():
     res = check_dotnet_environment()
-    # On this machine, dotnet.exe is present in LocalAppData
     assert res.status in ("PASS", "WARN")
     if res.status == "PASS":
         assert "version" in res.details
         assert "path" in res.details
 
 
-def test_check_ollama_service_unreachable():
-    # Test against closed port
-    res = check_ollama_service(base_url="http://127.0.0.1:54321")
+def test_check_local_model_runtime_empty_dir(tmp_path: Path):
+    res = check_local_model_runtime(models_dir=tmp_path / "models")
     assert res.status == "WARN"
-    assert "unreachable" in res.message
+    assert res.details["model_count"] == 0
 
 
-def test_check_ollama_service_mock_models():
-    mock_response = io.BytesIO(b'{"models": [{"name": "qwen2.5:7b"}, {"name": "llama3.2"}]}')
-    mock_cm = MagicMock()
-    mock_cm.status = 200
-    mock_cm.read.return_value = mock_response.getvalue()
-    mock_cm.__enter__.return_value = mock_cm
-
-    with patch("urllib.request.urlopen", return_value=mock_cm):
-        res = check_ollama_service("http://localhost:11434")
-        assert res.status == "PASS"
-        assert res.details["model_count"] == 2
-        assert "qwen2.5:7b" in res.details["models"]
+def test_check_local_model_runtime_with_gguf(tmp_path: Path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "tiny-q4_k_m.gguf").write_bytes(b"GGUF\x03\x00\x00\x00\x00\x00\x00\x00")
+    res = check_local_model_runtime(models_dir=models_dir)
+    assert res.status == "PASS"
+    assert res.details["model_count"] == 1
+    assert "tiny-q4_k_m.gguf" in res.details["models"]
 
 
 def test_check_windows_capabilities():
@@ -64,7 +56,6 @@ def test_check_storage_and_wal(tmp_path: Path):
     res = check_storage_and_wal(base_dir=tmp_path)
     assert res.status == "PASS"
     assert "all data directories writable" in res.message
-    # Probe file should be cleaned up
     assert not (tmp_path / "data" / "test_wal_probe.db").exists()
 
 

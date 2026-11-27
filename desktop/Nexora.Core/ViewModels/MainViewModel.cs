@@ -17,10 +17,16 @@ public partial class MainViewModel : ObservableObject
     private bool _isBackendOnline;
 
     [ObservableProperty]
-    private bool _isOllamaOnline;
+    private bool _isModelEngineReady;
+
+    [ObservableProperty]
+    private bool _isModelAvailable;
 
     [ObservableProperty]
     private bool _isChatViewVisible = true;
+
+    [ObservableProperty]
+    private bool _isModelsViewVisible;
 
     [ObservableProperty]
     private bool _isTasksViewVisible;
@@ -87,6 +93,7 @@ public partial class MainViewModel : ObservableObject
     public MemoryViewModel Memory { get; }
     public DesktopVisionViewModel DesktopVision { get; }
     public SchedulerViewModel Scheduler { get; }
+    public ModelsViewModel Models { get; }
 
     public ObservableCollection<AgentTask> RecentTasks { get; } = new();
 
@@ -102,7 +109,8 @@ public partial class MainViewModel : ObservableObject
         GeneratedToolsViewModel? generatedTools = null,
         MemoryViewModel? memory = null,
         DesktopVisionViewModel? desktopVision = null,
-        SchedulerViewModel? scheduler = null)
+        SchedulerViewModel? scheduler = null,
+        ModelsViewModel? models = null)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
         _supervisor = supervisor ?? throw new ArgumentNullException(nameof(supervisor));
@@ -116,113 +124,87 @@ public partial class MainViewModel : ObservableObject
         Memory = memory ?? new MemoryViewModel(_apiClient);
         DesktopVision = desktopVision ?? new DesktopVisionViewModel(_apiClient);
         Scheduler = scheduler ?? new SchedulerViewModel(_apiClient);
+        Models = models ?? new ModelsViewModel(_apiClient);
 
         Composer.TaskCreated += OnTaskCreated;
         ApprovalDialog.DecisionCompleted += OnApprovalDecided;
         Chat.WorkItemNavigationRequested += OnWorkItemNavigationRequested;
+        Models.InventoryChanged += async () => await RefreshStatusAsync();
+    }
+
+    private void HideAllViews()
+    {
+        IsChatViewVisible = false;
+        IsTasksViewVisible = false;
+        IsSkillsViewVisible = false;
+        IsMcpViewVisible = false;
+        IsGeneratedToolsViewVisible = false;
+        IsMemoryViewVisible = false;
+        IsDesktopVisionViewVisible = false;
+        IsSchedulerViewVisible = false;
+        IsModelsViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowChatView()
     {
+        HideAllViews();
         IsChatViewVisible = true;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
+    }
+
+    [RelayCommand]
+    public void ShowModelsView()
+    {
+        HideAllViews();
+        IsModelsViewVisible = true;
     }
 
     [RelayCommand]
     public void ShowTasksView()
     {
-        IsChatViewVisible = false;
+        HideAllViews();
         IsTasksViewVisible = true;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowSkillsView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
+        HideAllViews();
         IsSkillsViewVisible = true;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowMcpView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
+        HideAllViews();
         IsMcpViewVisible = true;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowGeneratedToolsView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
+        HideAllViews();
         IsGeneratedToolsViewVisible = true;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowMemoryView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
+        HideAllViews();
         IsMemoryViewVisible = true;
-        IsDesktopVisionViewVisible = false;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowDesktopVisionView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
+        HideAllViews();
         IsDesktopVisionViewVisible = true;
-        IsSchedulerViewVisible = false;
     }
 
     [RelayCommand]
     public void ShowSchedulerView()
     {
-        IsChatViewVisible = false;
-        IsTasksViewVisible = false;
-        IsSkillsViewVisible = false;
-        IsMcpViewVisible = false;
-        IsGeneratedToolsViewVisible = false;
-        IsMemoryViewVisible = false;
-        IsDesktopVisionViewVisible = false;
+        HideAllViews();
         IsSchedulerViewVisible = true;
     }
 
@@ -234,8 +216,9 @@ public partial class MainViewModel : ObservableObject
             IsBackendOnline = await _supervisor.EnsureBackendRunningAsync(repoRoot);
             if (IsBackendOnline)
             {
-                StatusMessage = "Backend connected. Checking Ollama...";
+                StatusMessage = "Backend connected. Scanning local GGUF models...";
                 await RefreshStatusAsync();
+                await Models.LoadLocalModelsAsync();
                 await Chat.LoadConversationsAsync();
                 await Composer.LoadProfilesAsync();
                 await LoadRecentTasksAsync();
@@ -245,7 +228,7 @@ public partial class MainViewModel : ObservableObject
                 await GeneratedTools.LoadAllAsync();
                 await Memory.LoadAllAsync();
                 await Scheduler.LoadSchedulesAsync();
-                StatusMessage = "Ready";
+                StatusMessage = IsModelAvailable ? "Ready" : "No local model installed";
             }
             else
             {
@@ -266,14 +249,19 @@ public partial class MainViewModel : ObservableObject
             var health = await _apiClient.GetHealthAsync();
             IsBackendOnline = health.Status == "ok";
 
-            var ollama = await _apiClient.GetOllamaStatusAsync();
-            IsOllamaOnline = ollama.Reachable;
-            ActiveModel = !string.IsNullOrWhiteSpace(ollama.ConfiguredModel) ? ollama.ConfiguredModel : "auto";
+            var modelStatus = await _apiClient.GetModelsStatusAsync();
+            IsModelEngineReady = modelStatus.Ready;
+            IsModelAvailable = modelStatus.ModelAvailable;
+            ActiveModel = !string.IsNullOrWhiteSpace(modelStatus.ActiveModel) ? modelStatus.ActiveModel : "None";
+            Models.ModelsDir = modelStatus.ModelsDir;
+            Models.ActiveModel = ActiveModel;
+            Models.AccelBackend = modelStatus.AccelBackend;
+            StatusMessage = IsModelAvailable ? "Ready" : "No local model installed";
 
             InstalledModels.Clear();
-            if (ollama.InstalledModels != null)
+            if (modelStatus.InstalledModels != null)
             {
-                foreach (var model in ollama.InstalledModels)
+                foreach (var model in modelStatus.InstalledModels)
                 {
                     InstalledModels.Add(model);
                 }
@@ -303,7 +291,8 @@ public partial class MainViewModel : ObservableObject
         {
             StatusMessage = "Backend unreachable.";
             IsBackendOnline = false;
-            IsOllamaOnline = false;
+            IsModelEngineReady = false;
+            IsModelAvailable = false;
         }
     }
 

@@ -1,0 +1,77 @@
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Moq;
+using Nexora.Desktop.Models;
+using Nexora.Desktop.Services;
+using Nexora.Desktop.ViewModels;
+using Xunit;
+
+namespace Nexora.Desktop.Tests;
+
+public class ModelsViewModelTests
+{
+    [Fact]
+    public async Task LoadLocalModelsAsync_PopulatesInventoryAndDir()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        mockClient.Setup(c => c.ListLocalModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelListResponseDto(
+                Models: new List<LocalModelItemDto>
+                {
+                    new("qwen/qwen2.5-3b-q4_k_m.gguf", "qwen2.5-3b-q4_k_m.gguf", "C:\\models\\qwen2.5-3b-q4_k_m.gguf", 2000000000, Quantization: "Q4_K_M")
+                },
+                Count: 1,
+                ModelsDir: "C:\\models"
+            ));
+
+        var vm = new ModelsViewModel(mockClient.Object);
+        await vm.LoadLocalModelsAsync();
+
+        Assert.Equal("C:\\models", vm.ModelsDir);
+        var model = Assert.Single(vm.LocalModels);
+        Assert.Equal("Q4_K_M", model.Quantization);
+    }
+
+    [Fact]
+    public async Task BrowseAndDownloadHfRepo_StartsJobAndTracksQueue()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        var fileEntry = new HuggingFaceFileEntryDto("model-Q4_K_M.gguf", 123456, "abc", "Q4_K_M", new List<string> { "model-Q4_K_M.gguf" });
+        mockClient.Setup(c => c.ListHuggingFaceFilesAsync("Qwen/Test-GGUF", "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HuggingFaceRepoFilesResponseDto("Qwen/Test-GGUF", "main", new List<HuggingFaceFileEntryDto> { fileEntry }));
+        mockClient.Setup(c => c.StartModelDownloadAsync("Qwen/Test-GGUF", "model-Q4_K_M.gguf", "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelDownloadJobDto("dl_1", "Qwen/Test-GGUF", "model-Q4_K_M.gguf", "main", "queued", 0, 123456, 0.0));
+
+        var vm = new ModelsViewModel(mockClient.Object)
+        {
+            HfRepoId = "Qwen/Test-GGUF"
+        };
+
+        await vm.BrowseHuggingFaceRepoAsync();
+        Assert.Single(vm.HfFiles);
+
+        await vm.DownloadHfFileAsync(fileEntry);
+        var job = Assert.Single(vm.DownloadJobs);
+        Assert.Equal("dl_1", job.JobId);
+        Assert.Equal("queued", job.Status);
+    }
+
+    [Fact]
+    public async Task ActivateAndDeleteModel_UpdatesState()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        var item = new LocalModelItemDto("m.gguf", "m.gguf", "C:\\models\\m.gguf");
+        mockClient.Setup(c => c.SetActiveModelAsync("m.gguf", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        mockClient.Setup(c => c.DeleteLocalModelAsync("m.gguf", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var vm = new ModelsViewModel(mockClient.Object);
+        vm.LocalModels.Add(item);
+
+        await vm.ActivateModelAsync(item);
+        Assert.Equal("m.gguf", vm.ActiveModel);
+
+        await vm.DeleteModelAsync(item);
+        Assert.Empty(vm.LocalModels);
+    }
+}

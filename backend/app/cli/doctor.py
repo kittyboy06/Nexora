@@ -1,7 +1,7 @@
 """NEXORA Pre-Flight Diagnostics Doctor.
 
 Inspects environment prerequisites, dependencies, Windows capabilities,
-Ollama availability, and SQLite WAL storage permissions.
+local GGUF model runtime availability, and SQLite WAL storage permissions.
 """
 
 import ctypes
@@ -120,35 +120,47 @@ def check_dotnet_environment() -> CheckResult:
         )
 
 
-def check_ollama_service(base_url: str = "http://localhost:11434") -> CheckResult:
-    """Verify local Ollama server connectivity and model availability."""
-    tags_url = f"{base_url.rstrip('/')}/api/tags"
+def check_local_model_runtime(models_dir: Optional[Path] = None) -> CheckResult:
+    """Verify embedded llama-cpp-python runtime and local GGUF models directory."""
+    settings = get_settings()
+    target_dir = (models_dir or settings.get_models_dir()).resolve()
+
     try:
-        req = urllib.request.Request(tags_url, headers={"User-Agent": "NexoraDoctor/1.0"})
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            if resp.status == 200:
-                data = json.loads(resp.read().decode("utf-8"))
-                models = [m.get("name") for m in data.get("models", []) if isinstance(m, dict)]
-                if models:
-                    return CheckResult(
-                        name="Ollama Model Service",
-                        status="PASS",
-                        message=f"Ollama is online with {len(models)} installed model(s): {', '.join(models[:3])}{'...' if len(models) > 3 else ''}.",
-                        details={"endpoint": base_url, "model_count": len(models), "models": models},
-                    )
-                else:
-                    return CheckResult(
-                        name="Ollama Model Service",
-                        status="WARN",
-                        message="Ollama is running, but no models are downloaded. Run 'ollama pull <model>' (e.g. llama3.2, mistral, or qwen2.5).",
-                        details={"endpoint": base_url, "model_count": 0},
-                    )
+        import llama_cpp  # noqa: F401
+        runtime_version = getattr(llama_cpp, "__version__", "installed")
     except Exception as exc:
         return CheckResult(
-            name="Ollama Model Service",
+            name="Local GGUF Model Runtime",
+            status="FAIL",
+            message=f"Embedded llama-cpp-python runtime failed to load: {exc}",
+            details={"models_dir": str(target_dir), "error": str(exc)},
+        )
+
+    try:
+        from backend.app.services.model_scanner import ModelDirectoryScanner
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        models = ModelDirectoryScanner(target_dir).scan()
+        model_names = [m.name for m in models]
+        if models:
+            return CheckResult(
+                name="Local GGUF Model Runtime",
+                status="PASS",
+                message=f"llama-cpp-python {runtime_version} ready with {len(models)} local GGUF model(s) in '{target_dir}'.",
+                details={"runtime_version": runtime_version, "models_dir": str(target_dir), "model_count": len(models), "models": model_names},
+            )
+        return CheckResult(
+            name="Local GGUF Model Runtime",
             status="WARN",
-            message=f"Ollama is unreachable at {base_url}. (Offline tests remain fully supported).",
-            details={"endpoint": base_url, "error": str(exc)},
+            message=f"llama-cpp-python {runtime_version} ready, but no .gguf models found in '{target_dir}'. Download a model from Hugging Face or place a .gguf file there.",
+            details={"runtime_version": runtime_version, "models_dir": str(target_dir), "model_count": 0},
+        )
+    except Exception as exc:
+        return CheckResult(
+            name="Local GGUF Model Runtime",
+            status="WARN",
+            message=f"llama-cpp-python {runtime_version} loaded, but scanning '{target_dir}' failed: {exc}",
+            details={"runtime_version": runtime_version, "models_dir": str(target_dir), "error": str(exc)},
         )
 
 
@@ -262,7 +274,7 @@ def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
     checks = [
         check_python_environment(),
         check_dotnet_environment(),
-        check_ollama_service(),
+        check_local_model_runtime(),
         check_windows_capabilities(),
         check_storage_and_wal(base_dir),
     ]

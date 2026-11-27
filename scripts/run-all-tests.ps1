@@ -7,10 +7,10 @@
     1. Python Backend Test Suite (300+ tests including security hardening).
     2. Desktop .NET Unit Tests (49 xUnit tests).
     3. WinUI 3 Desktop Build Verification (x64).
-    4. [Optional] Live local Ollama smoke suite if -IncludeLive is specified.
+    4. [Optional] Live local GGUF / Hugging Face smoke suite if -IncludeLive is specified.
 
 .PARAMETER IncludeLive
-    Opt-in switch to execute live local Ollama connectivity and model smoke tests.
+    Opt-in switch to execute live Hugging Face metadata and local GGUF inference smoke tests.
 
 .EXAMPLE
     .\scripts\run-all-tests.ps1

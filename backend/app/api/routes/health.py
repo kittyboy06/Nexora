@@ -10,7 +10,7 @@ router = APIRouter(prefix="/health", tags=["Health"])
 async def health_check(settings: Settings = Depends(get_app_settings)) -> HealthCheckResponse:
     """
     Returns operational health of the FastAPI backend.
-    This check succeeds independently of Ollama daemon status.
+    This check succeeds independently of whether any local GGUF model is installed.
     """
     return HealthCheckResponse(
         status="ok",

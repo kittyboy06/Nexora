@@ -136,6 +136,18 @@
                                     CornerRadius="1" Margin="0,2,0,0" />
                         </StackPanel>
                     </Button>
+
+                    <Button Command="{Binding ShowModelsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                        <StackPanel Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE896;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Models" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            </StackPanel>
+                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                    Visibility="{Binding IsModelsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    CornerRadius="1" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- Actions: Emergency Stop, Status, Theme, Refresh -->
@@ -336,7 +348,7 @@
                             </Border>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <Border CornerRadius="{StaticResource ControlCornerRadius}" Padding="8,4" Background="{ThemeResource SurfaceMutedBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1">
-                                    <TextBlock Text="{Binding ActiveModel, TargetNullValue='Local Ollama'}" FontSize="11" FontFamily="{StaticResource FontFamilyCode}" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="{Binding ActiveModel, TargetNullValue='No Model'}" FontSize="11" FontFamily="{StaticResource FontFamilyCode}" Foreground="{ThemeResource TextPrimaryBrush}" />
                                 </Border>
                             </StackPanel>
                         </Grid>
@@ -626,7 +638,7 @@
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Backend:" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12" FontWeight="SemiBold" />
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Ollama Model:" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Local Model:" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
                                 <ComboBox Grid.Row="1" Grid.Column="1"
                                           ItemsSource="{Binding InstalledModels}"
                                           SelectedItem="{Binding SelectedModel, Mode=TwoWay}"
@@ -2994,6 +3006,251 @@
                             </ListView.ItemTemplate>
                         </ListView>
                     </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- LOCAL GGUF MODELS & HUGGING FACE VIEW AREA -->
+        <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Visibility="{Binding IsModelsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="460" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT: Local Models Directory & Installed GGUFs -->
+            <Border Grid.Column="0"
+                    Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource PanelCornerRadius}"
+                    Padding="16">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="Local GGUF Models" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding Models.StatusMessage}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Command="{Binding Models.LoadLocalModelsCommand}" CornerRadius="{StaticResource ControlCornerRadius}" Padding="8,5">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE72C;" FontSize="11" />
+                                <TextBlock Text="Scan" FontSize="11" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Models Directory Setting -->
+                    <Border Grid.Row="1" Background="{ThemeResource SurfaceMutedBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="10">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Models Directory" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding Models.ModelsDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{StaticResource FontFamilyCode}"
+                                         FontSize="11"
+                                         PlaceholderText="data/models" />
+                                <Button Grid.Column="1"
+                                        Content="Apply"
+                                        Command="{Binding Models.ApplyModelsDirectoryCommand}"
+                                        Background="{ThemeResource AccentCopperBrush}"
+                                        Foreground="{ThemeResource AccentTextBrush}"
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                        Padding="10,5" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Installed GGUF List -->
+                    <ListView Grid.Row="2" ItemsSource="{Binding Models.LocalModels}">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,4" Padding="10"
+                                        Background="{ThemeResource SurfaceMutedBrush}"
+                                        BorderBrush="{ThemeResource BorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource ControlCornerRadius}">
+                                    <Grid RowSpacing="6">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid Grid.Row="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="{Binding Name}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    <Border Background="{ThemeResource AccentCopperBrush}" CornerRadius="3" Padding="5,1"
+                                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                        <TextBlock Text="ACTIVE" FontSize="9" FontWeight="Bold" Foreground="{ThemeResource AccentTextBrush}" />
+                                                    </Border>
+                                                    <Border Background="{ThemeResource StatusSuccessBrush}" CornerRadius="3" Padding="5,1"
+                                                            Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                        <TextBlock Text="LOADED" FontSize="9" FontWeight="Bold" Foreground="{ThemeResource AccentTextBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Quantization}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                <Button Content="Activate"
+                                                        Command="{Binding DataContext.Models.ActivateModelCommand, ElementName=MainRootGrid}"
+                                                        CommandParameter="{Binding}"
+                                                        IsEnabled="{Binding IsActive, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                                        Padding="8,3" FontSize="11" />
+                                                <Button Content="Delete"
+                                                        Command="{Binding DataContext.Models.DeleteModelCommand, ElementName=MainRootGrid}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="8,3" FontSize="11" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Grid.Row="1" Text="{Binding Path}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Border>
+
+            <!-- RIGHT: Hugging Face Hub GGUF Downloader -->
+            <Border Grid.Column="1"
+                    Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource PanelCornerRadius}"
+                    Padding="16">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="180" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Spacing="2">
+                        <TextBlock Text="Download GGUF from Hugging Face" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBlock Text="Inspect a Hugging Face repository for quantized .gguf files and download via quarantine SHA-256 verification."
+                                   FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- Repository Query Bar -->
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="100" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0"
+                                 Text="{Binding Models.HfRepoId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="{StaticResource FontFamilyCode}"
+                                 PlaceholderText="owner/model-GGUF (e.g. Qwen/Qwen2.5-3B-Instruct-GGUF)" />
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding Models.HfRevision, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="{StaticResource FontFamilyCode}"
+                                 PlaceholderText="main" />
+                        <Button Grid.Column="2"
+                                Content="List GGUF Files"
+                                Command="{Binding Models.BrowseHuggingFaceRepoCommand}"
+                                Background="{ThemeResource AccentCopperBrush}"
+                                Foreground="{ThemeResource AccentTextBrush}"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="12,6" />
+                    </Grid>
+
+                    <!-- Available GGUF Quantizations -->
+                    <ListView Grid.Row="2" ItemsSource="{Binding Models.HfFiles}">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,4" Padding="10"
+                                        Background="{ThemeResource SurfaceMutedBrush}"
+                                        BorderBrush="{ThemeResource BorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource ControlCornerRadius}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{Binding Quantization}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource AccentCopperBrush}" />
+                                                <TextBlock Text="{Binding SizeBytes}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Content="Download"
+                                                Command="{Binding DataContext.Models.DownloadHfFileCommand, ElementName=MainRootGrid}"
+                                                CommandParameter="{Binding}"
+                                                Background="{ThemeResource AccentCopperBrush}"
+                                                Foreground="{ThemeResource AccentTextBrush}"
+                                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                                Padding="10,4" FontSize="11" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Active / Recent Downloads -->
+                    <Border Grid.Row="3"
+                            Background="{ThemeResource SurfaceMutedBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource ControlCornerRadius}"
+                            Padding="10">
+                        <Grid RowSpacing="6">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Download Queue" FontWeight="SemiBold" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <Button Grid.Column="1" Content="Refresh" Command="{Binding Models.RefreshDownloadsCommand}" Padding="8,2" FontSize="11" />
+                            </Grid>
+                            <ListView Grid.Row="1" ItemsSource="{Binding Models.DownloadJobs}">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="90" />
+                                                <ColumnDefinition Width="60" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="11" Foreground="{ThemeResource AccentCopperBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding ProgressPercent}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" VerticalAlignment="Center" />
+                                            <Button Grid.Column="3" Content="Cancel"
+                                                    Command="{Binding DataContext.Models.CancelDownloadCommand, ElementName=MainRootGrid}"
+                                                    CommandParameter="{Binding}"
+                                                    Padding="6,2" FontSize="10" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

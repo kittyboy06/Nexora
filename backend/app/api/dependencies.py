@@ -1,5 +1,4 @@
 from functools import lru_cache
-import httpx
 from fastapi import Depends, Request
 
 from backend.app.agent.executor import Executor
@@ -11,11 +10,13 @@ from backend.app.agent.state_manager import StateManager
 from backend.app.agent.task_manager import TaskManager
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.guard import InferenceGuard
+from backend.app.mcp.vault import McpVaultService
 from backend.app.permissions.manager import PermissionManager
 from backend.app.services.app_service import AppService
 from backend.app.services.filesystem_service import FilesystemService
+from backend.app.services.hf_downloader import HuggingFaceDownloader
+from backend.app.services.local_model_service import LocalModelService
 from backend.app.services.model_registry import ModelProfileRegistry
-from backend.app.services.ollama_service import OllamaService
 from backend.app.services.terminal_service import TerminalService
 from backend.app.tools.filesystem import register_filesystem_tools
 from backend.app.tools.registry import ToolRegistry
@@ -55,33 +56,42 @@ def get_terminal_service(
     )
 
 
-def get_http_client(request: Request) -> httpx.AsyncClient:
-    """Dependency provider for the shared application httpx client."""
-    client: httpx.AsyncClient = getattr(request.app.state, "http_client", None)
-    if client is None:
-        raise RuntimeError("Application HTTP client has not been initialized in lifespan.")
-    return client
-
-
 def get_inference_guard(request: Request) -> InferenceGuard:
-    """Dependency provider for the GPU concurrency guard."""
+    """Dependency provider for the inference concurrency guard."""
     guard: InferenceGuard = getattr(request.app.state, "inference_guard", None)
     if guard is None:
         raise RuntimeError("InferenceGuard has not been initialized in lifespan.")
     return guard
 
 
-def get_ollama_service(
+def get_local_model_service(
     request: Request,
-    client: httpx.AsyncClient = Depends(get_http_client),
     settings: Settings = Depends(get_app_settings),
-) -> OllamaService:
-    """Dependency provider for OllamaService instance."""
-    service: OllamaService = getattr(request.app.state, "ollama_service", None)
-    if service is None or getattr(service, "client", None) != client:
-        service = OllamaService(client=client, settings=settings)
-        request.app.state.ollama_service = service
+) -> LocalModelService:
+    """Dependency provider for LocalModelService instance."""
+    service: LocalModelService = getattr(request.app.state, "local_model_service", None)
+    if service is None:
+        service = LocalModelService(settings=settings)
+        request.app.state.local_model_service = service
     return service
+
+
+def get_hf_downloader(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+    model_service: LocalModelService = Depends(get_local_model_service),
+) -> HuggingFaceDownloader:
+    """Dependency provider for HuggingFaceDownloader instance."""
+    downloader: HuggingFaceDownloader = getattr(request.app.state, "hf_downloader", None)
+    if downloader is None:
+        vault = getattr(request.app.state, "mcp_vault", None) or McpVaultService(settings.get_mcp_data_dir())
+        downloader = HuggingFaceDownloader(
+            settings=settings,
+            models_dir_provider=lambda: model_service.models_dir,
+            token_provider=lambda: vault.get_secret("hf_token"),
+        )
+        request.app.state.hf_downloader = downloader
+    return downloader
 
 
 @lru_cache
@@ -145,7 +155,7 @@ def get_model_profile_registry(
 
 
 def get_planner(
-    ollama: OllamaService = Depends(get_ollama_service),
+    model_service: LocalModelService = Depends(get_local_model_service),
     validator: PlanValidator = Depends(get_plan_validator),
     registry: ToolRegistry = Depends(get_tool_registry),
     settings: Settings = Depends(get_app_settings),
@@ -154,7 +164,7 @@ def get_planner(
 ) -> Planner:
     """Dependency provider for Planner."""
     return Planner(
-        ollama_service=ollama,
+        model_service=model_service,
         validator=validator,
         registry=registry,
         settings=settings,
@@ -179,13 +189,13 @@ def get_executor(
 
 
 def get_result_evaluator(
-    ollama: OllamaService = Depends(get_ollama_service),
+    model_service: LocalModelService = Depends(get_local_model_service),
     registry: ToolRegistry = Depends(get_tool_registry),
     guard: InferenceGuard = Depends(get_inference_guard),
 ) -> ResultEvaluator:
     """Dependency provider for ResultEvaluator."""
     return ResultEvaluator(
-        ollama_service=ollama,
+        model_service=model_service,
         registry=registry,
         guard=guard,
     )
@@ -233,17 +243,17 @@ from backend.app.services.conversation_service import ConversationService
 def get_conversation_service(
     request: Request,
     settings: Settings = Depends(get_app_settings),
-    ollama: OllamaService = Depends(get_ollama_service),
+    model_service: LocalModelService = Depends(get_local_model_service),
     guard: InferenceGuard = Depends(get_inference_guard),
 ) -> ConversationService:
     """Dependency provider for Phase 15 ConversationService."""
     service: ConversationService = getattr(request.app.state, "conversation_service", None)
     if service is None:
-        classifier = IntentClassifier(ollama=ollama, guard=guard)
+        classifier = IntentClassifier(model_service=model_service, guard=guard)
         task_manager = getattr(request.app.state, "task_manager", None)
         service = ConversationService(
             settings=settings,
-            ollama=ollama,
+            model_service=model_service,
             guard=guard,
             intent_classifier=classifier,
             task_manager=task_manager,

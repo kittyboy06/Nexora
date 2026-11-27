@@ -11,9 +11,16 @@ public class FleetViewModelTests
     private class DummyApiClient : INexoraApiClient
     {
         public System.Threading.Tasks.Task<HealthResponse> GetHealthAsync(System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
-        public System.Threading.Tasks.Task<OllamaStatusResponse> GetOllamaStatusAsync(System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
-        public System.Threading.Tasks.Task<string> GetActiveModelAsync(System.Threading.CancellationToken cancellationToken = default) => System.Threading.Tasks.Task.FromResult("llama3:latest");
+        public System.Threading.Tasks.Task<LocalModelStatusResponse> GetModelsStatusAsync(System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<ModelListResponseDto> ListLocalModelsAsync(System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<string> GetActiveModelAsync(System.Threading.CancellationToken cancellationToken = default) => System.Threading.Tasks.Task.FromResult("model-q4_k_m.gguf");
         public System.Threading.Tasks.Task<bool> SetActiveModelAsync(string modelName, System.Threading.CancellationToken cancellationToken = default) => System.Threading.Tasks.Task.FromResult(true);
+        public System.Threading.Tasks.Task<bool> DeleteLocalModelAsync(string modelName, System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<ModelDownloadJobDto> StartModelDownloadAsync(string repoId, string filename, string revision = "main", System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<IReadOnlyList<ModelDownloadJobDto>> ListModelDownloadsAsync(System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
+        public System.Threading.Tasks.Task<ModelDownloadJobDto> CancelModelDownloadAsync(string jobId, System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
         public System.Threading.Tasks.Task<ModelProfileListResponse> GetModelProfilesAsync(bool refresh = false, System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
         public System.Threading.Tasks.Task<AgentTask> CreateTaskAsync(string prompt, string? profileId = null, string? executionMode = "auto", System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();
         public System.Threading.Tasks.Task<AgentTask> GetTaskAsync(string taskId, System.Threading.CancellationToken cancellationToken = default) => throw new System.NotImplementedException();

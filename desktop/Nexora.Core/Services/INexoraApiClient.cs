@@ -8,9 +8,16 @@ namespace Nexora.Desktop.Services;
 public interface INexoraApiClient
 {
     Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default);
-    Task<OllamaStatusResponse> GetOllamaStatusAsync(CancellationToken cancellationToken = default);
+    Task<LocalModelStatusResponse> GetModelsStatusAsync(CancellationToken cancellationToken = default);
+    Task<ModelListResponseDto> ListLocalModelsAsync(CancellationToken cancellationToken = default);
     Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default);
     Task<bool> SetActiveModelAsync(string modelName, CancellationToken cancellationToken = default);
+    Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default);
+    Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, CancellationToken cancellationToken = default);
+    Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", CancellationToken cancellationToken = default);
+    Task<ModelDownloadJobDto> StartModelDownloadAsync(string repoId, string filename, string revision = "main", CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ModelDownloadJobDto>> ListModelDownloadsAsync(CancellationToken cancellationToken = default);
+    Task<ModelDownloadJobDto> CancelModelDownloadAsync(string jobId, CancellationToken cancellationToken = default);
     Task<ModelProfileListResponse> GetModelProfilesAsync(bool refresh = false, CancellationToken cancellationToken = default);
     Task<AgentTask> CreateTaskAsync(string prompt, string? profileId = null, string? executionMode = "auto", CancellationToken cancellationToken = default);
     Task<AgentTask> GetTaskAsync(string taskId, CancellationToken cancellationToken = default);

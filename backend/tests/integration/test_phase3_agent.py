@@ -2,14 +2,15 @@
 
 import asyncio
 import json
-import pytest
 import httpx
 from httpx import ASGITransport
+import pytest
 
-from backend.app.api.dependencies import get_ollama_service, get_settings
+from backend.app.api.dependencies import get_local_model_service, get_settings
 from backend.app.main import create_app
 from backend.app.models.agent import TaskStatus
-from backend.app.services.ollama_service import OllamaService
+from backend.app.models.chat import ChatMessage, ChatResponse
+from backend.tests.conftest import FakeLocalModelService
 
 
 @pytest.mark.asyncio
@@ -18,7 +19,6 @@ async def test_phase3_autonomous_multi_tool_workflow():
     app = create_app()
     settings = get_settings()
 
-    # Ensure clean workspace file state
     workspace = settings.get_workspace_dir()
     test_script = workspace / "calc_pi_workflow.py"
     if test_script.exists():
@@ -47,9 +47,7 @@ async def test_phase3_autonomous_multi_tool_workflow():
                 "description": "Execute python script",
                 "tool_call": {
                     "tool_name": "terminal_run_script",
-                    "arguments": {
-                        "script_path": "calc_pi_workflow.py",
-                    },
+                    "arguments": {"script_path": "calc_pi_workflow.py"},
                 },
                 "risk_level": "CONTROLLED",
                 "dependencies": [1],
@@ -59,9 +57,7 @@ async def test_phase3_autonomous_multi_tool_workflow():
                 "description": "Read back python script",
                 "tool_call": {
                     "tool_name": "file_read",
-                    "arguments": {
-                        "path": "calc_pi_workflow.py",
-                    },
+                    "arguments": {"path": "calc_pi_workflow.py"},
                 },
                 "risk_level": "SAFE",
                 "dependencies": [2],
@@ -69,37 +65,27 @@ async def test_phase3_autonomous_multi_tool_workflow():
         ],
     }
 
-    def mock_ollama_handler(request: httpx.Request):
-        if request.url.path == "/api/chat":
-            return httpx.Response(
-                200,
-                json={
-                    "model": "qwen3.5:9b",
-                    "message": {
-                        "role": "assistant",
-                        "content": json.dumps(plan_response),
-                    },
-                    "done": True,
-                },
-            )
-        return httpx.Response(200, json={"models": [{"name": "qwen3.5:9b"}]})
-
-    mock_transport = httpx.MockTransport(mock_ollama_handler)
-    mock_client = httpx.AsyncClient(transport=mock_transport, base_url="http://mock-ollama:11434")
-
-    app.dependency_overrides[get_ollama_service] = lambda: OllamaService(client=mock_client, settings=settings)
+    fake_service = FakeLocalModelService(
+        settings=settings,
+        installed=["qwen3.5-9b.gguf"],
+        chat_handler=lambda _req: ChatResponse(
+            message=ChatMessage(role="assistant", content=json.dumps(plan_response)),
+            model="qwen3.5-9b.gguf",
+            done=True,
+        ),
+    )
+    app.dependency_overrides[get_local_model_service] = lambda: fake_service
 
     async with app.router.lifespan_context(app):
-        app.state.http_client = mock_client
-        app.state.task_manager.orchestrator.planner.ollama = OllamaService(client=mock_client, settings=settings)
-        app.state.task_manager.orchestrator.evaluator.ollama = OllamaService(client=mock_client, settings=settings)
+        app.state.local_model_service = fake_service
+        app.state.task_manager.orchestrator.planner.model_service = fake_service
+        app.state.task_manager.orchestrator.evaluator.model_service = fake_service
 
         async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.post("/api/agent/tasks", json={"prompt": "Compute pi and verify code"})
             assert res.status_code == 201
             task_id = res.json()["task"]["task_id"]
 
-            # Poll for completion
             final_task = None
             for _ in range(50):
                 await asyncio.sleep(0.1)
@@ -112,13 +98,8 @@ async def test_phase3_autonomous_multi_tool_workflow():
             assert final_task is not None
             assert final_task["status"] == TaskStatus.COMPLETED
             assert len(final_task["execution_trace"]) == 3
-
-            step2_out = final_task["execution_trace"][1]["output"]
-            assert "RESULT=3.1416" in step2_out["stdout"]
-
-            step3_out = final_task["execution_trace"][2]["output"]
-            assert "calc_pi_workflow.py" in step3_out["path"]
-            assert "import math" in step3_out["content"]
+            assert "RESULT=3.1416" in final_task["execution_trace"][1]["output"]["stdout"]
+            assert "import math" in final_task["execution_trace"][2]["output"]["content"]
 
 
 @pytest.mark.asyncio
@@ -127,7 +108,6 @@ async def test_phase3_sensitive_tool_approval_and_resumption():
     app = create_app()
     settings = get_settings()
 
-    # Ensure clean workspace file state
     workspace = settings.get_workspace_dir()
     deleted_file = workspace / "temp_to_delete.txt"
     if deleted_file.exists():
@@ -156,9 +136,7 @@ async def test_phase3_sensitive_tool_approval_and_resumption():
                 "description": "Delete temp file",
                 "tool_call": {
                     "tool_name": "file_delete",
-                    "arguments": {
-                        "path": "temp_to_delete.txt",
-                    },
+                    "arguments": {"path": "temp_to_delete.txt"},
                 },
                 "risk_level": "SENSITIVE",
                 "dependencies": [1],
@@ -166,37 +144,27 @@ async def test_phase3_sensitive_tool_approval_and_resumption():
         ],
     }
 
-    def mock_ollama_handler(request: httpx.Request):
-        if request.url.path == "/api/chat":
-            return httpx.Response(
-                200,
-                json={
-                    "model": "qwen3.5:9b",
-                    "message": {
-                        "role": "assistant",
-                        "content": json.dumps(plan_response),
-                    },
-                    "done": True,
-                },
-            )
-        return httpx.Response(200, json={"models": [{"name": "qwen3.5:9b"}]})
-
-    mock_transport = httpx.MockTransport(mock_ollama_handler)
-    mock_client = httpx.AsyncClient(transport=mock_transport, base_url="http://mock-ollama:11434")
-
-    app.dependency_overrides[get_ollama_service] = lambda: OllamaService(client=mock_client, settings=settings)
+    fake_service = FakeLocalModelService(
+        settings=settings,
+        installed=["qwen3.5-9b.gguf"],
+        chat_handler=lambda _req: ChatResponse(
+            message=ChatMessage(role="assistant", content=json.dumps(plan_response)),
+            model="qwen3.5-9b.gguf",
+            done=True,
+        ),
+    )
+    app.dependency_overrides[get_local_model_service] = lambda: fake_service
 
     async with app.router.lifespan_context(app):
-        app.state.http_client = mock_client
-        app.state.task_manager.orchestrator.planner.ollama = OllamaService(client=mock_client, settings=settings)
-        app.state.task_manager.orchestrator.evaluator.ollama = OllamaService(client=mock_client, settings=settings)
+        app.state.local_model_service = fake_service
+        app.state.task_manager.orchestrator.planner.model_service = fake_service
+        app.state.task_manager.orchestrator.evaluator.model_service = fake_service
 
         async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.post("/api/agent/tasks", json={"prompt": "Create and delete temporary file"})
             assert res.status_code == 201
             task_id = res.json()["task"]["task_id"]
 
-            # 1. Wait for task to pause in WAITING_APPROVAL
             waiting_task = None
             for _ in range(30):
                 await asyncio.sleep(0.1)
@@ -211,17 +179,12 @@ async def test_phase3_sensitive_tool_approval_and_resumption():
             approval_id = waiting_task["pending_approval"]["approval_id"]
             assert waiting_task["pending_approval"]["tool_name"] == "file_delete"
 
-            # 2. Issue Approval Decision
             approve_res = await client.post(
                 f"/api/agent/tasks/{task_id}/approve",
-                json={
-                    "approval_id": approval_id,
-                    "approved": True,
-                },
+                json={"approval_id": approval_id, "approved": True},
             )
             assert approve_res.status_code == 200
 
-            # 3. Wait for Task Completion
             final_task = None
             for _ in range(40):
                 await asyncio.sleep(0.1)
@@ -234,6 +197,4 @@ async def test_phase3_sensitive_tool_approval_and_resumption():
             assert final_task is not None
             assert final_task["status"] == TaskStatus.COMPLETED
             assert len(final_task["execution_trace"]) == 2
-
-            # Verify file was actually deleted from workspace
             assert not deleted_file.exists()

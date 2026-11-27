@@ -7,7 +7,7 @@ from backend.app.models.model_profile import TaskKind
 from backend.app.services.model_registry import HybridModelRouter, ModelProfileRegistry
 
 
-class FakeOllama:
+class FakeModelProvider:
     def __init__(self, answers):
         self.answers = list(answers)
         self.requests = []
@@ -46,51 +46,51 @@ def profiles_file(tmp_path):
     return path
 
 
-def make_router(profiles_file, ollama, primary_model="worker-large"):
+def make_router(profiles_file, model_provider, primary_model="worker-large"):
     settings = Settings(
-        OLLAMA_MODEL=primary_model,
+        ACTIVE_MODEL=primary_model,
         MODEL_ROUTER_MODEL="router-small",
         MODEL_ROUTER_CONFIDENCE_THRESHOLD=0.65,
         MODEL_PROFILES_FILE=str(profiles_file),
     )
-    return HybridModelRouter(ModelProfileRegistry(settings), settings, ollama, InferenceGuard())
+    return HybridModelRouter(ModelProfileRegistry(settings), settings, model_provider, InferenceGuard())
 
 
 @pytest.mark.asyncio
 async def test_routes_confident_classification_to_specialist(profiles_file):
-    ollama = FakeOllama(['{"task_kind":"code","confidence":0.94}'])
-    decision = await make_router(profiles_file, ollama).route("Implement a parser")
+    provider = FakeModelProvider(['{"task_kind":"code","confidence":0.94}'])
+    decision = await make_router(profiles_file, provider).route("Implement a parser")
     assert decision.profile_id == "coder"
     assert decision.model == "worker-large"
     assert decision.task_kind == TaskKind.CODE
-    assert len(ollama.requests) == 1
+    assert len(provider.requests) == 1
 
 
 @pytest.mark.asyncio
 async def test_uncertain_small_router_escalates_to_primary_model(profiles_file):
-    ollama = FakeOllama([
+    provider = FakeModelProvider([
         '{"task_kind":"general","confidence":0.4}',
         '{"task_kind":"research","confidence":0.9}',
     ])
-    decision = await make_router(profiles_file, ollama).route("Compare two published studies")
+    decision = await make_router(profiles_file, provider).route("Compare two published studies")
     assert decision.profile_id == "researcher"
     assert decision.escalated is True
-    assert [request.model for request in ollama.requests] == ["router-small", "worker-large"]
+    assert [request.model for request in provider.requests] == ["router-small", "worker-large"]
 
 
 @pytest.mark.asyncio
 async def test_manual_profile_override_skips_classifier(profiles_file):
-    ollama = FakeOllama([])
-    decision = await make_router(profiles_file, ollama).route("anything", profile_override="coder")
+    provider = FakeModelProvider([])
+    decision = await make_router(profiles_file, provider).route("anything", profile_override="coder")
     assert decision.profile_id == "coder"
     assert decision.reason == "manual profile override"
-    assert ollama.requests == []
+    assert provider.requests == []
 
 
 @pytest.mark.asyncio
 async def test_invalid_classifier_falls_back_to_task_signals(profiles_file):
-    ollama = FakeOllama(["not json"])
-    decision = await make_router(profiles_file, ollama).route("Please debug this Python function")
+    provider = FakeModelProvider(["not json"])
+    decision = await make_router(profiles_file, provider).route("Please debug this Python function")
     assert decision.profile_id == "coder"
     assert decision.task_kind == TaskKind.CODE
     assert "fallback" in decision.reason
@@ -98,16 +98,16 @@ async def test_invalid_classifier_falls_back_to_task_signals(profiles_file):
 
 @pytest.mark.asyncio
 async def test_same_router_and_primary_model_uses_fallback_without_duplicate_call(profiles_file):
-    ollama = FakeOllama(['{"task_kind":"general","confidence":0.3}'])
-    decision = await make_router(profiles_file, ollama, primary_model="router-small").route("Debug this Python code")
+    provider = FakeModelProvider(['{"task_kind":"general","confidence":0.3}'])
+    decision = await make_router(profiles_file, provider, primary_model="router-small").route("Debug this Python code")
     assert decision.profile_id == "coder"
     assert decision.escalated is False
-    assert len(ollama.requests) == 1
+    assert len(provider.requests) == 1
 
 
 def test_profile_registry_reload_updates_catalogue(profiles_file):
     settings = Settings(
-        OLLAMA_MODEL="worker-large",
+        ACTIVE_MODEL="worker-large",
         MODEL_ROUTER_MODEL="router-small",
         MODEL_PROFILES_FILE=str(profiles_file),
     )

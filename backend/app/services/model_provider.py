@@ -3,7 +3,7 @@
 from typing import Protocol
 
 from backend.app.models.chat import ChatRequest, ChatResponse
-from backend.app.models.ollama import ModelItem
+from backend.app.models.local_models import ModelItem
 
 
 class ModelProvider(Protocol):

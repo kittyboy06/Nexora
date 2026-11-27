@@ -6,18 +6,42 @@ namespace Nexora.Desktop.Models;
 
 public record HealthResponse(
     [property: JsonPropertyName("status")] string Status,
-    [property: JsonPropertyName("version")] string Version,
-    [property: JsonPropertyName("ollama_configured")] bool OllamaConfigured = true,
-    [property: JsonPropertyName("active_task_id")] string? ActiveTaskId = null,
+    [property: JsonPropertyName("app_name")] string AppName = "NEXORA",
+    [property: JsonPropertyName("version")] string Version = "0.1.0",
+    [property: JsonPropertyName("environment")] string Environment = "production",
     [property: JsonPropertyName("timestamp")] DateTimeOffset? Timestamp = null
 );
 
-public record OllamaStatusResponse(
-    [property: JsonPropertyName("reachable")] bool Reachable,
+public record LocalModelStatusResponse(
+    [property: JsonPropertyName("ready")] bool Ready,
     [property: JsonPropertyName("model_available")] bool ModelAvailable,
-    [property: JsonPropertyName("configured_model")] string ConfiguredModel,
+    [property: JsonPropertyName("active_model")] string ActiveModel,
+    [property: JsonPropertyName("loaded_model")] string? LoadedModel = null,
+    [property: JsonPropertyName("models_dir")] string ModelsDir = "",
+    [property: JsonPropertyName("accel_backend")] string AccelBackend = "cpu",
     [property: JsonPropertyName("installed_models")] List<string>? InstalledModels = null,
+    [property: JsonPropertyName("error")] string? Error = null,
     [property: JsonPropertyName("checked_at")] DateTimeOffset? CheckedAt = null
+);
+
+public record LocalModelItemDto(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("filename")] string Filename,
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("size_bytes")] long? SizeBytes = null,
+    [property: JsonPropertyName("modified_at")] string? ModifiedAt = null,
+    [property: JsonPropertyName("digest")] string? Digest = null,
+    [property: JsonPropertyName("repo_id")] string? RepoId = null,
+    [property: JsonPropertyName("quantization")] string? Quantization = null,
+    [property: JsonPropertyName("shard_count")] int ShardCount = 1,
+    [property: JsonPropertyName("is_active")] bool IsActive = false,
+    [property: JsonPropertyName("is_loaded")] bool IsLoaded = false
+);
+
+public record ModelListResponseDto(
+    [property: JsonPropertyName("models")] List<LocalModelItemDto> Models,
+    [property: JsonPropertyName("count")] int Count,
+    [property: JsonPropertyName("models_dir")] string ModelsDir
 );
 
 public record ModelProfileStatus(
@@ -51,7 +75,52 @@ public record SetActiveModelRequest(
 
 public record SetActiveModelResponse(
     [property: JsonPropertyName("status")] string Status,
-    [property: JsonPropertyName("active_model")] string ActiveModel
+    [property: JsonPropertyName("active_model")] string ActiveModel,
+    [property: JsonPropertyName("loaded")] bool Loaded = false,
+    [property: JsonPropertyName("accel_backend")] string AccelBackend = "cpu"
+);
+
+public record SetModelsDirectoryRequest(
+    [property: JsonPropertyName("models_dir")] string ModelsDir
+);
+
+public record SetModelsDirectoryResponse(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("models_dir")] string ModelsDir,
+    [property: JsonPropertyName("model_count")] int ModelCount
+);
+
+public record HuggingFaceFileEntryDto(
+    [property: JsonPropertyName("filename")] string Filename,
+    [property: JsonPropertyName("size_bytes")] long? SizeBytes = null,
+    [property: JsonPropertyName("sha256")] string? Sha256 = null,
+    [property: JsonPropertyName("quantization")] string? Quantization = null,
+    [property: JsonPropertyName("shard_files")] List<string>? ShardFiles = null
+);
+
+public record HuggingFaceRepoFilesResponseDto(
+    [property: JsonPropertyName("repo_id")] string RepoId,
+    [property: JsonPropertyName("revision")] string Revision,
+    [property: JsonPropertyName("files")] List<HuggingFaceFileEntryDto> Files
+);
+
+public record ModelDownloadRequestDto(
+    [property: JsonPropertyName("repo_id")] string RepoId,
+    [property: JsonPropertyName("filename")] string Filename,
+    [property: JsonPropertyName("revision")] string Revision = "main"
+);
+
+public record ModelDownloadJobDto(
+    [property: JsonPropertyName("job_id")] string JobId,
+    [property: JsonPropertyName("repo_id")] string RepoId,
+    [property: JsonPropertyName("filename")] string Filename,
+    [property: JsonPropertyName("revision")] string Revision,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("bytes_downloaded")] long BytesDownloaded = 0,
+    [property: JsonPropertyName("total_bytes")] long? TotalBytes = null,
+    [property: JsonPropertyName("progress_percent")] double ProgressPercent = 0.0,
+    [property: JsonPropertyName("error_message")] string? ErrorMessage = null,
+    [property: JsonPropertyName("model_name")] string? ModelName = null
 );
 
 public enum AppThemeMode

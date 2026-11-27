@@ -37,7 +37,7 @@ public class NexoraApiClientTests
             Assert.Equal("/api/health", req.RequestUri?.AbsolutePath);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"status\":\"ok\",\"version\":\"0.1.0\",\"ollama_configured\":true}")
+                Content = new StringContent("{\"status\":\"ok\",\"app_name\":\"NEXORA\",\"version\":\"0.1.0\",\"environment\":\"test\"}")
             };
         });
 
@@ -46,7 +46,7 @@ public class NexoraApiClientTests
 
         Assert.Equal("ok", health.Status);
         Assert.Equal("0.1.0", health.Version);
-        Assert.True(health.OllamaConfigured);
+        Assert.Equal("NEXORA", health.AppName);
     }
 
     [Fact]
@@ -154,17 +154,17 @@ public class NexoraApiClientTests
         var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Get, req.Method);
-            Assert.Equal("/api/ollama/active-model", req.RequestUri?.AbsolutePath);
+            Assert.Equal("/api/models/active", req.RequestUri?.AbsolutePath);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"status\":\"ok\",\"active_model\":\"llama3.2:latest\"}")
+                Content = new StringContent("{\"status\":\"ok\",\"active_model\":\"qwen2.5-3b-q4_k_m.gguf\"}")
             };
         });
 
         var client = new NexoraApiClient(new HttpClient(handler));
         var active = await client.GetActiveModelAsync();
 
-        Assert.Equal("llama3.2:latest", active);
+        Assert.Equal("qwen2.5-3b-q4_k_m.gguf", active);
     }
 
     [Fact]
@@ -173,16 +173,38 @@ public class NexoraApiClientTests
         var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Post, req.Method);
-            Assert.Equal("/api/ollama/active-model", req.RequestUri?.AbsolutePath);
+            Assert.Equal("/api/models/active", req.RequestUri?.AbsolutePath);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"status\":\"ok\",\"active_model\":\"mistral:latest\"}")
+                Content = new StringContent("{\"status\":\"ok\",\"active_model\":\"mistral-7b.gguf\"}")
             };
         });
 
         var client = new NexoraApiClient(new HttpClient(handler));
-        var success = await client.SetActiveModelAsync("mistral:latest");
+        var success = await client.SetActiveModelAsync("mistral-7b.gguf");
 
         Assert.True(success);
+    }
+
+    [Fact]
+    public async Task GetModelsStatusAsync_ParsesLocalModelStatus()
+    {
+        var handler = new MockHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Get, req.Method);
+            Assert.Equal("/api/models/status", req.RequestUri?.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ready\":true,\"model_available\":true,\"active_model\":\"model.gguf\",\"models_dir\":\"data/models\",\"accel_backend\":\"gpu\",\"installed_models\":[\"model.gguf\"]}")
+            };
+        });
+
+        var client = new NexoraApiClient(new HttpClient(handler));
+        var status = await client.GetModelsStatusAsync();
+
+        Assert.True(status.Ready);
+        Assert.True(status.ModelAvailable);
+        Assert.Equal("model.gguf", status.ActiveModel);
+        Assert.Equal("gpu", status.AccelBackend);
     }
 }

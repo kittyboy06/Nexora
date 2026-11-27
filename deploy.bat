@@ -106,6 +106,8 @@ python -m PyInstaller --noconfirm --clean --onefile --name nexora-server ^
     --collect-submodules starlette ^
     --collect-submodules pydantic ^
     --collect-submodules pydantic_settings ^
+    --collect-all llama_cpp ^
+    --collect-submodules huggingface_hub ^
     --add-data "%ROOT_DIR%\data\model_profiles.json;data" ^
     --distpath "%ROOT_DIR%\dist\server" ^
     --workpath "%OUTPUT_DIR%\build-server" ^

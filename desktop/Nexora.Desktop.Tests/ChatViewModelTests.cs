@@ -21,9 +21,16 @@ public class ChatViewModelTests
         public string? LastDeletedId { get; set; }
 
         public Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<OllamaStatusResponse> GetOllamaStatusAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default) => Task.FromResult("llama3:latest");
+        public Task<LocalModelStatusResponse> GetModelsStatusAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ModelListResponseDto> ListLocalModelsAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default) => Task.FromResult("model-q4_k_m.gguf");
         public Task<bool> SetActiveModelAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ModelDownloadJobDto> StartModelDownloadAsync(string repoId, string filename, string revision = "main", CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<ModelDownloadJobDto>> ListModelDownloadsAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ModelDownloadJobDto> CancelModelDownloadAsync(string jobId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ModelProfileListResponse> GetModelProfilesAsync(bool refresh = false, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<AgentTask> CreateTaskAsync(string prompt, string? profileId = null, string? executionMode = "auto", CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<AgentTask> GetTaskAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotImplementedException();

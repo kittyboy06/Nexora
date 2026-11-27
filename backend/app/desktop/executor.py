@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import logging
 import time
+from typing import Optional
 import uuid
 
 from backend.app.desktop.adapter import DesktopAdapter

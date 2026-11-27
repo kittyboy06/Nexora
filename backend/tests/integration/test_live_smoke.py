@@ -1,6 +1,6 @@
-r"""Opt-In Live Local Smoke Test Suite for Phase 14.
+r"""Opt-In Live Local Smoke Test Suite.
 
-These tests communicate with a live local Ollama service.
+These tests communicate with Hugging Face Hub and local GGUF models in MODELS_DIR.
 Skipped by default to guarantee hermetic, offline test gating (<= 60s).
 Run via:
     $env:NEXORA_RUN_LIVE_TESTS = "1"
@@ -11,10 +11,11 @@ Or via:
 
 import os
 import pytest
-import httpx
 
 from backend.app.core.config import get_settings
-
+from backend.app.models.chat import ChatMessage, ChatRequest
+from backend.app.services.hf_downloader import HuggingFaceDownloader
+from backend.app.services.local_model_service import LocalModelService
 
 LIVE_ENV_VAR = "NEXORA_RUN_LIVE_TESTS"
 
@@ -24,58 +25,32 @@ def require_live_environment():
     """Skip test unless NEXORA_RUN_LIVE_TESTS=1 is explicitly set."""
     if os.getenv(LIVE_ENV_VAR, "").lower() not in ("1", "true", "yes"):
         pytest.skip(
-            f"Live smoke test skipped (default offline gate). Set {LIVE_ENV_VAR}=1 to execute against local Ollama."
+            f"Live smoke test skipped (default offline gate). Set {LIVE_ENV_VAR}=1 to execute live Hugging Face / GGUF checks."
         )
 
 
 @pytest.mark.asyncio
-async def test_live_ollama_connectivity():
-    """Verify live local Ollama daemon is reachable on 127.0.0.1:11434."""
+async def test_live_huggingface_repo_listing():
+    """Verify live Hugging Face Hub GGUF metadata listing works."""
     settings = get_settings()
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        try:
-            res = await client.get(f"{settings.OLLAMA_BASE_URL}/api/tags")
-        except Exception as exc:
-            pytest.fail(f"Could not connect to live Ollama at {settings.OLLAMA_BASE_URL}: {exc}")
-
-        assert res.status_code == 200, f"Ollama returned HTTP {res.status_code}: {res.text}"
-        data = res.json()
-        models = [m.get("name") for m in data.get("models", [])]
-        assert len(models) >= 0, "Ollama tags response parsed successfully"
+    downloader = HuggingFaceDownloader(settings=settings)
+    listing = await downloader.list_repo_gguf_files("Qwen/Qwen2.5-0.5B-Instruct-GGUF")
+    assert len(listing.files) > 0
 
 
 @pytest.mark.asyncio
-async def test_live_ollama_inference():
-    """Verify live local Ollama model can perform basic single-token inference."""
+async def test_live_local_gguf_inference():
+    """Verify live local GGUF model inference when a .gguf model exists in MODELS_DIR."""
     settings = get_settings()
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        # First check available models
-        try:
-            tags_res = await client.get(f"{settings.OLLAMA_BASE_URL}/api/tags")
-            models = [m.get("name") for m in tags_res.json().get("models", [])]
-        except Exception as exc:
-            pytest.fail(f"Failed to query Ollama models: {exc}")
+    service = LocalModelService(settings=settings)
+    models = await service.list_models()
+    if not models:
+        pytest.skip(f"No .gguf models present in '{service.models_dir}' for live inference test.")
 
-        # Choose configured model or first available
-        target_model = settings.OLLAMA_MODEL
-        matched = any(target_model in m for m in models)
-        if not matched and models:
-            target_model = models[0]
-
-        payload = {
-            "model": target_model,
-            "prompt": "Respond with only the single uppercase word: OK",
-            "stream": False,
-        }
-
-        try:
-            generate_res = await client.post(
-                f"{settings.OLLAMA_BASE_URL}/api/generate",
-                json=payload,
-            )
-        except Exception as exc:
-            pytest.fail(f"Live inference request failed against {target_model}: {exc}")
-
-        assert generate_res.status_code == 200
-        output_text = generate_res.json().get("response", "").strip()
-        assert len(output_text) > 0, "Ollama returned empty response string"
+    resp = await service.generate_chat(
+        ChatRequest(
+            messages=[ChatMessage(role="user", content="Respond with only the single word: OK")],
+            temperature=0.0,
+        )
+    )
+    assert len(resp.message.content.strip()) > 0

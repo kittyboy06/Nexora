@@ -51,11 +51,11 @@ Expected JSON Schema:
 
 
 class Planner:
-    """Generates structured plans using Ollama with self-correction retry."""
+    """Generates structured plans using the local model provider with self-correction retry."""
 
     def __init__(
         self,
-        ollama_service: ModelProvider,
+        model_service: ModelProvider,
         validator: PlanValidator,
         registry: ToolRegistry,
         settings: Settings,
@@ -63,13 +63,13 @@ class Planner:
         model_profiles: ModelProfileRegistry | None = None,
         memory_service: Any | None = None,
     ):
-        self.ollama = ollama_service
+        self.model_service = model_service
         self.validator = validator
         self.registry = registry
         self.settings = settings
         self.guard = guard
         self.model_profiles = model_profiles or ModelProfileRegistry(settings)
-        self.model_router = HybridModelRouter(self.model_profiles, settings, ollama_service, guard)
+        self.model_router = HybridModelRouter(self.model_profiles, settings, model_service, guard)
         self.memory_service = memory_service
 
     def _build_system_prompt(self, profile_instruction: str = "") -> str:
@@ -80,7 +80,7 @@ class Planner:
 
     async def route_task(self, prompt: str, profile_override: str | None = None) -> RouteSelection:
         """Classify task and select a model profile with escalation and fallback."""
-        self.model_router.ollama = self.ollama
+        self.model_router.model_provider = self.model_service
         selection = await self.model_router.route(prompt, profile_override=profile_override)
         logger.info(
             "Routed planning task to profile=%s model=%s kind=%s escalated=%s reason=%s",
@@ -120,9 +120,9 @@ class Planner:
                     )
                 )
 
-            # Enforce GPU inference lock
+            # Enforce GPU/CPU inference lock
             async with self.guard.acquire():
-                chat_resp = await self.ollama.generate_chat(
+                chat_resp = await self.model_service.generate_chat(
                     ChatRequest(
                         messages=messages,
                         model=selection.model,

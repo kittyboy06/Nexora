@@ -19,34 +19,41 @@ class InferenceBusyException(NexoraException):
         super().__init__(message=message, code="INFERENCE_BUSY", status_code=503, details=details)
 
 
-class OllamaUnavailableException(NexoraException):
-    """Raised when the local Ollama daemon cannot be reached."""
+class ModelNotInstalledException(NexoraException):
+    """Raised when no local GGUF model is installed or the inference runtime is unavailable."""
 
-    def __init__(self, message: str = "Local Ollama service is unreachable at configured URL.", details: dict | list | None = None):
-        super().__init__(message=message, code="OLLAMA_UNAVAILABLE", status_code=503, details=details)
+    def __init__(self, message: str = "No local GGUF model is installed in the configured models directory.", details: dict | list | None = None):
+        super().__init__(message=message, code="MODEL_NOT_INSTALLED", status_code=404, details=details)
 
 
 class ModelNotFoundException(NexoraException):
-    """Raised when the requested model is not installed in Ollama."""
+    """Raised when the requested local GGUF model cannot be found."""
 
     def __init__(self, model_name: str, details: dict | list | None = None):
-        message = f"Model '{model_name}' is not installed in local Ollama."
+        message = f"Model '{model_name}' was not found in the local models directory."
         super().__init__(message=message, code="MODEL_NOT_FOUND", status_code=404, details=details)
 
 
+class ModelLoadException(NexoraException):
+    """Raised when loading or executing a local GGUF model fails."""
+
+    def __init__(self, message: str = "Failed to load local GGUF model.", details: dict | list | None = None):
+        super().__init__(message=message, code="MODEL_LOAD_FAILED", status_code=500, details=details)
+
+
 class InferenceTimeoutException(NexoraException):
-    """Raised when Ollama inference execution exceeds the configured timeout."""
+    """Raised when local model inference exceeds the configured timeout."""
 
     def __init__(self, timeout_seconds: float, details: dict | list | None = None):
         message = f"Model inference timed out after {timeout_seconds}s."
         super().__init__(message=message, code="INFERENCE_TIMEOUT", status_code=504, details=details)
 
 
-class OllamaMalformedResponseException(NexoraException):
-    """Raised when Ollama returns an unexpected or invalid response body."""
+class HuggingFaceDownloadException(NexoraException):
+    """Raised when querying or downloading a model from Hugging Face fails."""
 
-    def __init__(self, message: str = "Ollama returned an unexpected or malformed response.", details: dict | list | None = None):
-        super().__init__(message=message, code="OLLAMA_MALFORMED_RESPONSE", status_code=502, details=details)
+    def __init__(self, message: str = "Hugging Face model download failed.", details: dict | list | None = None, status_code: int = 502):
+        super().__init__(message=message, code="HF_DOWNLOAD_ERROR", status_code=status_code, details=details)
 
 
 class InvalidStateTransitionException(NexoraException):

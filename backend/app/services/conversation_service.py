@@ -25,7 +25,7 @@ from backend.app.models.conversation import (
     WorkItemIntent,
     WorkItemStatus,
 )
-from backend.app.services.ollama_service import OllamaService
+from backend.app.services.model_provider import ModelProvider
 
 logger = logging.getLogger("nexora.conversation.service")
 
@@ -42,13 +42,13 @@ class ConversationService:
     def __init__(
         self,
         settings: Settings,
-        ollama: OllamaService,
+        model_service: ModelProvider,
         guard: InferenceGuard,
         intent_classifier: IntentClassifier,
         task_manager: Any = None,
     ):
         self.settings = settings
-        self.ollama = ollama
+        self.model_service = model_service
         self.guard = guard
         self.intent_classifier = intent_classifier
         self.task_manager = task_manager
@@ -176,7 +176,7 @@ class ConversationService:
         assistant_msg: ConversationMessage
         created_work_item: ConversationWorkItem | None = None
 
-        target_model = model_override or await self.ollama.resolve_active_model()
+        target_model = model_override or await self.model_service.resolve_active_model()
 
         # 2. Handle Intent
         if classification.intent == WorkItemIntent.ANSWER:
@@ -187,7 +187,7 @@ class ConversationService:
                 messages_payload.append(ChatMessage(role=m.role, content=m.content))
 
             async with self.guard.acquire():
-                resp = await self.ollama.generate_chat(
+                resp = await self.model_service.generate_chat(
                     ChatRequest(
                         model=target_model,
                         temperature=0.7,

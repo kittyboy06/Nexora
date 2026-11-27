@@ -12,11 +12,13 @@ class Settings(BaseSettings):
     HOST: str = "127.0.0.1"
     PORT: int = 8000
 
-    # Ollama LLM Configuration
-    OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = ""
-    OLLAMA_CONNECT_TIMEOUT_SECONDS: float = 3.0
-    OLLAMA_INFERENCE_TIMEOUT_SECONDS: float = 120.0
+    # Local Hugging Face GGUF LLM Configuration
+    MODELS_DIR: str = "data/models"
+    ACTIVE_MODEL: str = ""
+    MODEL_N_CTX: int = 8192
+    MODEL_N_GPU_LAYERS: int = -1
+    MODEL_N_THREADS: int = 0
+    MODEL_INFERENCE_TIMEOUT_SECONDS: float = 180.0
     MODEL_ROUTER_MODEL: str = ""
     MODEL_ROUTER_CONFIDENCE_THRESHOLD: float = Field(default=0.65, ge=0.0, le=1.0)
     MODEL_PROFILES_FILE: str = "data/model_profiles.json"
@@ -233,6 +235,21 @@ class Settings(BaseSettings):
         else:
             candidate = Path.cwd() / p
         return candidate.resolve()
+
+    def get_models_dir(self) -> Path:
+        """Resolve local GGUF models directory relative to workspace or absolute."""
+        p = Path(self.MODELS_DIR)
+        if p.is_absolute():
+            return p.resolve()
+        if Path.cwd().name == "backend":
+            candidate = Path.cwd().parent / p
+        else:
+            candidate = Path.cwd() / p
+        return candidate.resolve()
+
+    def get_local_model_settings_file(self) -> Path:
+        """Resolve path for persisted local model directory / active model overrides."""
+        return self.get_quarantine_data_dir().parent / "local_model_settings.json"
 
     def get_model_profiles_file(self) -> Path:
         """Resolve the editable specialist profile catalogue path."""

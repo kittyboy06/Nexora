@@ -3,7 +3,7 @@
     Runs the NEXORA Pre-Flight Diagnostics Doctor.
 
 .DESCRIPTION
-    Validates Python runtime, .NET 8 SDK, Ollama connectivity, Windows Job Objects,
+    Validates Python runtime, .NET 8 SDK, local GGUF runtime & models directory, Windows Job Objects,
     and SQLite WAL storage permissions.
 
 .PARAMETER Json

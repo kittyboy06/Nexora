@@ -1,7 +1,7 @@
 """Unit tests for robust JSON extraction across various LLM outputs."""
 
 import pytest
-from app.core.json_utils import clean_llm_text, extract_json_object
+from backend.app.core.json_utils import clean_llm_text, extract_json_object
 
 
 def test_clean_llm_text_removes_think_tags():

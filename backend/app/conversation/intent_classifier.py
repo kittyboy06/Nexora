@@ -8,7 +8,7 @@ from backend.app.core.guard import InferenceGuard
 from backend.app.core.json_utils import extract_json_object
 from backend.app.models.chat import ChatMessage, ChatRequest
 from backend.app.models.conversation import ChatMode, WorkItemIntent
-from backend.app.services.ollama_service import OllamaService
+from backend.app.services.model_provider import ModelProvider
 
 logger = logging.getLogger("nexora.conversation.intent")
 
@@ -34,8 +34,8 @@ class IntentClassificationResult:
 class IntentClassifier:
     """Classifies user messages to decide if an operational work item is needed."""
 
-    def __init__(self, ollama: OllamaService, guard: InferenceGuard):
-        self.ollama = ollama
+    def __init__(self, model_service: ModelProvider, guard: InferenceGuard):
+        self.model_service = model_service
         self.guard = guard
 
     async def classify(
@@ -73,7 +73,7 @@ class IntentClassifier:
 
         # 3. Model-Assisted Intent Classification (if available)
         try:
-            target_model = model or await self.ollama.resolve_active_model()
+            target_model = model or await self.model_service.resolve_active_model()
             classify_prompt = (
                 "You are NEXORA's intent classifier. Determine if the user is asking a conversational question "
                 "or requesting an operational task.\n"
@@ -83,7 +83,7 @@ class IntentClassifier:
                 f"User Prompt: {prompt}"
             )
             async with self.guard.acquire():
-                resp = await self.ollama.generate_chat(
+                resp = await self.model_service.generate_chat(
                     ChatRequest(
                         model=target_model,
                         temperature=0.0,

@@ -52,6 +52,8 @@ if (-not $SkipBackendFreeze) {
         --collect-submodules starlette `
         --collect-submodules pydantic `
         --collect-submodules pydantic_settings `
+        --collect-all llama_cpp `
+        --collect-submodules huggingface_hub `
         --add-data "data/model_profiles.json;data" `
         --distpath $distServerDir `
         backend/server_entrypoint.py

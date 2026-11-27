@@ -1,4 +1,4 @@
-"""Profile catalogue, live Ollama inventory and task-specific routing."""
+"""Profile catalogue, local GGUF inventory and task-specific routing."""
 
 import json
 import logging
@@ -24,7 +24,7 @@ logger = logging.getLogger("nexora.model_registry")
 
 
 class ModelProfileRegistry:
-    """Loads editable profiles and filters them against the live local inventory."""
+    """Loads editable profiles and filters them against the local GGUF inventory."""
 
     def __init__(self, settings: Settings):
         self.path = settings.get_model_profiles_file()
@@ -34,7 +34,7 @@ class ModelProfileRegistry:
 
     def _ensure_primary_fallback(self, catalogue: ModelProfileCatalogue) -> None:
         """Preserve pre-registry behavior when users configure a different primary model."""
-        target_model = self.settings.OLLAMA_MODEL
+        target_model = self.settings.ACTIVE_MODEL
         if not target_model:
             return
         if not any(profile.enabled and (profile.model in (target_model, "auto", "")) for profile in catalogue.profiles):
@@ -129,10 +129,10 @@ class ModelProfileRegistry:
             ),
         ])
 
-    async def list_profiles(self, ollama: ModelProvider) -> ModelProfileListResponse:
-        installed = [item.name for item in await ollama.list_models()]
+    async def list_profiles(self, model_provider: ModelProvider) -> ModelProfileListResponse:
+        installed = [item.name for item in await model_provider.list_models()]
         profiles = [
-            ModelProfileStatus(**profile.model_dump(), installed=ollama.model_matches(profile.model, installed))
+            ModelProfileStatus(**profile.model_dump(), installed=model_provider.model_matches(profile.model, installed))
             for profile in self.catalogue.profiles if profile.enabled
         ]
         return ModelProfileListResponse(profiles=profiles, count=len(profiles))
@@ -147,40 +147,40 @@ class ModelProfileRegistry:
 class HybridModelRouter:
     """Classify with a lightweight model, escalate uncertain routes, then pick a profile."""
 
-    def __init__(self, profiles: ModelProfileRegistry, settings: Settings, ollama: ModelProvider, guard: InferenceGuard):
+    def __init__(self, profiles: ModelProfileRegistry, settings: Settings, model_provider: ModelProvider, guard: InferenceGuard):
         self.profiles = profiles
         self.settings = settings
-        self.ollama = ollama
+        self.model_provider = model_provider
         self.guard = guard
 
     async def route(self, task: str, profile_override: str | None = None) -> RouteSelection:
-        inventory = [item.name for item in await self.ollama.list_models()]
+        inventory = [item.name for item in await self.model_provider.list_models()]
         available = [
             profile for profile in self.profiles.catalogue.profiles
-            if profile.enabled and self.ollama.model_matches(profile.model, inventory)
+            if profile.enabled and self.model_provider.model_matches(profile.model, inventory)
         ]
         if profile_override:
             profile = self.profiles.profile(profile_override)
-            if not self.ollama.model_matches(profile.model, inventory):
+            if not self.model_provider.model_matches(profile.model, inventory):
                 raise ModelNotFoundException(model_name=profile.model, details={"profile_id": profile.profile_id})
             kind = next(iter(profile.specialties), TaskKind.GENERAL)
             actual_model = profile.model
             if actual_model in ("auto", "", "default"):
-                actual_model = await self.ollama.resolve_active_model()
+                actual_model = await self.model_provider.resolve_active_model()
             return RouteSelection(profile_id=profile.profile_id, model=actual_model, task_kind=kind,
                                   reason="manual profile override")
 
         router_model = self.settings.MODEL_ROUTER_MODEL
-        if not router_model or not self.ollama.model_matches(router_model, inventory):
-            router_model = self.settings.OLLAMA_MODEL
-        if not router_model or not self.ollama.model_matches(router_model, inventory):
-            router_model = await self.ollama.resolve_active_model()
+        if not router_model or not self.model_provider.model_matches(router_model, inventory):
+            router_model = self.settings.ACTIVE_MODEL
+        if not router_model or not self.model_provider.model_matches(router_model, inventory):
+            router_model = await self.model_provider.resolve_active_model()
 
         kind, confidence = await self._classify(task, router_model)
         escalated = False
         if kind is None or confidence < self.settings.MODEL_ROUTER_CONFIDENCE_THRESHOLD:
-            fallback_model = self.settings.OLLAMA_MODEL or router_model
-            if fallback_model != router_model and self.ollama.model_matches(fallback_model, inventory):
+            fallback_model = self.settings.ACTIVE_MODEL or router_model
+            if fallback_model != router_model and self.model_provider.model_matches(fallback_model, inventory):
                 escalated = True
                 kind, confidence = await self._classify(task, fallback_model)
                 if confidence < self.settings.MODEL_ROUTER_CONFIDENCE_THRESHOLD:
@@ -201,12 +201,12 @@ class HybridModelRouter:
             selected = next((p for p in available if p.role != "router"), None)
         if selected is None:
             raise ModelNotFoundException(
-                model_name=self.settings.OLLAMA_MODEL or "auto",
-                details={"reason": "No enabled specialist profile references an installed model"},
+                model_name=self.settings.ACTIVE_MODEL or "auto",
+                details={"reason": "No enabled specialist profile references an installed local GGUF model"},
             )
         actual_model = selected.model
         if actual_model in ("auto", "", "default"):
-            actual_model = await self.ollama.resolve_active_model()
+            actual_model = await self.model_provider.resolve_active_model()
 
         return RouteSelection(profile_id=selected.profile_id, model=actual_model, task_kind=kind,
                               reason=reason, escalated=escalated)
@@ -219,7 +219,7 @@ class HybridModelRouter:
         )
         try:
             async with self.guard.acquire():
-                response = await self.ollama.generate_chat(ChatRequest(
+                response = await self.model_provider.generate_chat(ChatRequest(
                     model=model,
                     temperature=0.0,
                     messages=[ChatMessage(role="system", content="You route tasks to specialist models."),
