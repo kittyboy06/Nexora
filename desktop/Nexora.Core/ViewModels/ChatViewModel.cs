@@ -1,5 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,6 +13,7 @@ namespace Nexora.Desktop.ViewModels;
 public partial class ChatViewModel : ObservableObject
 {
     private readonly INexoraApiClient _apiClient;
+    private CancellationTokenSource? _workItemPollCts;
 
     public ObservableCollection<Conversation> Conversations { get; } = new();
     public ObservableCollection<ConversationMessage> Messages { get; } = new();
@@ -99,6 +102,7 @@ public partial class ChatViewModel : ObservableObject
     public async Task SelectConversationAsync(Conversation? conversation)
     {
         if (conversation == null) return;
+        StopWorkItemPolling();
         try
         {
             var full = await _apiClient.GetConversationAsync(conversation.ConversationId);
@@ -113,6 +117,7 @@ public partial class ChatViewModel : ObservableObject
             {
                 WorkItems.Add(w);
             }
+            StartWorkItemPollingIfNeeded();
         }
         catch (Exception ex)
         {
@@ -123,6 +128,7 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     public async Task NewConversationAsync()
     {
+        StopWorkItemPolling();
         try
         {
             var newConv = await _apiClient.CreateConversationAsync();
@@ -211,6 +217,36 @@ public partial class ChatViewModel : ObservableObject
             if (response.WorkItem != null)
             {
                 WorkItems.Add(response.WorkItem);
+                StartWorkItemPollingIfNeeded();
+            }
+
+            if (CurrentConversation != null)
+            {
+                var updatedTitle = !string.IsNullOrWhiteSpace(response.ConversationTitle)
+                    ? response.ConversationTitle
+                    : CurrentConversation.Title;
+
+                var updatedConv = CurrentConversation with
+                {
+                    Title = updatedTitle,
+                    UpdatedAt = response.Message.CreatedAt
+                };
+                CurrentConversation = updatedConv;
+
+                var existingIdx = -1;
+                for (var i = 0; i < Conversations.Count; i++)
+                {
+                    if (Conversations[i].ConversationId == updatedConv.ConversationId)
+                    {
+                        existingIdx = i;
+                        break;
+                    }
+                }
+                if (existingIdx >= 0)
+                {
+                    Conversations.RemoveAt(existingIdx);
+                }
+                Conversations.Insert(0, updatedConv);
             }
         }
         catch (Exception ex)
@@ -229,6 +265,81 @@ public partial class ChatViewModel : ObservableObject
         if (item != null)
         {
             WorkItemNavigationRequested?.Invoke(item);
+        }
+    }
+
+    private void StopWorkItemPolling()
+    {
+        _workItemPollCts?.Cancel();
+        _workItemPollCts?.Dispose();
+        _workItemPollCts = null;
+    }
+
+    private void StartWorkItemPollingIfNeeded()
+    {
+        var convId = CurrentConversation?.ConversationId;
+        if (string.IsNullOrEmpty(convId) || !WorkItems.Any(w => w.ShowProgressBar))
+        {
+            StopWorkItemPolling();
+            return;
+        }
+
+        StopWorkItemPolling();
+        var cts = new CancellationTokenSource();
+        _workItemPollCts = cts;
+        _ = PollActiveWorkItemsAsync(convId, cts.Token);
+    }
+
+    private async Task PollActiveWorkItemsAsync(string conversationId, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(750, ct);
+                if (CurrentConversation?.ConversationId != conversationId)
+                {
+                    break;
+                }
+
+                var updated = await _apiClient.GetConversationAsync(conversationId, ct);
+                if (updated == null || CurrentConversation?.ConversationId != conversationId)
+                {
+                    break;
+                }
+
+                if (WorkItems.Count == updated.WorkItems.Count)
+                {
+                    for (var i = 0; i < updated.WorkItems.Count; i++)
+                    {
+                        if (!Equals(WorkItems[i], updated.WorkItems[i]))
+                        {
+                            WorkItems[i] = updated.WorkItems[i];
+                        }
+                    }
+                }
+                else
+                {
+                    WorkItems.Clear();
+                    foreach (var wi in updated.WorkItems)
+                    {
+                        WorkItems.Add(wi);
+                    }
+                }
+
+                if (!WorkItems.Any(w => w.ShowProgressBar))
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on view/conversation switch
+        }
+        catch
+        {
+            // Ignore transient polling failures
         }
     }
 }

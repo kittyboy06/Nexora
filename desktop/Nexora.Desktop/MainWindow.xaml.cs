@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Nexora.Desktop.Models;
 using Nexora.Desktop.ViewModels;
 using Windows.Graphics;
@@ -9,6 +12,8 @@ namespace Nexora.Desktop;
 public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; }
+    private readonly List<Grid> _responsiveGrids = new();
+    private bool? _lastIsCompact;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -18,6 +23,7 @@ public sealed partial class MainWindow : Window
         if (Content is FrameworkElement root)
         {
             root.DataContext = ViewModel;
+            CollectResponsiveGrids(root);
 
             ViewModel.ThemeChanged += mode =>
             {
@@ -32,5 +38,89 @@ public sealed partial class MainWindow : Window
 
         Title = "NEXORA Desktop Control Plane";
         AppWindow.Resize(new SizeInt32(1150, 780));
+        this.SizeChanged += OnWindowSizeChanged;
+        ApplyResponsiveLayout(1150);
+    }
+
+    private void CollectResponsiveGrids(DependencyObject parent)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Grid g && string.Equals(g.Tag as string, "ResponsiveSplit", StringComparison.Ordinal))
+            {
+                _responsiveGrids.Add(g);
+            }
+            CollectResponsiveGrids(child);
+        }
+    }
+
+    private void OnWindowSizeChanged(object sender, WindowSizeChangedEventArgs args)
+    {
+        ApplyResponsiveLayout(args.Size.Width);
+    }
+
+    private void ApplyResponsiveLayout(double windowWidth)
+    {
+        bool isCompact = windowWidth < 820;
+        if (_lastIsCompact == isCompact)
+        {
+            return;
+        }
+        _lastIsCompact = isCompact;
+
+        foreach (var grid in _responsiveGrids)
+        {
+            if (grid.ColumnDefinitions.Count < 2 || grid.Children.Count < 2)
+            {
+                continue;
+            }
+
+            while (grid.RowDefinitions.Count < 2)
+            {
+                grid.RowDefinitions.Add(new RowDefinition());
+            }
+
+            if (grid.Children[0] is not FrameworkElement firstPane || grid.Children[1] is not FrameworkElement secondPane)
+            {
+                continue;
+            }
+
+            if (isCompact)
+            {
+                grid.ColumnDefinitions[0].MinWidth = 0;
+                grid.ColumnDefinitions[0].MaxWidth = double.PositiveInfinity;
+                grid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+                grid.ColumnDefinitions[1].Width = new GridLength(0, GridUnitType.Pixel);
+
+                grid.RowDefinitions[0].Height = new GridLength(0.38, GridUnitType.Star);
+                grid.RowDefinitions[1].Height = new GridLength(0.62, GridUnitType.Star);
+                grid.ColumnSpacing = 0;
+                grid.RowSpacing = 12;
+
+                Grid.SetColumn(firstPane, 0);
+                Grid.SetRow(firstPane, 0);
+                Grid.SetColumn(secondPane, 0);
+                Grid.SetRow(secondPane, 1);
+            }
+            else
+            {
+                grid.ColumnDefinitions[0].MinWidth = 220;
+                grid.ColumnDefinitions[0].MaxWidth = 440;
+                grid.ColumnDefinitions[0].Width = new GridLength(0.35, GridUnitType.Star);
+                grid.ColumnDefinitions[1].Width = new GridLength(0.65, GridUnitType.Star);
+
+                grid.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+                grid.RowDefinitions[1].Height = new GridLength(0, GridUnitType.Pixel);
+                grid.ColumnSpacing = 16;
+                grid.RowSpacing = 0;
+
+                Grid.SetColumn(firstPane, 0);
+                Grid.SetRow(firstPane, 0);
+                Grid.SetColumn(secondPane, 1);
+                Grid.SetRow(secondPane, 0);
+            }
+        }
     }
 }

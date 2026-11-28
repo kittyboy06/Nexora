@@ -9,6 +9,17 @@ using TaskStatus = Nexora.Desktop.Models.TaskStatus;
 
 namespace Nexora.Desktop.ViewModels;
 
+public record ExecutionTraceEntry(
+    string ToolName,
+    StepStatus Status,
+    string OutputSummary,
+    string? ErrorText,
+    string DurationLabel)
+{
+    public bool HasOutput => !string.IsNullOrWhiteSpace(OutputSummary);
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+}
+
 public partial class TaskDetailViewModel : ObservableObject
 {
     private readonly INexoraApiClient _apiClient;
@@ -22,6 +33,10 @@ public partial class TaskDetailViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CurrentTaskRouting))]
     [NotifyPropertyChangedFor(nameof(CurrentTaskSteps))]
     [NotifyPropertyChangedFor(nameof(CanCancel))]
+    [NotifyPropertyChangedFor(nameof(CurrentTaskError))]
+    [NotifyPropertyChangedFor(nameof(HasTaskError))]
+    [NotifyPropertyChangedFor(nameof(CurrentTaskResultSummary))]
+    [NotifyPropertyChangedFor(nameof(HasResultSummary))]
     private AgentTask? _currentTask;
 
     [ObservableProperty]
@@ -43,6 +58,7 @@ public partial class TaskDetailViewModel : ObservableObject
 
     public ObservableCollection<ResearchEvidenceDto> ResearchEvidence { get; } = new();
     public ObservableCollection<QuarantineItemDto> QuarantinedDownloads { get; } = new();
+    public ObservableCollection<ExecutionTraceEntry> ExecutionTraceItems { get; } = new();
 
     [ObservableProperty]
     private bool _hasResearchEvidence;
@@ -58,6 +74,11 @@ public partial class TaskDetailViewModel : ObservableObject
     public System.Collections.Generic.IReadOnlyList<PlanStep> CurrentTaskSteps => (System.Collections.Generic.IReadOnlyList<PlanStep>?)CurrentTask?.Plan?.Steps ?? Array.Empty<PlanStep>();
     public bool CanCancel => CurrentTask != null && !IsCancelling && CurrentTask.Status is not (TaskStatus.COMPLETED or TaskStatus.FAILED or TaskStatus.CANCELLED);
     public bool HasFleetNodes => FleetNodes.Count > 0;
+    public bool HasExecutionTrace => ExecutionTraceItems.Count > 0;
+    public string? CurrentTaskError => CurrentTask?.ErrorMessage;
+    public bool HasTaskError => !string.IsNullOrWhiteSpace(CurrentTaskError);
+    public string? CurrentTaskResultSummary => CurrentTask?.ResultSummary;
+    public bool HasResultSummary => !string.IsNullOrWhiteSpace(CurrentTaskResultSummary);
 
     public event Action<ActionApproval>? ApprovalRequested;
 
@@ -109,7 +130,48 @@ public partial class TaskDetailViewModel : ObservableObject
             }
         }
 
+        ExecutionTraceItems.Clear();
+        if (value?.ExecutionTrace != null)
+        {
+            foreach (var trace in value.ExecutionTrace)
+            {
+                ExecutionTraceItems.Add(new ExecutionTraceEntry(
+                    trace.ToolName,
+                    trace.Status,
+                    FormatTraceOutput(trace.Output),
+                    trace.Error,
+                    $"{trace.DurationMs:0} ms"));
+            }
+        }
+        OnPropertyChanged(nameof(HasExecutionTrace));
+
         _ = RefreshResearchAsync();
+    }
+
+    private static string FormatTraceOutput(object? output)
+    {
+        if (output == null)
+        {
+            return string.Empty;
+        }
+
+        string raw;
+        if (output is System.Text.Json.JsonElement elem)
+        {
+            raw = elem.ValueKind == System.Text.Json.JsonValueKind.String
+                ? elem.GetString() ?? string.Empty
+                : System.Text.Json.JsonSerializer.Serialize(
+                    elem,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+        else
+        {
+            raw = output.ToString() ?? string.Empty;
+        }
+
+        raw = raw.Trim();
+        const int maxLength = 2500;
+        return raw.Length <= maxLength ? raw : $"{raw[..maxLength]}\n... (truncated)";
     }
 
     [RelayCommand]

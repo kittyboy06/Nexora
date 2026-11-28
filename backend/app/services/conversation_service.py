@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
@@ -14,6 +15,7 @@ from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConversationNotFoundException
 from backend.app.core.guard import InferenceGuard
 from backend.app.core.security_scrubber import scrub_secrets
+from backend.app.models.agent import StepStatus, TaskStatus
 from backend.app.models.chat import ChatMessage, ChatRequest
 from backend.app.models.conversation import (
     AuthorizationState,
@@ -30,9 +32,11 @@ from backend.app.services.model_provider import ModelProvider
 logger = logging.getLogger("nexora.conversation.service")
 
 DEFAULT_CHAT_SYSTEM_INSTRUCTION = (
-    "You are NEXORA, a privacy-first autonomous local AI assistant. "
-    "Provide helpful, direct, and conversational responses. "
-    "Do not invent task commands or format output as task plans unless explicitly instructed."
+    "You are NEXORA, a privacy-first local AI assistant and autonomous Windows control plane. "
+    "Your capabilities include: local GGUF chat, multi-step file/terminal/app agent tasks with human approvals, "
+    "Markdown Skills, Universal MCP tool integration, web research, isolated Python code sandboxing, "
+    "persistent memory, Desktop Vision UI automation, and background scheduling. "
+    "Answer questions directly and conversationally. Do not invent tool calls or task plans unless asked."
 )
 
 
@@ -101,12 +105,134 @@ class ConversationService:
             active.sort(key=lambda c: c.updated_at, reverse=True)
             return active
 
+    async def _sync_work_items(self, conv: Conversation) -> bool:
+        """Synchronize work-item status, progress percentage, and final output with TaskManager state."""
+        if not self.task_manager or not getattr(self.task_manager, "state_manager", None):
+            return False
+
+        changed = False
+        for item in conv.work_items:
+            if not item.target_id or not item.target_id.startswith("task_"):
+                continue
+            if item.status == WorkItemStatus.CANCELLED:
+                continue
+            if (
+                item.status in {WorkItemStatus.COMPLETED, WorkItemStatus.FAILED}
+                and item.progress_percent == 100
+                and item.result_summary is not None
+            ):
+                continue
+            try:
+                task = await self.task_manager.state_manager.get_task(item.target_id)
+            except Exception:
+                continue
+
+            next_pct = item.progress_percent
+            next_label = item.progress_label
+            next_result = item.result_summary
+
+            if task.status == TaskStatus.COMPLETED:
+                next_status = WorkItemStatus.COMPLETED
+                next_auth = (
+                    AuthorizationState.APPROVED
+                    if item.authorization_state == AuthorizationState.APPROVAL_PENDING
+                    else item.authorization_state
+                )
+                next_pct = 100
+                next_label = "Completed"
+                summary_text = (getattr(task, "result_summary", None) or "").strip()
+                if not summary_text and getattr(task, "execution_trace", None):
+                    succeeded_outputs = [
+                        str(r.output).strip()
+                        for r in task.execution_trace
+                        if r.status == StepStatus.SUCCEEDED and r.output not in (None, "")
+                    ]
+                    if succeeded_outputs:
+                        summary_text = succeeded_outputs[-1][:2500]
+                if summary_text:
+                    next_result = summary_text
+            elif task.status in {
+                TaskStatus.FAILED,
+                TaskStatus.REJECTED,
+                TaskStatus.EXPIRED,
+                TaskStatus.INTERRUPTED,
+            }:
+                next_status = WorkItemStatus.FAILED
+                if task.status == TaskStatus.REJECTED:
+                    next_auth = AuthorizationState.REJECTED
+                elif task.status == TaskStatus.EXPIRED:
+                    next_auth = AuthorizationState.EXPIRED
+                else:
+                    next_auth = item.authorization_state
+                next_pct = 100
+                next_label = "Failed"
+                err_text = (getattr(task, "result_summary", None) or getattr(task, "error_message", None) or "").strip()
+                if err_text:
+                    next_result = err_text
+            elif task.status == TaskStatus.CANCELLED:
+                next_status = WorkItemStatus.CANCELLED
+                next_auth = item.authorization_state
+                next_label = "Cancelled"
+            elif task.status == TaskStatus.WAITING_APPROVAL:
+                next_status = WorkItemStatus.WAITING_APPROVAL
+                next_auth = AuthorizationState.APPROVAL_PENDING
+                next_pct = max(item.progress_percent, 35)
+                next_label = "Waiting for approval"
+            else:
+                next_status = WorkItemStatus.RUNNING
+                next_auth = item.authorization_state
+                if task.status == TaskStatus.SUBMITTED:
+                    next_pct, next_label = 5, "Queued..."
+                elif task.status == TaskStatus.PARSING:
+                    next_pct, next_label = 12, "Parsing request..."
+                elif task.status == TaskStatus.PLANNING:
+                    next_pct, next_label = 22, "Planning steps..."
+                elif task.plan and task.plan.steps:
+                    total_steps = len(task.plan.steps)
+                    done_steps = sum(1 for s in task.plan.steps if s.status == StepStatus.SUCCEEDED)
+                    if done_steps >= total_steps:
+                        next_pct = 92
+                        next_label = "Synthesizing explanation..."
+                    else:
+                        next_pct = 25 + int(round((done_steps / total_steps) * 65))
+                        active_step = next(
+                            (s for s in task.plan.steps if s.status == StepStatus.RUNNING),
+                            None,
+                        ) or next((s for s in task.plan.steps if s.status == StepStatus.PENDING), None)
+                        tool_name = active_step.tool_call.tool_name if active_step else "step"
+                        next_label = f"Step {min(done_steps + 1, total_steps)}/{total_steps}: {tool_name}"
+                else:
+                    next_pct, next_label = 30, "Executing..."
+
+            if (
+                item.status != next_status
+                or item.authorization_state != next_auth
+                or item.progress_percent != next_pct
+                or item.progress_label != next_label
+                or item.result_summary != next_result
+            ):
+                item.status = next_status
+                item.authorization_state = next_auth
+                item.progress_percent = next_pct
+                item.progress_label = next_label
+                item.result_summary = next_result
+                item.updated_at = datetime.now(timezone.utc)
+                changed = True
+
+        if changed:
+            conv.updated_at = datetime.now(timezone.utc)
+            self._persist_atomic(conv)
+        return changed
+
     async def get_conversation(self, conversation_id: str) -> Conversation:
         """Retrieve a conversation by ID."""
         async with self._lock:
             if conversation_id in self._conversations:
-                return self._conversations[conversation_id]
-            return await self._load_from_disk(conversation_id)
+                conv = self._conversations[conversation_id]
+            else:
+                conv = await self._load_from_disk(conversation_id)
+            await self._sync_work_items(conv)
+            return conv
 
     async def create_conversation(self, title: str | None = None) -> Conversation:
         """Create and persist a new conversation."""
@@ -157,10 +283,6 @@ class ConversationService:
 
         async with self._lock:
             conv.messages.append(user_msg)
-            # Update title from first user message if still default
-            if conv.title == "New Conversation":
-                words = scrubbed_content.split()[:5]
-                conv.title = " ".join(words) if words else "Conversation"
             conv.updated_at = user_msg.created_at
             self._persist_atomic(conv)
 
@@ -183,6 +305,18 @@ class ConversationService:
             # Conversational Response
             messages_payload = [ChatMessage(role="system", content=DEFAULT_CHAT_SYSTEM_INSTRUCTION)]
             # Include last 6 turns for context
+            completed_summaries = [
+                f"[Completed {w.intent.value}: {w.summary}]\n{w.result_summary[:1800]}"
+                for w in conv.work_items[-3:]
+                if w.result_summary
+            ]
+            if completed_summaries:
+                messages_payload.append(
+                    ChatMessage(
+                        role="system",
+                        content="Recent research/task findings in this conversation:\n\n" + "\n\n".join(completed_summaries),
+                    )
+                )
             for m in conv.messages[-6:]:
                 messages_payload.append(ChatMessage(role=m.role, content=m.content))
 
@@ -204,16 +338,22 @@ class ConversationService:
                 model=target_model,
             )
 
-        elif classification.intent == WorkItemIntent.TASK:
-            # Actionable Task
+        elif classification.intent in (WorkItemIntent.TASK, WorkItemIntent.RESEARCH):
+            # Actionable Task or Research workflow backed by TaskManager
+            is_research = classification.intent == WorkItemIntent.RESEARCH
+            target_module = "research" if is_research else "tasks"
+            profile_id = "research-planner" if is_research else None
+
             created_work_item = ConversationWorkItem(
                 conversation_id=conversation_id,
                 source_message_id=user_msg.message_id,
-                intent=WorkItemIntent.TASK,
-                target_module="tasks",
+                intent=classification.intent,
+                target_module=target_module,
                 summary=classification.summary,
                 status=WorkItemStatus.RUNNING,
                 authorization_state=AuthorizationState.NONE,
+                progress_percent=5,
+                progress_label="Queued...",
             )
 
             task_id = "pending_task"
@@ -222,7 +362,7 @@ class ConversationService:
                     agent_task = await self.task_manager.create_and_start_task(
                         scrubbed_content,
                         background_tasks=background_tasks,
-                        model_profile_id=model_override,
+                        model_profile_id=profile_id,
                     )
                     task_id = agent_task.task_id
                     created_work_item.target_id = task_id
@@ -230,10 +370,14 @@ class ConversationService:
                     logger.warning("Failed to start background task for work item: %s", exc)
                     created_work_item.status = WorkItemStatus.FAILED
                     created_work_item.summary += f" (Creation failed: {exc})"
+            else:
+                created_work_item.status = WorkItemStatus.DRAFT
+                created_work_item.authorization_state = AuthorizationState.CONFIRMATION_NEEDED
 
+            kind_label = "research task" if is_research else "operational task"
             reply_text = (
-                f"I've initiated an operational task (**{task_id}**): {classification.summary}.\n\n"
-                "You can monitor its plan and step approvals directly in the work card below or on the Tasks page."
+                f"I've initiated a {kind_label} (**{task_id}**): {classification.summary}.\n\n"
+                "Live progress and the final output will appear below. Click **Open** to inspect detailed execution steps or approvals."
             )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,
@@ -245,9 +389,8 @@ class ConversationService:
             )
 
         else:
-            # Other Modules (Research, Skill Import, MCP Onboarding, Desktop Vision, Scheduler)
+            # Other Modules (Skill Import, MCP Onboarding, Desktop Vision, Scheduler)
             module_map = {
-                WorkItemIntent.RESEARCH: "research",
                 WorkItemIntent.SKILL_IMPORT: "skills",
                 WorkItemIntent.MCP_ONBOARD: "mcp",
                 WorkItemIntent.DESKTOP_VISION: "vision",
@@ -278,8 +421,15 @@ class ConversationService:
                 work_item_ids=[created_work_item.work_item_id],
             )
 
-        # 3. Persist Turn and Work Item
+        # 3. Use model-derived topic summary for dynamic conversation title, then persist turn
         async with self._lock:
+            if conv.title in ("New Conversation", "Conversation", ""):
+                dynamic_title = self._derive_dynamic_title(
+                    user_text=scrubbed_content,
+                    model_summary=classification.summary,
+                )
+                if dynamic_title:
+                    conv.title = dynamic_title
             if created_work_item:
                 conv.work_items.append(created_work_item)
             conv.messages.append(assistant_msg)
@@ -287,6 +437,31 @@ class ConversationService:
             self._persist_atomic(conv)
 
         return assistant_msg, created_work_item
+
+    @staticmethod
+    def _derive_dynamic_title(user_text: str, model_summary: str | None = None) -> str | None:
+        """Use the model-generated summary (skipping pure greetings) as the conversation title."""
+        candidate = scrub_secrets((model_summary or "").strip()).strip(" .?!\"'")
+        if candidate.casefold() in (
+            "greeting",
+            "greetings",
+            "conversational reply",
+            "conversational inquiry",
+            "conversational answer requested",
+            "",
+        ):
+            if candidate.casefold() in ("greeting", "greetings"):
+                return None
+            candidate = scrub_secrets(user_text.strip()).strip(" .?!\"'")
+
+        words = candidate.split()[:6]
+        if not words:
+            return None
+
+        title = " ".join(words)
+        if len(title) > 48:
+            title = title[:45].rstrip() + "..."
+        return title[0].upper() + title[1:] if len(title) > 1 else title.upper()
 
     async def record_event(self, event: ConversationEvent) -> None:
         """Record an operational lifecycle event and update work item if linked."""

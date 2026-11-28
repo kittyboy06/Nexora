@@ -7,12 +7,12 @@ from backend.app.tools.base import BaseTool
 
 class FileSearchArgs(BaseModel):
     pattern: str = Field(..., min_length=1, description="Glob pattern to search (e.g. '*.py', '*report*')")
-    path: str = Field(default=".", description="Subdirectory to search inside workspace")
+    path: str = Field(default=".", description="Directory to search. Use '.' for workspace root, or an absolute path like 'D:\\\\projects'.")
 
 
 class FileSearchTool(BaseTool):
     name = "file_search"
-    description = "Recursively search for files matching a pattern within workspace."
+    description = "Recursively search for files matching a glob pattern on the filesystem."
     risk_level = RiskLevel.SAFE
     args_schema = FileSearchArgs
 

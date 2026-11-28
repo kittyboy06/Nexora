@@ -4,7 +4,7 @@ from typing import Any, Optional, Type
 from pydantic import BaseModel, Field
 
 from backend.app.models.agent import RiskLevel
-from backend.app.memory.models import MemoryCategory
+from backend.app.memory.models import MemoryCategory, MemoryProposal, SensitivityLevel
 from backend.app.memory.retrieval import MemoryRetrievalEngine
 from backend.app.memory.store import DurableMemoryStore
 from backend.app.tools.base import BaseTool
@@ -88,11 +88,65 @@ class MemoryQueryTool(BaseTool):
         }
 
 
+class MemoryProposeArgs(BaseModel):
+    """Input parameters for proposing a durable memory record."""
+
+    key: str = Field(..., min_length=1, max_length=120, description="Short unique memory key")
+    value: str = Field(..., min_length=1, description="Fact or user preference text to store")
+    category: str = Field(
+        default="user_preference",
+        description="Memory category: 'user_preference', 'project_fact', or 'system_constraint'",
+    )
+    provenance_reason: str = Field(
+        default="Recorded by agent tool execution",
+        description="Reason or evidence supporting this memory",
+    )
+
+
+class MemoryProposeTool(BaseTool):
+    """Proposes and screens a new durable memory item for persistent recall."""
+
+    def __init__(self, store: DurableMemoryStore) -> None:
+        self.store = store
+        self.name = "memory_propose"
+        self.description = (
+            "Propose a new user preference, project fact, or system constraint to long-term memory "
+            "(screened against secret leakage)."
+        )
+        self.risk_level = RiskLevel.SENSITIVE
+        self.args_schema = MemoryProposeArgs
+
+    async def execute(
+        self,
+        key: str,
+        value: str,
+        category: str = "user_preference",
+        provenance_reason: str = "Recorded by agent tool execution",
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        cat_enum = MemoryCategory(category.lower())
+        proposal = MemoryProposal(
+            key=key,
+            category=cat_enum,
+            value=value,
+            sensitivity=SensitivityLevel.LOW,
+            provenance_reason=provenance_reason,
+        )
+        record = self.store.create_record(proposal, auto_approve=True, actor="agent")
+        return {
+            "id": record.id,
+            "key": record.key,
+            "category": record.category.value,
+            "status": record.status.value,
+            "value": record.value,
+        }
+
+
 def register_memory_tools(
     tool_registry: ToolRegistry,
     retrieval_engine: MemoryRetrievalEngine,
     store: DurableMemoryStore,
 ) -> None:
-    """Register memory query capabilities into NEXORA central tool registry."""
-    tool = MemoryQueryTool(retrieval_engine=retrieval_engine, store=store)
-    tool_registry.register(tool)
+    """Register memory query and proposal capabilities into NEXORA central tool registry."""
+    tool_registry.register(MemoryQueryTool(retrieval_engine=retrieval_engine, store=store))
+    tool_registry.register(MemoryProposeTool(store=store))

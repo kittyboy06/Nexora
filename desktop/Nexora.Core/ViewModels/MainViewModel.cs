@@ -14,13 +14,19 @@ public partial class MainViewModel : ObservableObject
     private readonly IBackendSupervisor _supervisor;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeState))]
     private bool _isBackendOnline;
 
     [ObservableProperty]
     private bool _isModelEngineReady;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeState))]
     private bool _isModelAvailable;
+
+    public string StatusBadgeState => !IsBackendOnline
+        ? "ERROR"
+        : (IsModelAvailable ? "HEALTHY" : "WAITING_APPROVAL");
 
     [ObservableProperty]
     private bool _isChatViewVisible = true;
@@ -30,6 +36,14 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isTasksViewVisible;
+
+    [ObservableProperty]
+    private bool _isTaskHistoryViewVisible;
+
+    [ObservableProperty]
+    private string _taskHistorySearchQuery = string.Empty;
+
+    partial void OnTaskHistorySearchQueryChanged(string value) => ApplyTaskHistoryFilter();
 
     [ObservableProperty]
     private bool _isSkillsViewVisible;
@@ -96,6 +110,9 @@ public partial class MainViewModel : ObservableObject
     public ModelsViewModel Models { get; }
 
     public ObservableCollection<AgentTask> RecentTasks { get; } = new();
+    public ObservableCollection<AgentTask> FilteredRecentTasks { get; } = new();
+    public int TotalTasksCount => RecentTasks.Count;
+    public bool HasNoFilteredTasks => FilteredRecentTasks.Count == 0;
 
     public MainViewModel(
         INexoraApiClient apiClient,
@@ -136,6 +153,7 @@ public partial class MainViewModel : ObservableObject
     {
         IsChatViewVisible = false;
         IsTasksViewVisible = false;
+        IsTaskHistoryViewVisible = false;
         IsSkillsViewVisible = false;
         IsMcpViewVisible = false;
         IsGeneratedToolsViewVisible = false;
@@ -150,6 +168,10 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsChatViewVisible = true;
+        if (Chat.CurrentConversation != null)
+        {
+            _ = Chat.SelectConversationAsync(Chat.CurrentConversation);
+        }
     }
 
     [RelayCommand]
@@ -164,6 +186,15 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsTasksViewVisible = true;
+        _ = LoadRecentTasksAsync();
+    }
+
+    [RelayCommand]
+    public void ShowTaskHistoryView()
+    {
+        HideAllViews();
+        IsTaskHistoryViewVisible = true;
+        _ = LoadRecentTasksAsync();
     }
 
     [RelayCommand]
@@ -228,11 +259,13 @@ public partial class MainViewModel : ObservableObject
                 await GeneratedTools.LoadAllAsync();
                 await Memory.LoadAllAsync();
                 await Scheduler.LoadSchedulesAsync();
-                StatusMessage = IsModelAvailable ? "Ready" : "No local model installed";
+                StatusMessage = IsModelAvailable
+                    ? $"Ready · {ActiveModel}"
+                    : "No local model installed";
             }
             else
             {
-                StatusMessage = "Failed to reach backend service.";
+                StatusMessage = "Backend unreachable.";
             }
         }
         catch (Exception ex)
@@ -256,7 +289,11 @@ public partial class MainViewModel : ObservableObject
             Models.ModelsDir = modelStatus.ModelsDir;
             Models.ActiveModel = ActiveModel;
             Models.AccelBackend = modelStatus.AccelBackend;
-            StatusMessage = IsModelAvailable ? "Ready" : "No local model installed";
+            StatusMessage = IsModelAvailable
+                ? $"Ready · {ActiveModel}"
+                : "No local model installed";
+            await Models.LoadLocalModelsAsync();
+            await Composer.LoadProfilesAsync();
 
             InstalledModels.Clear();
             if (modelStatus.InstalledModels != null)
@@ -310,7 +347,9 @@ public partial class MainViewModel : ObservableObject
             if (success)
             {
                 ActiveModel = value;
-                StatusMessage = $"Active model set to {value}";
+                Models.ActiveModel = value;
+                StatusMessage = $"Ready · {value}";
+                await Models.LoadLocalModelsAsync();
                 await Composer.LoadProfilesAsync();
             }
             else
@@ -335,6 +374,7 @@ public partial class MainViewModel : ObservableObject
             {
                 RecentTasks.Add(t);
             }
+            ApplyTaskHistoryFilter();
         }
         catch
         {
@@ -342,9 +382,49 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public async Task OpenTaskFromHistoryAsync(AgentTask? task)
+    {
+        if (task == null)
+        {
+            return;
+        }
+
+        ShowTasksView();
+        try
+        {
+            var fresh = await _apiClient.GetTaskAsync(task.TaskId);
+            TaskDetail.LoadTask(fresh);
+        }
+        catch
+        {
+            TaskDetail.LoadTask(task);
+        }
+    }
+
+    private void ApplyTaskHistoryFilter()
+    {
+        var query = TaskHistorySearchQuery?.Trim() ?? string.Empty;
+        FilteredRecentTasks.Clear();
+        foreach (var t in RecentTasks)
+        {
+            if (string.IsNullOrEmpty(query)
+                || t.TaskId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || t.Prompt.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || t.Status.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (t.Routing?.ProfileId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                FilteredRecentTasks.Add(t);
+            }
+        }
+        OnPropertyChanged(nameof(TotalTasksCount));
+        OnPropertyChanged(nameof(HasNoFilteredTasks));
+    }
+
     private void OnTaskCreated(AgentTask task)
     {
         RecentTasks.Insert(0, task);
+        ApplyTaskHistoryFilter();
         TaskDetail.LoadTask(task);
     }
 
@@ -369,24 +449,45 @@ public partial class MainViewModel : ObservableObject
                         {
                             TaskDetail.LoadTask(task);
                         }
+                        await LoadRecentTasksAsync();
                     }
                     catch
                     {
                         // Ignore lookup error if task is pending or not created yet
                     }
                 }
+                else if (!string.IsNullOrWhiteSpace(item.Summary))
+                {
+                    Composer.Prompt = item.Summary;
+                }
                 break;
             case WorkItemIntent.SkillImport:
                 ShowSkillsView();
+                if (string.IsNullOrWhiteSpace(Skills.SearchQuery) && !string.IsNullOrWhiteSpace(item.Summary))
+                {
+                    Skills.SearchQuery = item.Summary;
+                }
                 break;
             case WorkItemIntent.McpOnboard:
                 ShowMcpView();
                 break;
             case WorkItemIntent.DesktopVision:
                 ShowDesktopVisionView();
+                if (string.IsNullOrWhiteSpace(DesktopVision.AutonomyGoal) && !string.IsNullOrWhiteSpace(item.Summary))
+                {
+                    DesktopVision.AutonomyGoal = item.Summary;
+                }
                 break;
             case WorkItemIntent.Schedule:
                 ShowSchedulerView();
+                if (string.IsNullOrWhiteSpace(Scheduler.FormName) && !string.IsNullOrWhiteSpace(item.Summary))
+                {
+                    Scheduler.FormName = item.Summary;
+                }
+                if (string.IsNullOrWhiteSpace(Scheduler.FormPromptTemplate) && !string.IsNullOrWhiteSpace(item.Summary))
+                {
+                    Scheduler.FormPromptTemplate = item.Summary;
+                }
                 break;
             default:
                 ShowTasksView();

@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 from pydantic import ValidationError
 from backend.app.core.config import Settings
@@ -7,6 +8,7 @@ from backend.app.models.agent import PlanStep, TaskPlan
 from backend.app.tools.registry import ToolRegistry
 
 logger = logging.getLogger("nexora.plan_validator")
+_STEP_REF_RE = re.compile(r"^\{\{\s*step_(\d+)\.([a-zA-Z0-9_.\[\]]+)\s*\}\}$")
 
 
 class PlanValidator:
@@ -69,9 +71,33 @@ class PlanValidator:
             # Ensure step risk level reflects registered tool risk level
             step.risk_level = tool.risk_level
 
-            # Validate arguments against Pydantic schema
+            # Validate arguments against Pydantic schema (allowing {{step_N.field}} for prior steps)
+            args_for_validation = dict(step.tool_call.arguments)
+            schema_props = (tool.args_schema.model_json_schema().get("properties") or {}) if hasattr(tool, "args_schema") else {}
+            for arg_k, arg_v in list(args_for_validation.items()):
+                if isinstance(arg_v, str):
+                    m_ref = _STEP_REF_RE.match(arg_v.strip())
+                    if m_ref:
+                        ref_step_id = int(m_ref.group(1))
+                        if ref_step_id >= step.step_id or ref_step_id not in step_id_set:
+                            errors.append(
+                                f"Step {step.step_id}: Template '{arg_v}' references invalid or non-preceding step {ref_step_id}."
+                            )
+                            continue
+                        prop_spec = schema_props.get(arg_k, {})
+                        prop_type = prop_spec.get("type") or next(
+                            (o.get("type") for o in prop_spec.get("anyOf", []) if o.get("type") and o.get("type") != "null"),
+                            "string",
+                        )
+                        if prop_type == "integer":
+                            args_for_validation[arg_k] = 1
+                        elif prop_type == "number":
+                            args_for_validation[arg_k] = 1.0
+                        elif prop_type == "boolean":
+                            args_for_validation[arg_k] = True
+
             try:
-                tool.validate_args(step.tool_call.arguments)
+                tool.validate_args(args_for_validation)
             except ValidationError as ve:
                 errors.append(f"Step {step.step_id}: Invalid arguments for '{tool_name}': {ve.errors()}")
 

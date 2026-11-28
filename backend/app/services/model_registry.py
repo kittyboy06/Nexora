@@ -115,7 +115,12 @@ class ModelProfileRegistry:
                 profile_id="research-planner",
                 model="auto",
                 specialties=[TaskKind.RESEARCH],
-                system_instruction="For research goals, identify evidence needs and use only registered tools.",
+                system_instruction=(
+                    "For web research or remote URLs (including GitHub repositories), plan 1-3 concise steps using "
+                    "web_fetch, web_extract_citations, and web_search. Web tools return content in memory and never "
+                    "save files to disk, so never follow them with file_list, file_search, or file_read on 'repo' "
+                    "or remote filenames. For GitHub .git URLs, fetch the repo page without trailing .git."
+                ),
                 role="planner",
                 enabled=True,
             ),
@@ -238,9 +243,18 @@ class HybridModelRouter:
     @staticmethod
     def _fallback_kind(task: str) -> TaskKind:
         text = task.casefold()
+        has_web_cue = any(
+            cue in text
+            for cue in ("web", "online", "internet", "url", "http", "webpage", "website", "citation", "article")
+        )
+        local_app_or_fs_cues = (
+            "windows", "installed", "application", "applications", "notepad",
+            "folder", "directory", "workspace", "process", "pid",
+        )
         terms = {
             TaskKind.CODE: ("implement", "code", "debug", "python", "function", "test"),
-            TaskKind.RESEARCH: ("research", "search", "sources", "compare", "latest"),
+            TaskKind.RESEARCH: ("research", "sources", "compare", "latest", "citation", "webpage", "documentation", "fetch")
+            + (("search",) if (has_web_cue or not any(c in text for c in local_app_or_fs_cues)) else ()),
             TaskKind.REASONING: ("analyze", "architecture", "plan", "trade-off", "reason"),
         }
         scores = {kind: sum(token in text for token in tokens) for kind, tokens in terms.items()}

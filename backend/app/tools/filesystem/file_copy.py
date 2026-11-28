@@ -6,14 +6,14 @@ from backend.app.tools.base import BaseTool
 
 
 class FileCopyArgs(BaseModel):
-    source: str = Field(..., min_length=1, description="Source path inside workspace")
-    destination: str = Field(..., min_length=1, description="Destination path inside workspace")
+    source: str = Field(..., min_length=1, description="Source file or directory path. Can be relative or absolute.")
+    destination: str = Field(..., min_length=1, description="Destination path. Can be relative or absolute.")
     overwrite: bool = Field(default=False, description="Whether to overwrite existing destination")
 
 
 class FileCopyTool(BaseTool):
     name = "file_copy"
-    description = "Copy a file or directory within the workspace."
+    description = "Copy a file or directory on the filesystem."
     risk_level = RiskLevel.CONTROLLED
     args_schema = FileCopyArgs
 

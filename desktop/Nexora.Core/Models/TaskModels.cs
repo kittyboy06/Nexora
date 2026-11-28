@@ -144,6 +144,7 @@ public record AgentTask(
     [property: JsonPropertyName("artifacts")] List<ArtifactModel>? Artifacts = null,
     [property: JsonPropertyName("execution_trace")] List<StepResult>? ExecutionTrace = null,
     [property: JsonPropertyName("pending_approval")] ActionApproval? PendingApproval = null,
+    [property: JsonPropertyName("result_summary")] string? ResultSummary = null,
     [property: JsonPropertyName("iterations_used")] int IterationsUsed = 0,
     [property: JsonPropertyName("created_at")] DateTimeOffset? CreatedAt = null,
     [property: JsonPropertyName("updated_at")] DateTimeOffset? UpdatedAt = null,

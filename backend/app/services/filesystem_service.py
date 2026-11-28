@@ -1,4 +1,5 @@
 import datetime
+import fnmatch
 import logging
 import os
 import shutil
@@ -15,18 +16,52 @@ logger = logging.getLogger("nexora.filesystem")
 
 
 class FilesystemService:
-    """Service providing secure, sandboxed filesystem access strictly confined to workspace."""
+    """Service providing filesystem access, supporting direct drive paths or optional workspace confinement."""
 
-    def __init__(self, workspace_root: Path, max_file_size_bytes: int = 5_000_000):
+    def __init__(
+        self,
+        workspace_root: Path,
+        max_file_size_bytes: int = 5_000_000,
+        allow_unrestricted_paths: bool = False,
+    ):
         self.workspace_root = workspace_root.resolve()
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self.max_file_size_bytes = max_file_size_bytes
+        self.allow_unrestricted_paths = allow_unrestricted_paths
+
+    def format_display_path(self, target: Path) -> str:
+        """Return workspace-relative path when inside workspace_root, otherwise full filesystem path."""
+        try:
+            if target.is_relative_to(self.workspace_root):
+                rel = str(target.relative_to(self.workspace_root)).replace("\\", "/")
+                return "" if rel == "." else rel
+        except ValueError:
+            pass
+        return str(target)
 
     def resolve_path(self, user_path: str, must_exist: bool = False) -> Path:
         """
-        Resolve and canonicalize a path against the workspace jail.
-        Raises PathTraversalException if the path resolves outside the workspace.
+        Resolve and canonicalize a path.
+        When allow_unrestricted_paths is True, absolute drive paths (e.g. D:\\, C:\\Users) resolve directly.
+        Otherwise confines paths strictly inside workspace_root.
         """
+        if self.allow_unrestricted_paths:
+            cleaned = (user_path or ".").strip() or "."
+            if len(cleaned) == 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+                cleaned = f"{cleaned}\\"
+            if os.name == "nt" and cleaned.startswith("/") and not cleaned.startswith("//"):
+                # On Windows, a bare leading slash without a drive (e.g. "/inv_raw.txt")
+                # from an LLM usually denotes a workspace-relative path unless it exists at drive root.
+                drive_target = Path(cleaned).resolve()
+                ws_candidate = (self.workspace_root / (cleaned.lstrip("/") or ".")).resolve()
+                target = drive_target if drive_target.exists() else ws_candidate
+            else:
+                candidate = Path(cleaned).expanduser()
+                target = candidate.resolve() if candidate.is_absolute() else (self.workspace_root / candidate).resolve()
+            if must_exist and not target.exists():
+                raise FileNotFoundError(f"File or directory '{user_path}' does not exist.")
+            return target
+
         # Strip Windows drive letters or leading slashes to prevent root-relative jumping
         clean_path = user_path.lstrip("\\/ ")
         if ":" in clean_path:
@@ -48,46 +83,66 @@ class FilesystemService:
         return target
 
     def list_dir(self, path: str = ".") -> dict[str, Any]:
-        """List files and directories within a workspace subfolder."""
+        """List files and directories at the target path."""
         target = self.resolve_path(path, must_exist=True)
         if not target.is_dir():
             raise NotADirectoryError(f"Path '{path}' is not a directory.")
 
         entries = []
         for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            stat = item.stat()
-            modified = datetime.datetime.fromtimestamp(stat.st_mtime, tz=datetime.timezone.utc).isoformat()
+            try:
+                is_dir = item.is_dir()
+                stat = item.stat()
+                size_bytes = stat.st_size if not is_dir else None
+                modified = datetime.datetime.fromtimestamp(stat.st_mtime, tz=datetime.timezone.utc).isoformat()
+            except OSError:
+                is_dir = False
+                size_bytes = None
+                modified = None
             entries.append({
                 "name": item.name,
-                "is_dir": item.is_dir(),
-                "size_bytes": stat.st_size if not item.is_dir() else None,
+                "is_dir": is_dir,
+                "size_bytes": size_bytes,
                 "modified_at": modified,
             })
 
-        rel_display = str(target.relative_to(self.workspace_root)).replace("\\", "/")
-        return {"path": rel_display if rel_display != "." else "", "count": len(entries), "entries": entries}
+        return {"path": self.format_display_path(target), "count": len(entries), "entries": entries}
 
     def search_files(self, pattern: str, path: str = ".") -> dict[str, Any]:
-        """Search workspace recursively using glob pattern."""
+        """Search target path recursively using glob pattern."""
         target = self.resolve_path(path, must_exist=True)
         if not target.is_dir():
             raise NotADirectoryError(f"Search path '{path}' must be a directory.")
 
         matches = []
-        for match in target.rglob(pattern):
-            if match.is_relative_to(self.workspace_root):
-                rel_path = str(match.relative_to(self.workspace_root)).replace("\\", "/")
+        for root, dirnames, filenames in os.walk(target, onerror=lambda _: None):
+            root_path = Path(root)
+            for name in list(dirnames) + list(filenames):
+                if not fnmatch.fnmatch(name, pattern):
+                    continue
+                match = root_path / name
+                if not self.allow_unrestricted_paths and not match.is_relative_to(self.workspace_root):
+                    continue
+                is_dir = name in dirnames
+                size_bytes = None
+                if not is_dir:
+                    try:
+                        size_bytes = match.stat().st_size
+                    except OSError:
+                        size_bytes = None
                 matches.append({
-                    "path": rel_path,
+                    "path": self.format_display_path(match),
                     "name": match.name,
-                    "is_dir": match.is_dir(),
-                    "size_bytes": match.stat().st_size if match.is_file() else None,
+                    "is_dir": is_dir,
+                    "size_bytes": size_bytes,
                 })
+                if len(matches) >= 100:
+                    return {"pattern": pattern, "match_count": len(matches), "matches": matches}
 
         return {"pattern": pattern, "match_count": len(matches), "matches": matches[:100]}
 
     def read_file(self, path: str, max_bytes: int = 5_000_000) -> dict[str, Any]:
-        """Read content of a text file inside workspace with size limits."""
+        """Read content of a text file with size limits."""
         target = self.resolve_path(path, must_exist=True)
         if not target.is_file():
             raise IsADirectoryError(f"Target '{path}' is a directory, not a file.")
@@ -101,11 +156,10 @@ class FilesystemService:
             )
 
         content = target.read_text(encoding="utf-8", errors="replace")
-        rel_display = str(target.relative_to(self.workspace_root)).replace("\\", "/")
-        return {"path": rel_display, "size_bytes": size, "content": content}
+        return {"path": self.format_display_path(target), "size_bytes": size, "content": content}
 
     def create_file(self, path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
-        """Create a new file within workspace."""
+        """Create a new file."""
         target = self.resolve_path(path)
         if target.exists() and not overwrite:
             raise FileAlreadyExistsException(
@@ -123,8 +177,7 @@ class FilesystemService:
         target.write_text(content, encoding="utf-8")
         logger.info("Created file: %s (size=%d bytes, overwrite=%s)", target, len(content_bytes), overwrite)
 
-        rel_display = str(target.relative_to(self.workspace_root)).replace("\\", "/")
-        return {"path": rel_display, "size_bytes": len(content_bytes), "overwritten": overwrite}
+        return {"path": self.format_display_path(target), "size_bytes": len(content_bytes), "overwritten": overwrite}
 
     def edit_file(self, path: str, target_text: str, replacement_text: str) -> dict[str, Any]:
         """Replace target substring in existing file."""
@@ -141,14 +194,19 @@ class FilesystemService:
         target_path.write_text(updated, encoding="utf-8")
         logger.info("Edited file: %s (%d occurrences replaced)", target_path, occurrences)
 
-        rel_display = str(target_path.relative_to(self.workspace_root)).replace("\\", "/")
-        return {"path": rel_display, "replacements_count": occurrences, "new_size_bytes": len(updated.encode('utf-8'))}
+        return {
+            "path": self.format_display_path(target_path),
+            "replacements_count": occurrences,
+            "new_size_bytes": len(updated.encode("utf-8")),
+        }
 
     def rename_file(self, source: str, target_name: str) -> dict[str, Any]:
-        """Rename a file or folder in place."""
+        """Rename a file or folder in place or move within target path."""
         src_path = self.resolve_path(source, must_exist=True)
-        # Target name must be a single filename or relative path in workspace
-        dst_path = self.resolve_path(target_name)
+        if self.allow_unrestricted_paths and not any(sep in target_name for sep in ("/", "\\", ":")):
+            dst_path = (src_path.parent / target_name).resolve()
+        else:
+            dst_path = self.resolve_path(target_name)
         if dst_path.exists():
             raise FileAlreadyExistsException(f"Destination '{target_name}' already exists.")
 
@@ -157,12 +215,12 @@ class FilesystemService:
         logger.info("Renamed '%s' to '%s'", src_path, dst_path)
 
         return {
-            "source": str(src_path.relative_to(self.workspace_root)).replace("\\", "/"),
-            "destination": str(dst_path.relative_to(self.workspace_root)).replace("\\", "/"),
+            "source": self.format_display_path(src_path),
+            "destination": self.format_display_path(dst_path),
         }
 
     def copy_file(self, source: str, destination: str, overwrite: bool = False) -> dict[str, Any]:
-        """Copy a file within the workspace."""
+        """Copy a file or directory."""
         src_path = self.resolve_path(source, must_exist=True)
         dst_path = self.resolve_path(destination)
         if dst_path.exists() and not overwrite:
@@ -176,13 +234,13 @@ class FilesystemService:
 
         logger.info("Copied '%s' to '%s'", src_path, dst_path)
         return {
-            "source": str(src_path.relative_to(self.workspace_root)).replace("\\", "/"),
-            "destination": str(dst_path.relative_to(self.workspace_root)).replace("\\", "/"),
+            "source": self.format_display_path(src_path),
+            "destination": self.format_display_path(dst_path),
             "overwritten": overwrite,
         }
 
     def move_file(self, source: str, destination: str, overwrite: bool = False) -> dict[str, Any]:
-        """Move a file within the workspace."""
+        """Move a file or directory."""
         src_path = self.resolve_path(source, must_exist=True)
         dst_path = self.resolve_path(destination)
         if dst_path.exists() and not overwrite:
@@ -193,15 +251,15 @@ class FilesystemService:
         logger.info("Moved '%s' to '%s'", src_path, dst_path)
 
         return {
-            "source": str(src_path.relative_to(self.workspace_root)).replace("\\", "/"),
-            "destination": str(dst_path.relative_to(self.workspace_root)).replace("\\", "/"),
+            "source": self.format_display_path(src_path),
+            "destination": self.format_display_path(dst_path),
         }
 
     def delete_file(self, path: str, recursive: bool = False) -> dict[str, Any]:
-        """Delete a file or directory within workspace."""
+        """Delete a file or directory."""
         target = self.resolve_path(path, must_exist=True)
-        if target == self.workspace_root:
-            raise PermissionError("Cannot delete workspace root directory.")
+        if target == self.workspace_root or target == target.parent:
+            raise PermissionError("Cannot delete workspace or drive root directory.")
 
         if target.is_dir():
             if recursive:

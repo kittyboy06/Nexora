@@ -60,6 +60,9 @@ class ConversationWorkItem(BaseModel):
     summary: str = Field(..., description="Plain-language description shown on the work card")
     routing: dict[str, Any] | None = Field(None, description="Routing metadata (model, profile, reason, escalation)")
     authorization_state: AuthorizationState = Field(default=AuthorizationState.NONE)
+    progress_percent: int = Field(default=0, ge=0, le=100, description="Execution progress percentage (0-100)")
+    progress_label: str | None = Field(default=None, description="Live stage or step label while task runs")
+    result_summary: str | None = Field(default=None, description="Final output or error summary once finished")
     evidence_refs: list[str] = Field(default_factory=list, description="IDs of evidence/screenshots/audits created")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -139,3 +142,4 @@ class ConversationListResponse(BaseModel):
 class ConversationMessageResponse(BaseModel):
     message: ConversationMessage
     work_item: ConversationWorkItem | None = None
+    conversation_title: str | None = None

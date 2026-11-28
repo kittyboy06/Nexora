@@ -71,16 +71,25 @@ class DesktopInspectTreeTool(BaseTool):
         self.args_schema = InspectTreeArgs
 
     async def execute(self, hwnd: Optional[int] = None, max_depth: int = 4, **kwargs: Any) -> dict[str, Any]:
-        target_hwnd = hwnd
-        if not target_hwnd:
-            active = self.session_manager.get_active_binding()
-            if not active:
-                return {"error": "No active window binding. Specify an hwnd or list windows first."}
-            target_hwnd = active.hwnd
+        target_binding: Optional[TargetWindowBinding] = None
+        if hwnd:
+            try:
+                target_binding = self.session_manager.bind_window(hwnd, bring_to_front=False)
+            except (ShieldedWindowException, ValueError) as e:
+                return {"error": str(e)}
+        else:
+            target_binding = self.session_manager.get_active_binding()
+            if target_binding and self.session_manager.guard.is_shielded(
+                target_binding.process_name, target_binding.window_title
+            ):
+                return {"error": f"Window '{target_binding.window_title}' ({target_binding.process_name}) is shielded from automation."}
 
-        tree = self.tree_inspector.inspect_and_sanitize(target_hwnd, max_depth=max_depth)
+        if not target_binding:
+            return {"error": "No active window binding. Specify an hwnd or list windows first."}
+
+        tree = self.tree_inspector.inspect_and_sanitize(target_binding.hwnd, max_depth=max_depth)
         return {
-            "hwnd": target_hwnd,
+            "hwnd": target_binding.hwnd,
             "root_element": tree.model_dump(),
         }
 

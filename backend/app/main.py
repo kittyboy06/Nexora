@@ -20,10 +20,12 @@ from backend.app.skills.router import router as skills_router
 from backend.app.skills.manager import SkillManager
 from backend.app.skills.discovery import GitHubDiscoveryService
 from backend.app.skills.composer import SkillPromptComposer
+from backend.app.skills.tools import register_skill_tools
 from backend.app.mcp.router import router as mcp_router
 from backend.app.mcp.vault import McpVaultService
 from backend.app.mcp.registry import McpServerRegistry
 from backend.app.mcp.session import McpSessionPool
+from backend.app.mcp.tools import register_mcp_tools
 from backend.app.research.evidence import ResearchEvidenceStore
 from backend.app.research.quarantine import QuarantineManager
 from backend.app.research.router import router as research_router
@@ -35,6 +37,7 @@ from backend.app.sandbox.registry import GeneratedToolRegistry
 from backend.app.sandbox.router import router as sandbox_router
 from backend.app.sandbox.runners.job_object import Win32JobObjectRunner
 from backend.app.sandbox.service import SandboxOrchestrationService
+from backend.app.sandbox.tools import register_sandbox_tools
 from backend.app.sandbox.validator import AstSecurityValidator
 from backend.app.memory.backup import MemoryBackupService
 from backend.app.memory.database import MemoryDatabase
@@ -48,6 +51,7 @@ from backend.app.desktop.service import DesktopService
 from backend.app.desktop.tools import register_desktop_tools
 from backend.app.scheduler.router import router as scheduler_router
 from backend.app.scheduler.service import SchedulerService
+from backend.app.scheduler.tools import register_scheduler_tools
 from backend.app.agent.executor import Executor
 from backend.app.agent.fleet.coordinator import FleetCoordinator
 from backend.app.agent.orchestrator import AgentOrchestrator
@@ -68,6 +72,7 @@ from backend.app.services.filesystem_service import FilesystemService
 from backend.app.services.model_registry import ModelProfileRegistry
 from backend.app.services.terminal_service import TerminalService
 from backend.app.tools.filesystem import register_filesystem_tools
+from backend.app.tools.connectors import register_connector_tools
 from backend.app.tools.registry import ToolRegistry
 from backend.app.tools.terminal import register_terminal_tools
 from backend.app.tools.windows import register_windows_tools
@@ -103,6 +108,7 @@ async def lifespan(app: FastAPI):
     fs_service = FilesystemService(
         workspace_root=settings.get_workspace_dir(),
         max_file_size_bytes=settings.MAX_FILE_SIZE_BYTES,
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
     )
     register_filesystem_tools(tool_registry, fs_service)
     app_service = AppService(settings=settings)
@@ -110,6 +116,8 @@ async def lifespan(app: FastAPI):
     terminal_service = TerminalService(
         settings=settings,
         workspace_root=settings.get_workspace_dir(),
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
+        allow_arbitrary_commands=settings.ALLOW_ARBITRARY_COMMANDS,
     )
     register_terminal_tools(tool_registry, terminal_service)
     app.state.filesystem_service = fs_service
@@ -150,6 +158,15 @@ async def lifespan(app: FastAPI):
     )
     app.state.desktop_service = desktop_service
 
+    # Initialize Phase 7 Skills & GitHub Discovery
+    skill_manager = SkillManager(settings.get_skills_data_dir())
+    github_discovery = GitHubDiscoveryService(token=settings.GITHUB_TOKEN)
+    skill_composer = SkillPromptComposer(manager=skill_manager)
+    app.state.skill_manager = skill_manager
+    app.state.github_discovery = github_discovery
+    app.state.skill_composer = skill_composer
+    register_skill_tools(tool_registry, skill_manager)
+
     local_model_service = LocalModelService(settings=settings)
     app.state.local_model_service = local_model_service
     plan_validator = PlanValidator(registry=tool_registry, settings=settings)
@@ -163,6 +180,8 @@ async def lifespan(app: FastAPI):
         guard=guard,
         model_profiles=model_profile_registry,
         memory_service=memory_service,
+        skill_manager=skill_manager,
+        skill_composer=skill_composer,
     )
     permission_manager = PermissionManager(settings=settings)
     executor = Executor(
@@ -177,14 +196,6 @@ async def lifespan(app: FastAPI):
         guard=guard,
     )
 
-    # Initialize Phase 7 Skills & GitHub Discovery
-    skill_manager = SkillManager(settings.get_skills_data_dir())
-    github_discovery = GitHubDiscoveryService(token=settings.GITHUB_TOKEN)
-    skill_composer = SkillPromptComposer(manager=skill_manager)
-    app.state.skill_manager = skill_manager
-    app.state.github_discovery = github_discovery
-    app.state.skill_composer = skill_composer
-
     # Initialize Phase 8 Universal MCP Platform
     mcp_vault = McpVaultService(settings.get_mcp_data_dir())
     mcp_registry = McpServerRegistry(settings.get_mcp_data_dir())
@@ -196,6 +207,8 @@ async def lifespan(app: FastAPI):
     app.state.mcp_vault = mcp_vault
     app.state.mcp_registry = mcp_registry
     app.state.mcp_session_pool = mcp_session_pool
+    register_mcp_tools(tool_registry, mcp_registry)
+    register_connector_tools(tool_registry, mcp_vault)
 
     # Initialize Hugging Face GGUF Downloader
     hf_downloader = HuggingFaceDownloader(
@@ -234,6 +247,12 @@ async def lifespan(app: FastAPI):
         runner=sandbox_runner,
     )
     generated_tool_bridge.sync_all()
+    register_sandbox_tools(
+        tool_registry,
+        sandbox_service,
+        generated_registry=generated_tool_registry,
+        bridge_manager=generated_tool_bridge,
+    )
 
     app.state.sandbox_validator = sandbox_validator
     app.state.sandbox_runner = sandbox_runner
@@ -263,6 +282,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.task_manager = task_manager
     scheduler_service = SchedulerService.create_default(task_manager=task_manager)
+    register_scheduler_tools(tool_registry, scheduler_service)
     await scheduler_service.start()
     app.state.scheduler_service = scheduler_service
 

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
 
     # Phase 3 Real-World Tool Limits
     WORKSPACE_DIR: str = "data/workspace"
+    ALLOW_UNRESTRICTED_FILESYSTEM: bool = True
+    ALLOW_ARBITRARY_COMMANDS: bool = True
     MAX_FILE_SIZE_BYTES: int = 5_000_000  # 5 MB
     ALLOWED_TERMINAL_COMMANDS: list[str] = [
         "python", "pip", "git", "node", "npm", "pytest", "systeminfo", "whoami", "ipconfig"

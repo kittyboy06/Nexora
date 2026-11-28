@@ -9,15 +9,15 @@ from backend.app.tools.base import BaseTool
 
 
 class TerminalRunScriptArgs(BaseModel):
-    script_path: str = Field(..., description="Relative path to Python (.py) script inside the workspace.")
+    script_path: str = Field(..., description="Path to Python (.py) script. Can be relative to workspace or absolute.")
     args: list[str] | None = Field(default=None, description="Optional command-line arguments to pass to the script.")
 
 
 class TerminalRunScriptTool(BaseTool):
-    """Execute a Python script located within the workspace sandbox."""
+    """Execute a Python script on the filesystem."""
 
     name = "terminal_run_script"
-    description = "Execute a Python script located within the workspace sandbox."
+    description = "Execute a Python script on the filesystem. Relative paths resolve from the workspace."
     risk_level = RiskLevel.CONTROLLED
     args_schema = TerminalRunScriptArgs
 

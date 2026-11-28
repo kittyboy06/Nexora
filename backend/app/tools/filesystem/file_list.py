@@ -6,12 +6,12 @@ from backend.app.tools.base import BaseTool
 
 
 class FileListArgs(BaseModel):
-    path: str = Field(default=".", description="Relative folder path inside workspace")
+    path: str = Field(default=".", description="Folder path to list. Use '.' for current workspace, or an absolute path like 'D:\\\\' or 'C:\\\\Users'.")
 
 
 class FileListTool(BaseTool):
     name = "file_list"
-    description = "List files and subdirectories within a workspace directory."
+    description = "List files and subdirectories at a given path on the filesystem."
     risk_level = RiskLevel.SAFE
     args_schema = FileListArgs
 

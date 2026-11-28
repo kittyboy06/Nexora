@@ -6,13 +6,13 @@ from backend.app.tools.base import BaseTool
 
 
 class FileDeleteArgs(BaseModel):
-    path: str = Field(..., min_length=1, description="Path to file or folder to delete inside workspace")
+    path: str = Field(..., min_length=1, description="Path to file or folder to delete. Can be relative or absolute (drive roots are protected).")
     recursive: bool = Field(default=False, description="Whether to recursively delete directories")
 
 
 class FileDeleteTool(BaseTool):
     name = "file_delete"
-    description = "Delete a file or folder within the workspace (Requires approval)."
+    description = "Delete a file or folder on the filesystem (requires approval)."
     risk_level = RiskLevel.SENSITIVE
     args_schema = FileDeleteArgs
 

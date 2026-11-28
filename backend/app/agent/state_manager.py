@@ -202,6 +202,15 @@ class StateManager:
             self._persist_atomic(task)
             return task
 
+    async def set_result_summary(self, task_id: str, summary: str) -> AgentTask:
+        """Store synthesized final answer/explanation on the task."""
+        async with self._lock:
+            task = self._tasks[task_id]
+            task.result_summary = summary
+            task.updated_at = datetime.now(timezone.utc)
+            self._persist_atomic(task)
+            return task
+
     async def increment_iterations(self, task_id: str) -> int:
         """Increment and return the iterations count."""
         async with self._lock:

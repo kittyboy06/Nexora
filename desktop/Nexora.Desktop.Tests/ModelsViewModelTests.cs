@@ -63,6 +63,8 @@ public class ModelsViewModelTests
         var mockClient = new Mock<INexoraApiClient>();
         var item = new LocalModelItemDto("m.gguf", "m.gguf", "C:\\models\\m.gguf");
         mockClient.Setup(c => c.SetActiveModelAsync("m.gguf", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        mockClient.Setup(c => c.ListLocalModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelListResponseDto(new List<LocalModelItemDto> { item with { IsActive = true, IsLoaded = true } }, 1, "C:\\models"));
         mockClient.Setup(c => c.DeleteLocalModelAsync("m.gguf", It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var vm = new ModelsViewModel(mockClient.Object);

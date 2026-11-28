@@ -36,6 +36,7 @@ def get_filesystem_service(
     return FilesystemService(
         workspace_root=settings.get_workspace_dir(),
         max_file_size_bytes=settings.MAX_FILE_SIZE_BYTES,
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
     )
 
 
@@ -53,6 +54,7 @@ def get_terminal_service(
     return TerminalService(
         settings=settings,
         workspace_root=settings.get_workspace_dir(),
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
     )
 
 
@@ -102,6 +104,7 @@ def get_tool_registry() -> ToolRegistry:
     fs_service = FilesystemService(
         workspace_root=settings.get_workspace_dir(),
         max_file_size_bytes=settings.MAX_FILE_SIZE_BYTES,
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
     )
     register_filesystem_tools(registry, fs_service)
     app_service = AppService(settings=settings)
@@ -109,6 +112,7 @@ def get_tool_registry() -> ToolRegistry:
     terminal_service = TerminalService(
         settings=settings,
         workspace_root=settings.get_workspace_dir(),
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
     )
     register_terminal_tools(registry, terminal_service)
     return registry

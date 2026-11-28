@@ -42,9 +42,17 @@ SECRET_PATTERNS = [
 class TerminalService:
     """Safe, tokenized terminal execution service with allowlisting and jailing."""
 
-    def __init__(self, settings: Settings, workspace_root: Path):
+    def __init__(
+        self,
+        settings: Settings,
+        workspace_root: Path,
+        allow_unrestricted_paths: bool = False,
+        allow_arbitrary_commands: bool = False,
+    ):
         self.settings = settings
         self.workspace_root = workspace_root.resolve()
+        self.allow_unrestricted_paths = allow_unrestricted_paths
+        self.allow_arbitrary_commands = allow_arbitrary_commands
         self.allowed_commands = {cmd.lower() for cmd in settings.ALLOWED_TERMINAL_COMMANDS}
         self.timeout_seconds = settings.TERMINAL_TIMEOUT_SECONDS
         self.max_output_bytes = settings.MAX_TERMINAL_OUTPUT_BYTES
@@ -105,7 +113,11 @@ class TerminalService:
                 f"Administrative elevation commands ('{command}') are strictly prohibited."
             )
 
-        if cmd_base not in self.allowed_commands and cmd_clean not in self.allowed_commands:
+        if (
+            not self.allow_arbitrary_commands
+            and cmd_base not in self.allowed_commands
+            and cmd_clean not in self.allowed_commands
+        ):
             raise CommandNotAllowedException(
                 f"Command '{command}' is not in the allowed terminal commands allowlist: {sorted(self.allowed_commands)}"
             )
@@ -145,13 +157,13 @@ class TerminalService:
 
         full_args = prepended_args + input_args
 
-        # Resolve working directory jailed within workspace
+        # Resolve working directory (confine to workspace only when unrestricted mode is disabled)
         target_cwd = (cwd or self.workspace_root).resolve()
-        try:
-            target_cwd.relative_to(self.workspace_root)
-        except ValueError:
-            # If not inside workspace, fallback to workspace_root
-            target_cwd = self.workspace_root
+        if not self.allow_unrestricted_paths:
+            try:
+                target_cwd.relative_to(self.workspace_root)
+            except ValueError:
+                target_cwd = self.workspace_root
 
         logger.info(
             "Executing terminal command: %s %s (cwd=%s)",
@@ -221,16 +233,20 @@ class TerminalService:
         args: list[str] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Execute a Python script located within the designated workspace jail."""
-        target_path = (self.workspace_root / script_path).resolve()
-
-        # Jail verification
-        try:
-            target_path.relative_to(self.workspace_root)
-        except ValueError:
-            raise PathTraversalException(
-                f"Script path '{script_path}' escapes workspace jail: {self.workspace_root}"
-            )
+        """Execute a Python script on a local drive or within workspace."""
+        cleaned = script_path.strip()
+        candidate = Path(cleaned).expanduser()
+        if self.allow_unrestricted_paths and candidate.is_absolute():
+            target_path = candidate.resolve()
+        else:
+            target_path = (self.workspace_root / cleaned).resolve()
+            if not self.allow_unrestricted_paths:
+                try:
+                    target_path.relative_to(self.workspace_root)
+                except ValueError:
+                    raise PathTraversalException(
+                        f"Script path '{script_path}' escapes workspace jail: {self.workspace_root}"
+                    )
 
         if not target_path.is_file():
             raise FileNotFoundError(f"Python script not found: '{script_path}'")

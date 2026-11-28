@@ -6,13 +6,13 @@ from backend.app.tools.base import BaseTool
 
 
 class FileRenameArgs(BaseModel):
-    source: str = Field(..., min_length=1, description="Source path inside workspace")
-    target_name: str = Field(..., min_length=1, description="New name or target path inside workspace")
+    source: str = Field(..., min_length=1, description="Source path. Can be relative to workspace or absolute.")
+    target_name: str = Field(..., min_length=1, description="New name or target path. Can be relative or absolute.")
 
 
 class FileRenameTool(BaseTool):
     name = "file_rename"
-    description = "Rename a file or directory within the workspace."
+    description = "Rename a file or directory on the filesystem."
     risk_level = RiskLevel.CONTROLLED
     args_schema = FileRenameArgs
 

@@ -89,8 +89,19 @@ public record ConversationWorkItem(
     [property: JsonPropertyName("authorization_state")] AuthorizationState AuthorizationState,
     [property: JsonPropertyName("evidence_refs")] List<string> EvidenceRefs,
     [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt,
-    [property: JsonPropertyName("updated_at")] DateTimeOffset UpdatedAt
-);
+    [property: JsonPropertyName("updated_at")] DateTimeOffset UpdatedAt,
+    [property: JsonPropertyName("progress_percent")] int ProgressPercent = 0,
+    [property: JsonPropertyName("progress_label")] string? ProgressLabel = null,
+    [property: JsonPropertyName("result_summary")] string? ResultSummary = null
+)
+{
+    public bool IsInProgress => Status is WorkItemStatus.Draft or WorkItemStatus.AwaitingConfirmation or WorkItemStatus.Running or WorkItemStatus.WaitingApproval;
+    public bool ShowProgressBar => !string.IsNullOrEmpty(TargetId) && IsInProgress;
+    public string ProgressDisplay => string.IsNullOrWhiteSpace(ProgressLabel)
+        ? $"{ProgressPercent}%"
+        : $"{ProgressLabel} ({ProgressPercent}%)";
+    public bool HasResultSummary => !string.IsNullOrWhiteSpace(ResultSummary);
+}
 
 public record ConversationMessage(
     [property: JsonPropertyName("message_id")] string MessageId,
@@ -160,5 +171,6 @@ public record ConversationListResponse(
 
 public record ConversationMessageResponse(
     [property: JsonPropertyName("message")] ConversationMessage Message,
-    [property: JsonPropertyName("work_item")] ConversationWorkItem? WorkItem = null
+    [property: JsonPropertyName("work_item")] ConversationWorkItem? WorkItem = null,
+    [property: JsonPropertyName("conversation_title")] string? ConversationTitle = null
 );

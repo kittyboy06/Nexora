@@ -13,205 +13,233 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Header Bar (Warm Utility) -->
+        <!-- Top Header Bar (Warm Utility, 2-Row Responsive) -->
         <Border Grid.Row="0"
                 Background="{ThemeResource SurfaceMutedBrush}"
                 BorderBrush="{ThemeResource BorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="16,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                <!-- App Branding (Warm Utility Solid Copper Badge) -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Border Background="{ThemeResource AccentCopperBrush}"
-                            CornerRadius="{StaticResource ControlCornerRadius}"
-                            Width="32" Height="32">
-                        <FontIcon Glyph="&#xE7E8;" Foreground="{ThemeResource AccentTextBrush}" FontSize="16" />
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="NEXORA" FontWeight="Bold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" FontFamily="{StaticResource FontFamilyUi}" />
-                        <TextBlock Text="Desktop Control Plane" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" FontFamily="{StaticResource FontFamilyUi}" />
+                <!-- Row 0: Branding Left + Utility Actions Right -->
+                <Grid Grid.Row="0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- App Branding (Warm Utility Solid Copper Badge) -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Border Background="{ThemeResource AccentCopperBrush}"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Width="32" Height="32">
+                            <FontIcon Glyph="&#xE7E8;" Foreground="{ThemeResource AccentTextBrush}" FontSize="16" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="NEXORA" FontWeight="Bold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" FontFamily="{StaticResource FontFamilyUi}" />
+                            <TextBlock Text="Desktop Control Plane" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" FontFamily="{StaticResource FontFamilyUi}" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
 
-                <!-- Center: Navigation Tabs with Solid Copper Activity Rule -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4" VerticalAlignment="Center">
-                    <Button Command="{Binding ShowChatViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE8BD;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Chat" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <!-- Actions: Theme, Status, Refresh -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <!-- Theme Switcher Menu -->
+                        <Button Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="1"
+                                Foreground="{ThemeResource TextPrimaryBrush}"
+                                ToolTipService.ToolTip="Switch Visual Theme (System / Light / Dark)"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="10,5">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE771;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBlock Text="Theme" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="System Default" Command="{Binding SetThemeCommand}" CommandParameter="system" />
+                                    <MenuFlyoutItem Text="Light (Paper &amp; Clay)" Command="{Binding SetThemeCommand}" CommandParameter="light" />
+                                    <MenuFlyoutItem Text="Dark (Walnut &amp; Ink)" Command="{Binding SetThemeCommand}" CommandParameter="dark" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
 
-                    <Button Command="{Binding ShowTasksViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE82D;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Tasks" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <!-- Backend & Model Status Pill -->
+                        <Button Command="{Binding ShowModelsViewCommand}"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="10,5"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                Background="{ThemeResource SurfaceBrush}"
+                                MaxWidth="250"
+                                ToolTipService.ToolTip="Open Local GGUF Models">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7"
+                                         Fill="{Binding StatusBadgeState, Converter={StaticResource StatusToBrushConverter}}" />
+                                <TextBlock Text="{Binding StatusMessage}"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap"
+                                           MaxWidth="210"
+                                           FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsTasksViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowSkillsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE74C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Skills" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <!-- Reload / Refresh Button -->
+                        <Button Command="{Binding RefreshStatusCommand}"
+                                Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="1"
+                                Foreground="{ThemeResource TextPrimaryBrush}"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                ToolTipService.ToolTip="Refresh Status, Models, and Profiles"
+                                Padding="8,5">
+                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Row 1: Scrollable Navigation Tabs (never clipped behind branding or actions) -->
+                <ScrollViewer Grid.Row="1"
+                              HorizontalScrollBarVisibility="Auto"
+                              HorizontalScrollMode="Enabled"
+                              VerticalScrollBarVisibility="Disabled"
+                              VerticalScrollMode="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Command="{Binding ShowChatViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Chat" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsSkillsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowMcpViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE9F5;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="MCP" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowTasksViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE82D;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Tasks" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsTasksViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsMcpViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowGeneratedToolsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE7BE;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Tools" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowTaskHistoryViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE81C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Task History" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsTaskHistoryViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowMemoryViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Memory" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowSkillsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE74C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Skills" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsSkillsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsMemoryViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowDesktopVisionViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE7F4;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Desktop Vision" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowMcpViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE9F5;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="MCP" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsMcpViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsDesktopVisionViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowSchedulerViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE787;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Scheduler" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowGeneratedToolsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE7BE;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Tools" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsSchedulerViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
+                        </Button>
 
-                    <Button Command="{Binding ShowModelsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
-                        <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE896;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                <TextBlock Text="Models" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Button Command="{Binding ShowMemoryViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Memory" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsMemoryViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
-                            <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
-                                    Visibility="{Binding IsModelsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                                    CornerRadius="1" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                        </Button>
 
-                <!-- Actions: Emergency Stop, Status, Theme, Refresh -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <!-- Global Emergency Stop Button -->
-                    <Button Command="{Binding DesktopVision.TriggerEmergencyStopCommand}"
-                            Background="{ThemeResource StatusDangerBrush}" Foreground="White"
-                            CornerRadius="{StaticResource ControlCornerRadius}"
-                            ToolTipService.ToolTip="Emergency Stop: Instantly halt all active desktop automation"
-                            Padding="10,6">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="White" />
-                            <TextBlock Text="Emergency Stop" FontSize="11" FontWeight="Bold" />
-                        </StackPanel>
-                    </Button>
+                        <Button Command="{Binding ShowDesktopVisionViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE7F4;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Desktop Vision" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsDesktopVisionViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
 
-                    <!-- Theme Switcher Menu -->
-                    <Button ToolTipService.ToolTip="Switch Visual Theme (System / Light / Dark)"
-                            CornerRadius="{StaticResource ControlCornerRadius}"
-                            Padding="8,5">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE771;" FontSize="12" />
-                            <TextBlock Text="Theme" FontSize="11" />
-                        </StackPanel>
-                        <Button.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Text="System Default" Command="{Binding SetThemeCommand}" CommandParameter="system" />
-                                <MenuFlyoutItem Text="Light (Paper &amp; Clay)" Command="{Binding SetThemeCommand}" CommandParameter="light" />
-                                <MenuFlyoutItem Text="Dark (Walnut &amp; Ink)" Command="{Binding SetThemeCommand}" CommandParameter="dark" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
+                        <Button Command="{Binding ShowSchedulerViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE787;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Scheduler" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsSchedulerViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
 
-                    <!-- Backend Status Pill -->
-                    <Border CornerRadius="{StaticResource ControlCornerRadius}"
-                            Padding="8,4"
-                            BorderThickness="1"
-                            BorderBrush="{ThemeResource BorderBrush}"
-                            Background="{ThemeResource SurfaceBrush}">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7"
-                                     Fill="{Binding IsBackendOnline, Converter={StaticResource StatusToBrushConverter}}" />
-                            <TextBlock Text="{Binding StatusMessage}"
-                                       FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Reload / Refresh Button -->
-                    <Button Command="{Binding RefreshStatusCommand}"
-                            CornerRadius="{StaticResource ControlCornerRadius}"
-                            ToolTipService.ToolTip="Refresh Status and Model Profiles"
-                            Padding="8,5">
-                        <FontIcon Glyph="&#xE72C;" FontSize="12" />
-                    </Button>
-                </StackPanel>
+                        <Button Command="{Binding ShowModelsViewCommand}" Padding="10,5" BorderThickness="0" Background="Transparent">
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE896;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Models" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Border Height="3" Background="{ThemeResource AccentCopperBrush}"
+                                        Visibility="{Binding IsModelsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        CornerRadius="1" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Border>
 
         <!-- CHAT-FIRST WORKSPACE AREA: 2 Columns (Phase 15 Warm Utility) -->
         <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Tag="ResponsiveSplit"
               Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="280" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.30*" MinWidth="210" MaxWidth="300" />
+                <ColumnDefinition Width="0.70*" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT COLUMN: Conversation History Sidebar -->
@@ -328,7 +356,7 @@
                             BorderThickness="0,0,0,1"
                             Padding="0,0,0,12"
                             Margin="0,0,0,12">
-                        <Grid>
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -338,17 +366,26 @@
                                     <TextBlock Text="{Binding Chat.CurrentConversation.Title, TargetNullValue='Chat'}"
                                                FontWeight="SemiBold"
                                                FontSize="15"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{ThemeResource TextPrimaryBrush}"
                                                FontFamily="{StaticResource FontFamilyUi}" />
-                                    <TextBlock Text="Local model connected"
+                                    <TextBlock Text="{Binding StatusMessage}"
                                                FontSize="11"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{ThemeResource TextSecondaryBrush}"
                                                FontFamily="{StaticResource FontFamilyUi}" />
                                 </StackPanel>
                             </Border>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border CornerRadius="{StaticResource ControlCornerRadius}" Padding="8,4" Background="{ThemeResource SurfaceMutedBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1">
-                                    <TextBlock Text="{Binding ActiveModel, TargetNullValue='No Model'}" FontSize="11" FontFamily="{StaticResource FontFamilyCode}" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <Border CornerRadius="{StaticResource ControlCornerRadius}" Padding="8,4" Background="{ThemeResource SurfaceMutedBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" MaxWidth="190">
+                                    <TextBlock Text="{Binding ActiveModel, TargetNullValue='No Model'}"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               FontSize="11"
+                                               FontFamily="{StaticResource FontFamilyCode}"
+                                               Foreground="{ThemeResource TextPrimaryBrush}" />
                                 </Border>
                             </StackPanel>
                         </Grid>
@@ -413,54 +450,113 @@
                                                 Background="{ThemeResource SurfaceMutedBrush}"
                                                 BorderBrush="{ThemeResource AccentCopperBrush}"
                                                 BorderThickness="1">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" Spacing="4">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <TextBlock Text="WORK ITEM CREATED"
-                                                                   FontWeight="Bold"
-                                                                   FontSize="10"
+                                            <Grid RowSpacing="10">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <Grid Grid.Row="0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="4">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="WORK ITEM CREATED"
+                                                                       FontWeight="Bold"
+                                                                       FontSize="10"
+                                                                       Foreground="{ThemeResource AccentCopperBrush}"
+                                                                       FontFamily="{StaticResource FontFamilyUi}" />
+                                                            <Border Background="{ThemeResource SurfaceBrush}"
+                                                                    BorderBrush="{ThemeResource BorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                                                    Padding="6,1">
+                                                                <TextBlock Text="{Binding Intent}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                            </Border>
+                                                            <Border Background="{ThemeResource SurfaceBrush}"
+                                                                    BorderBrush="{ThemeResource BorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                                                    Padding="6,1">
+                                                                <TextBlock Text="{Binding Status}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding Summary}"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="13"
+                                                                   TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                        <TextBlock Text="{Binding TargetModule}"
+                                                                   FontSize="11"
+                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.NavigateToWorkItemCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            CornerRadius="{StaticResource ControlCornerRadius}"
+                                                            Padding="12,6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                                                            <TextBlock Text="Open" FontSize="12" FontWeight="SemiBold" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </Grid>
+
+                                                <!-- Live Progress Bar while task is running -->
+                                                <StackPanel Grid.Row="1"
+                                                            Spacing="6"
+                                                            Visibility="{Binding ShowProgressBar, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding ProgressLabel, TargetNullValue='Running...'}"
+                                                                   FontSize="11"
+                                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding ProgressDisplay}"
+                                                                   FontSize="11"
+                                                                   FontWeight="SemiBold"
+                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   Foreground="{ThemeResource AccentCopperBrush}" />
+                                                    </Grid>
+                                                    <ProgressBar Minimum="0"
+                                                                 Maximum="100"
+                                                                 Value="{Binding ProgressPercent}"
+                                                                 Foreground="{ThemeResource AccentCopperBrush}"
+                                                                 Height="6"
+                                                                 CornerRadius="3" />
+                                                </StackPanel>
+
+                                                <!-- Completed Research Output displayed directly below -->
+                                                <Border Grid.Row="2"
+                                                        Background="{ThemeResource SurfaceBrush}"
+                                                        BorderBrush="{ThemeResource AccentCopperBrush}"
+                                                        BorderThickness="3,1,1,1"
+                                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                                        Padding="12"
+                                                        Visibility="{Binding HasResultSummary, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <StackPanel Spacing="6">
+                                                        <TextBlock Text="Research Output"
+                                                                   FontSize="11"
+                                                                   FontWeight="SemiBold"
                                                                    Foreground="{ThemeResource AccentCopperBrush}"
                                                                    FontFamily="{StaticResource FontFamilyUi}" />
-                                                        <Border Background="{ThemeResource SurfaceBrush}"
-                                                                BorderBrush="{ThemeResource BorderBrush}"
-                                                                BorderThickness="1"
-                                                                CornerRadius="{StaticResource ControlCornerRadius}"
-                                                                Padding="6,1">
-                                                            <TextBlock Text="{Binding Intent}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                                                        </Border>
-                                                        <Border Background="{ThemeResource SurfaceBrush}"
-                                                                BorderBrush="{ThemeResource BorderBrush}"
-                                                                BorderThickness="1"
-                                                                CornerRadius="{StaticResource ControlCornerRadius}"
-                                                                Padding="6,1">
-                                                            <TextBlock Text="{Binding Status}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                        </Border>
+                                                        <TextBlock Text="{Binding ResultSummary}"
+                                                                   TextWrapping="Wrap"
+                                                                   IsTextSelectionEnabled="True"
+                                                                   FontSize="13"
+                                                                   Foreground="{ThemeResource TextPrimaryBrush}"
+                                                                   FontFamily="{StaticResource FontFamilyUi}" />
                                                     </StackPanel>
-                                                    <TextBlock Text="{Binding Summary}"
-                                                               FontWeight="SemiBold"
-                                                               FontSize="13"
-                                                               TextWrapping="Wrap"
-                                                               Foreground="{ThemeResource TextPrimaryBrush}" />
-                                                    <TextBlock Text="{Binding TargetModule}"
-                                                               FontSize="11"
-                                                               FontFamily="{StaticResource FontFamilyCode}"
-                                                               Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                </StackPanel>
-                                                <Button Grid.Column="1"
-                                                        VerticalAlignment="Center"
-                                                        Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.NavigateToWorkItemCommand}"
-                                                        CommandParameter="{Binding}"
-                                                        CornerRadius="{StaticResource ControlCornerRadius}"
-                                                        Padding="12,6">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
-                                                        <TextBlock Text="Open" FontSize="12" FontWeight="SemiBold" />
-                                                    </StackPanel>
-                                                </Button>
+                                                </Border>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -516,7 +612,8 @@
                                 <ComboBox Grid.Column="0"
                                           SelectedValue="{Binding Chat.SelectedModeTag, Mode=TwoWay}"
                                           SelectedValuePath="Tag"
-                                          Width="180"
+                                          MinWidth="140"
+                                          MaxWidth="190"
                                           FontSize="12"
                                           CornerRadius="{StaticResource ControlCornerRadius}">
                                     <ComboBoxItem Content="Auto (Hybrid Routing)" Tag="auto" IsSelected="True" />
@@ -547,105 +644,107 @@
         </Grid>
 
         <!-- MAIN TASK WORKSPACE AREA: 2 Columns -->
-        <Grid Grid.Row="1" Padding="20" ColumnSpacing="20"
+        <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Tag="ResponsiveSplit"
               Visibility="{Binding IsTasksViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.35*" MinWidth="240" MaxWidth="400" />
+                <ColumnDefinition Width="0.65*" />
             </Grid.ColumnDefinitions>
 
-            <!-- LEFT COLUMN: Task Composer & System Status -->
+            <!-- LEFT COLUMN: Task Composer -->
             <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="16">
                     <!-- Task Composer Card -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    <Border Background="{ThemeResource SurfaceBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="{StaticResource PanelCornerRadius}"
                             Padding="16">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="Task Composer" FontWeight="SemiBold" FontSize="15" />
-                            <TextBlock Text="Instruct Nexora to plan and execute a multi-step workflow."
+                            <TextBlock Text="Task Composer" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock Text="Describe your goal. NEXORA automatically selects the routing profile, execution strategy, and local model."
                                        FontSize="12"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextSecondaryBrush}" />
 
                             <!-- Prompt Input -->
                             <TextBox Header="Goal / Instruction"
                                      PlaceholderText="e.g. Inspect the project directory and list Python dependencies..."
                                      AcceptsReturn="True"
                                      TextWrapping="Wrap"
-                                     Height="110"
+                                     Height="140"
                                      Text="{Binding Composer.Prompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-
-                            <!-- Model Profile Selector -->
-                            <ComboBox Header="Model Profile (Optional)"
-                                      HorizontalAlignment="Stretch"
-                                      ItemsSource="{Binding Composer.AvailableProfiles}"
-                                      SelectedValue="{Binding Composer.SelectedProfileId, Mode=TwoWay}"
-                                      SelectedValuePath="ProfileId"
-                                      DisplayMemberPath="ProfileId"
-                                      PlaceholderText="Auto (Hybrid Routing)" />
-
-                            <!-- Execution Mode Selector (Phase 6) -->
-                            <ComboBox Header="Fleet Mode"
-                                      HorizontalAlignment="Stretch"
-                                      SelectedValue="{Binding Composer.ExecutionMode, Mode=TwoWay}"
-                                      SelectedValuePath="Tag">
-                                <ComboBoxItem Content="Auto (Adaptive Fleet)" Tag="auto" IsSelected="True" />
-                                <ComboBoxItem Content="Single Agent Only" Tag="single" />
-                                <ComboBoxItem Content="Multi-Agent Fleet" Tag="fleet" />
-                            </ComboBox>
 
                             <!-- Submit Button -->
                             <Button Content="Submit Task"
-                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Background="{ThemeResource AccentCopperBrush}"
+                                    Foreground="{ThemeResource AccentTextBrush}"
+                                    CornerRadius="{StaticResource ControlCornerRadius}"
                                     HorizontalAlignment="Stretch"
                                     Command="{Binding Composer.SubmitTaskCommand}"
                                     IsEnabled="{Binding Composer.CanSubmit}" />
 
                             <!-- Progress Spinner -->
                             <ProgressBar IsIndeterminate="True"
+                                         Foreground="{ThemeResource AccentCopperBrush}"
                                          Visibility="{Binding Composer.IsSubmitting, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                             <!-- Submission Error -->
                             <TextBlock Text="{Binding Composer.ErrorMessage}"
-                                       Foreground="IndianRed"
+                                       Foreground="{ThemeResource StatusDangerBrush}"
                                        FontSize="12"
                                        TextWrapping="Wrap"
                                        Visibility="{Binding Composer.ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}" />
                         </StackPanel>
                     </Border>
 
-                    <!-- System Overview Card -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    <!-- Recent Proceeded Tasks Card -->
+                    <Border Background="{ThemeResource SurfaceBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="{StaticResource PanelCornerRadius}"
                             Padding="16">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Control Plane Health" FontWeight="SemiBold" FontSize="14" />
-
-                            <Grid ColumnSpacing="8" RowSpacing="6">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Backend:" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12" FontWeight="SemiBold" />
-
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Local Model:" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                <ComboBox Grid.Row="1" Grid.Column="1"
-                                          ItemsSource="{Binding InstalledModels}"
-                                          SelectedItem="{Binding SelectedModel, Mode=TwoWay}"
-                                          PlaceholderText="{Binding ActiveModel}"
-                                          FontSize="12"
-                                          HorizontalAlignment="Stretch" />
+                                <TextBlock Grid.Column="0" Text="Recent Tasks" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="All History" FontSize="11" Padding="8,4" Command="{Binding ShowTaskHistoryViewCommand}" />
                             </Grid>
+
+                            <ItemsControl ItemsSource="{Binding RecentTasks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                Background="{ThemeResource SurfaceMutedBrush}"
+                                                BorderBrush="{ThemeResource BorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="10,8"
+                                                Margin="0,0,0,6"
+                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.OpenTaskFromHistoryCommand}"
+                                                CommandParameter="{Binding}">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding TaskId}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1" Background="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" CornerRadius="4" Padding="6,1">
+                                                        <TextBlock Text="{Binding Status}" Foreground="White" FontSize="10" FontWeight="Bold" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Prompt}" FontSize="12" FontWeight="SemiBold" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -675,13 +774,19 @@
                     </StackPanel>
 
                     <!-- Active Task View -->
-                    <Grid Visibility="{Binding TaskDetail.HasCurrentTask, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ScrollViewer Visibility="{Binding TaskDetail.HasCurrentTask, Converter={StaticResource BoolToVisibilityConverter}}"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,8,0">
+                    <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
@@ -714,19 +819,34 @@
                                     IsEnabled="{Binding TaskDetail.CanCancel}" />
                         </Grid>
 
-                        <!-- Prompt Card -->
-                        <Border Grid.Row="1"
-                                Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                CornerRadius="6"
-                                Padding="12"
-                                Margin="0,0,0,12">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="Prompt" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding TaskDetail.CurrentTaskPrompt}"
-                                           FontSize="13"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
+                        <!-- Prompt & Result Summary Cards -->
+                        <StackPanel Grid.Row="1" Spacing="10" Margin="0,0,0,12">
+                            <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                    CornerRadius="6"
+                                    Padding="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Prompt" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding TaskDetail.CurrentTaskPrompt}"
+                                               FontSize="13"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource AccentCopperBrush}"
+                                    BorderThickness="3,1,1,1"
+                                    CornerRadius="6"
+                                    Padding="12"
+                                    Visibility="{Binding TaskDetail.HasResultSummary, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Answer &amp; Explanation" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentCopperBrush}" />
+                                    <TextBlock Text="{Binding TaskDetail.CurrentTaskResultSummary}"
+                                               FontSize="13"
+                                               TextWrapping="Wrap"
+                                               IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
                         <!-- Fleet Progression Stepper (Phase 6 Dynamic Fleet) -->
                         <Border Grid.Row="2"
@@ -828,10 +948,9 @@
                                        FontSize="13"
                                        Margin="0,0,0,8" />
 
-                            <ListView Grid.Row="1"
-                                      ItemsSource="{Binding TaskDetail.CurrentTaskSteps}"
-                                      SelectionMode="None">
-                                <ListView.ItemTemplate>
+                            <ItemsControl Grid.Row="1"
+                                          ItemsSource="{Binding TaskDetail.CurrentTaskSteps}">
+                                <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Margin="0,4"
                                                 Padding="12"
@@ -881,13 +1000,94 @@
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </Grid>
 
-                        <!-- Research Evidence & Quarantine Downloads (Phase 9 integration) -->
-                        <Expander Grid.Row="5"
+                        <!-- Task Error Banner -->
+                        <Border Grid.Row="5"
+                                Margin="0,10,0,0"
+                                Padding="12"
+                                Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Visibility="{Binding TaskDetail.HasTaskError, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Execution Error" FontWeight="SemiBold" FontSize="12" />
+                                <TextBlock Text="{Binding TaskDetail.CurrentTaskError}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Tool Execution Trace Outputs -->
+                        <Expander Grid.Row="6"
                                   HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch"
+                                  IsExpanded="True"
+                                  Margin="0,12,0,0"
+                                  Header="Tool Execution Outputs"
+                                  Visibility="{Binding TaskDetail.HasExecutionTrace, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <ItemsControl ItemsSource="{Binding TaskDetail.ExecutionTraceItems}" Padding="4">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,3"
+                                                Padding="10"
+                                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding ToolName}"
+                                                               FontWeight="SemiBold"
+                                                               FontFamily="Consolas"
+                                                               FontSize="12" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding DurationLabel}"
+                                                               FontSize="11"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Grid.Column="2"
+                                                            Background="{Binding Status, Converter={StaticResource StatusToBrushConverter}}"
+                                                            CornerRadius="4"
+                                                            Padding="6,2">
+                                                        <TextBlock Text="{Binding Status}"
+                                                                   Foreground="White"
+                                                                   FontSize="10"
+                                                                   FontWeight="Bold" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding OutputSummary}"
+                                                           FontSize="11"
+                                                           TextWrapping="Wrap"
+                                                           IsTextSelectionEnabled="True"
+                                                           Visibility="{Binding HasOutput, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <TextBlock Text="{Binding ErrorText}"
+                                                           FontSize="11"
+                                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                           TextWrapping="Wrap"
+                                                           IsTextSelectionEnabled="True"
+                                                           Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
+
+                        <!-- Research Evidence & Quarantine Downloads (Phase 9 integration) -->
+                        <Expander Grid.Row="7"
+                                  HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch"
                                   Margin="0,12,0,0"
                                   Header="Research Evidence &amp; Quarantine Downloads"
                                   Visibility="{Binding TaskDetail.HasResearchEvidence, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -956,6 +1156,156 @@
                             </Grid>
                         </Expander>
                     </Grid>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- TASK HISTORY VIEW -->
+        <Grid Grid.Row="1" Padding="16"
+              Visibility="{Binding IsTaskHistoryViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Border Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource PanelCornerRadius}"
+                    Padding="20">
+                <Grid RowSpacing="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Header Bar -->
+                    <Grid Grid.Row="0" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" BorderThickness="3,0,0,0" BorderBrush="{ThemeResource AccentCopperBrush}" Padding="10,0,0,0">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Task History" FontWeight="SemiBold" FontSize="17" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="All proceeded agent and research tasks across Chat and Task Composer." FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Background="{ThemeResource SurfaceMutedBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding TotalTasksCount}" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource AccentCopperBrush}" />
+                                <TextBlock Text="tasks" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <Button Grid.Column="2" Command="{Binding LoadRecentTasksCommand}" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,6" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                <TextBlock Text="Refresh" FontSize="12" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Filter Search Box -->
+                    <TextBox Grid.Row="1"
+                             PlaceholderText="Filter tasks by prompt, task ID, status, or profile..."
+                             Text="{Binding TaskHistorySearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <!-- Empty State -->
+                    <StackPanel Grid.Row="2"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                Spacing="8"
+                                Visibility="{Binding HasNoFilteredTasks, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <FontIcon Glyph="&#xE81C;" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <TextBlock Text="No Proceeded Tasks Found" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Submit a prompt in Chat or Task Composer to view executed tasks here." FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- Task History List -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding FilteredRecentTasks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,10"
+                                            Padding="14"
+                                            Background="{ThemeResource SurfaceMutedBrush}"
+                                            BorderBrush="{ThemeResource BorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource ControlCornerRadius}">
+                                        <Grid ColumnSpacing="14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Spacing="6">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding TaskId}"
+                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                               FontWeight="Bold"
+                                                               FontSize="12"
+                                                               Foreground="{ThemeResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Background="{Binding Status, Converter={StaticResource StatusToBrushConverter}}"
+                                                            CornerRadius="4"
+                                                            Padding="8,2">
+                                                        <TextBlock Text="{Binding Status}"
+                                                                   Foreground="White"
+                                                                   FontSize="10"
+                                                                   FontWeight="Bold" />
+                                                    </Border>
+                                                    <Border Background="{ThemeResource SurfaceBrush}"
+                                                            BorderBrush="{ThemeResource BorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,2"
+                                                            Visibility="{Binding Routing, Converter={StaticResource NullToVisibilityConverter}}">
+                                                        <TextBlock Text="{Binding Routing.ProfileId}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding CreatedAt}"
+                                                               FontSize="11"
+                                                               Foreground="{ThemeResource TextSecondaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+
+                                                <TextBlock Text="{Binding Prompt}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+
+                                                <TextBlock Text="{Binding ResultSummary}"
+                                                           FontSize="12"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextSecondaryBrush}"
+                                                           Visibility="{Binding ResultSummary, Converter={StaticResource NullToVisibilityConverter}}" />
+
+                                                <TextBlock Text="{Binding ErrorMessage}"
+                                                           FontSize="12"
+                                                           MaxLines="2"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                           Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+                                            </StackPanel>
+
+                                            <Button Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Command="{Binding ElementName=MainRootGrid, Path=DataContext.OpenTaskFromHistoryCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                                    Padding="12,6">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                                                    <TextBlock Text="Open" FontSize="12" FontWeight="SemiBold" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </Grid>
             </Border>
         </Grid>
@@ -969,10 +1319,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xEA86;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                            <ColumnDefinition Width="0.62*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left: List of Installed Skills -->
@@ -1156,10 +1506,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE721;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                            <ColumnDefinition Width="0.62*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left: Search & Discovery List -->
@@ -1321,10 +1671,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE74C;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="460" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.40*" MinWidth="240" MaxWidth="460" />
+                            <ColumnDefinition Width="0.60*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left Column: Server Inventory + Add Form -->
@@ -1603,10 +1953,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE8D7;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                            <ColumnDefinition Width="0.62*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left Column: Add Secret Form -->
@@ -1722,10 +2072,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE7BE;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                            <ColumnDefinition Width="0.62*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- LEFT: Catalog List -->
@@ -1843,10 +2193,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE756;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="480" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.42*" MinWidth="260" MaxWidth="480" />
+                            <ColumnDefinition Width="0.58*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- LEFT: Proposal Form -->
@@ -1968,10 +2318,10 @@
                     <TabViewItem.IconSource>
                         <FontIconSource Glyph="&#xE753;" />
                     </TabViewItem.IconSource>
-                    <Grid Padding="0,16,0,0" ColumnSpacing="20">
+                    <Grid Padding="0,16,0,0" ColumnSpacing="16" Tag="ResponsiveSplit">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="420" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                            <ColumnDefinition Width="0.62*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- LEFT: Memory List & Search -->
@@ -2226,15 +2576,16 @@
         </Grid>
 
         <!-- DESKTOP VISION & UI INTERACTION VIEW AREA -->
-        <Grid Grid.Row="1" Padding="20"
+        <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Tag="ResponsiveSplit"
               Visibility="{Binding IsDesktopVisionViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.35*" MinWidth="240" MaxWidth="400" />
+                <ColumnDefinition Width="0.65*" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: TARGET WINDOW DISCOVERY & BINDING -->
-            <Border Grid.Column="0" Margin="0,0,16,0"
+            <Border Grid.Column="0"
                     Background="{ThemeResource LayerFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
@@ -2629,10 +2980,10 @@
                         </Grid>
 
                         <!-- Content Grid: Config on left, Session state & controls on right -->
-                        <Grid Grid.Row="1" ColumnSpacing="16">
+                        <Grid Grid.Row="1" ColumnSpacing="16" Tag="ResponsiveSplit">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="380" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="0.35*" MinWidth="240" MaxWidth="400" />
+                                <ColumnDefinition Width="0.65*" />
                             </Grid.ColumnDefinitions>
 
                             <!-- LEFT: Autonomy Configuration Card -->
@@ -2776,15 +3127,16 @@
         </Grid>
 
         <!-- SCHEDULER & BACKGROUND WORK VIEW AREA -->
-        <Grid Grid.Row="1" Padding="20"
+        <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Tag="ResponsiveSplit"
               Visibility="{Binding IsSchedulerViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="420" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.38*" MinWidth="240" MaxWidth="440" />
+                <ColumnDefinition Width="0.62*" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: CONFIGURED SCHEDULES LIST & CREATION FORM -->
-            <Border Grid.Column="0" Margin="0,0,16,0"
+            <Border Grid.Column="0"
                     Background="{ThemeResource LayerFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
@@ -3012,10 +3364,11 @@
 
         <!-- LOCAL GGUF MODELS & HUGGING FACE VIEW AREA -->
         <Grid Grid.Row="1" Padding="16" ColumnSpacing="16"
+              Tag="ResponsiveSplit"
               Visibility="{Binding IsModelsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="460" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0.40*" MinWidth="240" MaxWidth="460" />
+                <ColumnDefinition Width="0.60*" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: Local Models Directory & Installed GGUFs -->
@@ -3111,7 +3464,7 @@
                                                 <Button Content="Activate"
                                                         Command="{Binding DataContext.Models.ActivateModelCommand, ElementName=MainRootGrid}"
                                                         CommandParameter="{Binding}"
-                                                        IsEnabled="{Binding IsActive, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                                        Visibility="{Binding IsActive, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                                         Padding="8,3" FontSize="11" />
                                                 <Button Content="Delete"
                                                         Command="{Binding DataContext.Models.DeleteModelCommand, ElementName=MainRootGrid}"
@@ -3259,13 +3612,14 @@
         <Grid Grid.Row="0" Grid.RowSpan="2"
               Background="#88000000"
               Visibility="{Binding ApprovalDialog.Approval, Converter={StaticResource NullToVisibilityConverter}}">
-            <Border HorizontalAlignment="Center"
+            <Border HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
-                    Width="500"
-                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                    MaxWidth="500"
+                    Margin="20"
+                    Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource AccentCopperBrush}"
                     BorderThickness="1"
-                    CornerRadius="12"
+                    CornerRadius="{StaticResource ContainerCornerRadius}"
                     Padding="24">
                 <StackPanel Spacing="16">
                     <!-- Modal Header -->

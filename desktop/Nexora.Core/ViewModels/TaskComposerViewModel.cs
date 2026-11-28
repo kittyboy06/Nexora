@@ -73,7 +73,7 @@ public partial class TaskComposerViewModel : ObservableObject
 
         try
         {
-            var task = await _apiClient.CreateTaskAsync(Prompt.Trim(), SelectedProfileId, ExecutionMode);
+            var task = await _apiClient.CreateTaskAsync(Prompt.Trim(), profileId: null, executionMode: "auto");
             Prompt = string.Empty;
             TaskCreated?.Invoke(task);
         }

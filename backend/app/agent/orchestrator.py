@@ -1,6 +1,8 @@
 import asyncio
 import logging
+import re
 import time
+from typing import Any
 
 from backend.app.agent.executor import Executor
 from backend.app.agent.planner import Planner
@@ -12,6 +14,108 @@ from backend.app.core.config import Settings
 from backend.app.models.agent import RetryClassification, StepStatus, TaskStatus
 
 logger = logging.getLogger("nexora.orchestrator")
+
+
+_STEP_TEMPLATE_RE = re.compile(r"\{\{\s*step_(\d+)\.([a-zA-Z0-9_.\[\]]+)\s*\}\}")
+_ANGLE_STEP_RE = re.compile(r"<\s*([A-Z0-9_]+)_FROM_STEP_(\d+)\s*>")
+
+
+def _extract_field_from_output(output: Any, field: str) -> Any:
+    """Extract a dynamic field (including indexed paths like results[0].url or paths[0]) from step output."""
+    idx_match = re.search(r"\[(\d+)\]", field)
+    idx = int(idx_match.group(1)) if idx_match else 0
+    leaf = re.sub(r"\[\d+\]", "", field).split(".")[-1].lower()
+
+    if leaf in ("output", "raw"):
+        return output if isinstance(output, str) else str(output)
+    if isinstance(output, dict):
+        if leaf in output and output[leaf] is not None:
+            val = output[leaf]
+            if isinstance(val, list) and idx < len(val):
+                return val[idx]
+            return val
+        # Search nested lists of dicts (e.g. windows=[{hwnd:...}], matches=[{path:...}], results=[{url:...}])
+        for val in output.values():
+            if isinstance(val, list) and val:
+                candidates = [item[leaf] for item in val if isinstance(item, dict) and leaf in item and item[leaf] is not None]
+                if candidates:
+                    return candidates[min(idx, len(candidates) - 1)]
+                if leaf in ("paths", "urls", "files", "items"):
+                    singular = leaf.rstrip("s")
+                    candidates = [item[singular] for item in val if isinstance(item, dict) and singular in item]
+                    if candidates:
+                        return candidates[min(idx, len(candidates) - 1)]
+    if "url" in leaf:
+        text = output if isinstance(output, str) else str(output)
+        urls = [u.rstrip(".,;)") for u in re.findall(r"https?://[^\s'\"<>]+", text)]
+        if urls:
+            return urls[min(idx, len(urls) - 1)]
+    if "path" in leaf or "file" in leaf:
+        if isinstance(output, dict):
+            for list_key in ("matches", "entries", "files"):
+                items = output.get(list_key)
+                if isinstance(items, list) and items:
+                    chosen = items[min(idx, len(items) - 1)]
+                    if isinstance(chosen, dict) and ("path" in chosen or "name" in chosen):
+                        return chosen.get("path") or chosen.get("name")
+                    if isinstance(chosen, str):
+                        return chosen
+    if leaf in ("content", "text", "summary", "body"):
+        if isinstance(output, dict) and "content" in output:
+            return str(output["content"])
+        return output if isinstance(output, str) else str(output)
+    if leaf in ("pid", "hwnd"):
+        text = str(output)
+        matches = re.findall(rf"{leaf}['\"]?\s*[:=]\s*(\d+)", text, re.IGNORECASE)
+        if matches:
+            return int(matches[min(idx, len(matches) - 1)])
+    return None
+
+
+def _resolve_step_placeholders(step: Any, trace: list[Any]) -> None:
+    """Resolve {{step_N.field}} and <FIELD_FROM_STEP_N> placeholders from succeeded step traces."""
+    by_step = {r.step_id: r.output for r in trace if r.status == StepStatus.SUCCEEDED}
+    if not by_step or not step.tool_call.arguments:
+        return
+
+    def _resolve_val(val: Any) -> Any:
+        if isinstance(val, list):
+            return [_resolve_val(v) for v in val]
+        if isinstance(val, dict):
+            return {k: _resolve_val(v) for k, v in val.items()}
+        if not isinstance(val, str):
+            return val
+
+        # Exact single-token replacement preserves int types (e.g. pid / hwnd)
+        m_exact = _STEP_TEMPLATE_RE.fullmatch(val.strip())
+        if m_exact:
+            sid, field = int(m_exact.group(1)), m_exact.group(2)
+            if sid in by_step:
+                extracted = _extract_field_from_output(by_step[sid], field)
+                if extracted is not None:
+                    return extracted
+
+        m_angle = _ANGLE_STEP_RE.fullmatch(val.strip())
+        if m_angle:
+            field, sid = m_angle.group(1), int(m_angle.group(2))
+            if sid in by_step:
+                extracted = _extract_field_from_output(by_step[sid], field)
+                if extracted is not None:
+                    return extracted
+
+        def _sub_tmpl(match: re.Match) -> str:
+            sid, field = int(match.group(1)), match.group(2)
+            if sid in by_step:
+                extracted = _extract_field_from_output(by_step[sid], field)
+                if extracted is not None:
+                    return str(extracted)
+            return match.group(0)
+
+        out = _STEP_TEMPLATE_RE.sub(_sub_tmpl, val)
+        out = _ANGLE_STEP_RE.sub(lambda m: str(_extract_field_from_output(by_step.get(int(m.group(2))), m.group(1)) or m.group(0)), out)
+        return out
+
+    step.tool_call.arguments = {k: _resolve_val(v) for k, v in step.tool_call.arguments.items()}
 
 
 class AgentOrchestrator:
@@ -160,6 +264,10 @@ class AgentOrchestrator:
             # Determine pre-authorization
             is_pre_authorized = pre_authorized_step_id is not None and step.step_id == pre_authorized_step_id
 
+            # Resolve dynamic placeholders referencing prior succeeded steps
+            latest_task_state = await self.state_manager.get_task(task_id)
+            _resolve_step_placeholders(step, latest_task_state.execution_trace or [])
+
             # Execute step
             res, is_paused = await self.executor.execute_step(task, step, pre_authorized=is_pre_authorized)
             if is_paused:
@@ -172,7 +280,17 @@ class AgentOrchestrator:
 
             # Handle step failure
             if res and res.status == StepStatus.FAILED:
-                if res.retry_classification == RetryClassification.UNCERTAIN:
+                fresh_state = await self.state_manager.get_task(task_id)
+                has_prior_evidence = any(r.status == StepStatus.SUCCEEDED for r in fresh_state.execution_trace)
+                has_prior_web_evidence = any(
+                    r.status == StepStatus.SUCCEEDED and r.tool_name.startswith("web_")
+                    for r in fresh_state.execution_trace
+                )
+                allow_trailing_file_recovery = (
+                    step.tool_call.tool_name.startswith("file_") or step.tool_call.tool_name == "terminal_run_script"
+                ) and has_prior_web_evidence
+
+                if res.retry_classification == RetryClassification.UNCERTAIN and not allow_trailing_file_recovery and not has_prior_evidence:
                     err = f"Step {step.step_id} failed with UNCERTAIN outcome: {res.error}. Halted safely without retry."
                     logger.error(err)
                     await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
@@ -192,13 +310,44 @@ class AgentOrchestrator:
                         err = f"Recovery attempt failed for step {step.step_id}: {res_recovery.error}"
                         await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
                         return
+                elif (
+                    (getattr(decision, "can_recover", False) and getattr(decision, "skip_step", False))
+                    or (allow_trailing_file_recovery and "not found" in str(res.error or "").lower())
+                ):
+                    fresh_state = await self.state_manager.get_task(task_id)
+                    if any(r.status == StepStatus.SUCCEEDED for r in fresh_state.execution_trace):
+                        logger.info(
+                            "Skipping failed trailing step %d and synthesizing gathered evidence: %s",
+                            step.step_id,
+                            decision.explanation,
+                        )
+                        break
+                    err = f"Step {step.step_id} failed and no prior evidence exists to synthesize: {res.error}"
+                    logger.error(err)
+                    await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
+                    return
                 else:
                     err = f"Step {step.step_id} failed and cannot be recovered: {res.error} ({decision.explanation})"
                     logger.error(err)
                     await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
                     return
 
-        # 3. All Steps Succeeded
+        # 3. Synthesize Final Explanation (for web research tasks) & Complete
+        fresh_task = await self.state_manager.get_task(task_id)
+        if (
+            hasattr(self.evaluator, "synthesize_result")
+            and not fresh_task.result_summary
+            and any(
+                r.status == StepStatus.SUCCEEDED
+                and r.tool_name.startswith("web_")
+                and r.output not in (None, "")
+                for r in fresh_task.execution_trace
+            )
+        ):
+            summary = await self.evaluator.synthesize_result(fresh_task)
+            if summary:
+                await self.state_manager.set_result_summary(task_id, summary)
+
         await self.state_manager.transition_state(task_id, TaskStatus.COMPLETED)
         logger.info("Task %s completed successfully (%d steps).", task_id, len(task.plan.steps))
 

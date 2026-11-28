@@ -6,14 +6,14 @@ from backend.app.tools.base import BaseTool
 
 
 class FileCreateArgs(BaseModel):
-    path: str = Field(..., min_length=1, description="Relative destination file path inside workspace")
+    path: str = Field(..., min_length=1, description="Destination file path. Can be relative to workspace or absolute (e.g. 'D:\\\\docs\\\\notes.txt').")
     content: str = Field(..., description="Text content to write")
     overwrite: bool = Field(default=False, description="Whether to overwrite existing file")
 
 
 class FileCreateTool(BaseTool):
     name = "file_create"
-    description = "Create a new file with content inside the workspace."
+    description = "Create a new file with content on the filesystem."
     risk_level = RiskLevel.CONTROLLED
     args_schema = FileCreateArgs
 
