@@ -77,15 +77,16 @@ def seed_skills() -> list[str]:
             SkillManifest(
                 id="nexora-system-desktop-apps",
                 name="NEXORA Terminal, Windows Apps & Desktop Vision",
-                version="1.0.1",
+                version="1.0.4",
                 description="Guidance for terminal commands, Windows app lifecycle, and Desktop Vision UI automation.",
-                tags=["terminal", "powershell", "docker", "pytest", "python", "pip", "whoami", "system", "windows", "app", "pid", "notepad", "desktop", "window", "screenshot", "1password", "uia", "emergency"],
+                tags=["terminal", "powershell", "docker", "pytest", "python", "pip", "whoami", "system", "windows", "app", "pid", "notepad", "desktop", "window", "screenshot", "1password", "uia", "emergency", "script", "check"],
                 target_roles=["planner", "coder"],
                 category="system",
             ),
             (
                 "- Use `terminal_run_allowlisted` for CLI commands (`python`, `pytest`, `whoami`, `powershell`, etc.) with `command` and `args` list.\n"
                 "- Use `terminal_run_script` for `.py` scripts (`script_path`), `terminal_install_package` for pip/npm packages.\n"
+                "- If a script filename is NOT named in the prompt (e.g. 'check script'), call `file_search` (`path='.'`, `pattern='*.py'`) or `file_list` (`path='.'`) FIRST — NEVER guess a pattern like `check_script.py` or `run_check_script.py` — then run the matching `.py` file with `terminal_run_script` (never pass a file path to `file_list`).\n"
                 "- For Windows apps: `app_list_installed`, `app_find`, `app_launch`, `app_get_running`, `app_get_details`, `app_close` (takes integer `pid`).\n"
                 "- For Desktop UI: call `desktop_list_windows` first, then pass `{{step_1.hwnd}}` (or explicit `hwnd`) to `desktop_inspect_tree`, `desktop_capture_window`, or `desktop_execute_action`.\n"
                 "- To halt desktop automation immediately, call `desktop_emergency_stop` with `reason=\"...\"`."

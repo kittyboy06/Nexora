@@ -17,6 +17,7 @@ import asyncio
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -149,42 +150,56 @@ class TaskSpec:
 # ---------------------------------------------------------------------------
 
 class FixtureSearchProvider(SearchProvider):
-    """Deterministic search provider simulating web search without live network flakiness."""
+    """Deterministic search provider simulating query-relevant web search without network flakiness."""
 
     async def search(self, query: str, max_results: int = 5) -> list[SearchResult]:
-        base = [
+        catalog = [
             SearchResult(
                 title="OSWorld & Windows Agent Arena Benchmarks",
                 url="https://os-world.github.io/benchmarks",
-                snippet=f"Benchmark evaluation overview for '{query}' covering desktop, file, and web agents.",
+                snippet="Benchmark evaluation overview covering OSWorld, ShellBench, desktop, file, and web agents.",
                 rank=1,
             ),
             SearchResult(
                 title="Python asyncio Documentation",
                 url="https://docs.python.org/3/library/asyncio.html",
-                snippet="Official Python 3 asyncio reference for coroutines, tasks, and subprocesses.",
+                snippet="Official Python 3 asyncio reference for coroutines, tasks, async/await, and subprocesses.",
                 rank=2,
             ),
             SearchResult(
-                title="AI Agent Tool-Calling Failure Modes",
+                title="AI Agent Tool-Calling Failure Modes & Schema Validation",
                 url="https://example.com/agent-failures",
-                snippet="Analysis of schema drift, infinite retry loops, SSRF guards, and sandbox limits.",
+                snippet="Analysis of schema validation, tool-calling failure modes, infinite retry loops, SSRF guards, and human approval gates.",
                 rank=3,
             ),
             SearchResult(
-                title="Competitor AI Agent Pricing Matrix",
+                title="Competitor AI Agent Pricing Matrix 2026",
                 url="https://example.com/competitors",
-                snippet="Comparison of local-first vs cloud agent orchestration tiers and pricing.",
+                snippet="Detailed comparison of competitor AI agent pricing tiers, token costs, and local-first orchestration.",
                 rank=4,
             ),
         ]
-        return base[:max_results]
+        q_tokens = {tok for tok in re.findall(r"[a-z0-9]+", (query or "").lower()) if len(tok) > 2}
+        if q_tokens:
+            def _score(item: SearchResult) -> tuple[int, int]:
+                hay = f"{item.title} {item.url} {item.snippet}".lower()
+                hits = sum(1 for tok in q_tokens if tok in hay)
+                return (-hits, item.rank)
+            catalog.sort(key=_score)
+        for idx, item in enumerate(catalog, start=1):
+            item.rank = idx
+        return catalog[:max_results]
 
 
 class FixtureFetchEngine(FetchEngine):
     """Deterministic fetch engine that STILL enforces real Anti-SSRF & DomainPolicy checks."""
 
     PAGES = {
+        "https://os-world.github.io/benchmarks": (
+            "OSWorld & ShellBench Autonomous Agent Benchmarks",
+            "OSWorld evaluates multimodal computer-use agents across real OS workflows. "
+            "ShellBench measures CLI and filesystem automation reliability across 30 tasks.",
+        ),
         "https://docs.python.org/3/library/asyncio.html": (
             "asyncio — Asynchronous I/O",
             "asyncio is a library to write concurrent code using the async/await syntax. "
@@ -1720,6 +1735,9 @@ const compliancePct = DATA.tasks.length ? ((overallCompliance / DATA.tasks.lengt
 const combTotal = (DATA.live_eval ? DATA.live_eval.total : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.total : 0);
 const combPass = (DATA.live_eval ? DATA.live_eval.passed : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.passed : 0);
 const combPct = combTotal ? ((combPass / combTotal) * 100).toFixed(1) : "0.0";
+const textPass = liveAll.filter(r => r.output_is_text).length;
+const relPass = liveAll.filter(r => r.output_relevant).length;
+const hasQualityMetrics = liveAll.some(r => typeof r.output_is_text === "boolean");
 
 const statCards = [
   ["Task Success Rate", `${{overallCompliance}}/${{DATA.tasks.length}} (${{compliancePct}}%)`],
@@ -1729,6 +1747,10 @@ const statCards = [
   ["Auto / Approval", `${{verdictCounts.POSSIBLE_AUTO || 0}} / ${{verdictCounts.POSSIBLE_WITH_APPROVAL || 0}}`],
   ["Registered Tools", DATA.summary.total_tools],
 ];
+if (hasQualityMetrics && combTotal > 0) {{
+  statCards.unshift(["Relevant Outputs", `${{relPass}}/${{combTotal}} (${{((relPass / combTotal) * 100).toFixed(1)}}%)`]);
+  statCards.unshift(["Text Format (No JSON)", `${{textPass}}/${{combTotal}} (${{((textPass / combTotal) * 100).toFixed(1)}}%)`]);
+}}
 if (DATA.live_eval_s2 && DATA.live_eval_s2.total) {{
   const cov = DATA.live_eval_s2.tools_covered_count || liveToolHitSet.size;
   const covPct = ((cov / DATA.summary.total_tools) * 100).toFixed(0);
@@ -1781,7 +1803,7 @@ function render() {{
       const txt = [lr.task_id, lr.title, lr.sector, lr.prompt, lr.model, (lr.planned_tools || []).join(" "), lr.error].join(" ").toLowerCase();
       return txt.includes(q);
     }});
-    let lh = "<thead><tr><th>Suite</th><th>ID</th><th>Task &amp; Sector</th><th>Profile / Kind</th><th>Local Model</th><th>Execution Trace</th><th>Approvals</th><th>Time</th><th>Final Status</th><th>Live Eval</th></tr></thead><tbody>";
+    let lh = "<thead><tr><th>Suite</th><th>ID</th><th>Task &amp; Sector</th><th>Local Model</th><th>Execution Trace</th><th>Synthesized Chat Answer &amp; Relevance</th><th>Time</th><th>Live Eval</th></tr></thead><tbody>";
     for (const lr of rows) {{
       const pills = (lr.trace || []).map(tr => {{
         const cls = tr.status === "SUCCEEDED" ? "b-LIVE_PASS" : (tr.status === "SKIPPED" ? "b-TRACE_WARN" : "b-LIVE_FAIL");
@@ -1789,17 +1811,19 @@ function render() {{
         return `<span class="trace-pill ${{cls}}"${{title}}>${{esc(tr.tool)}} (${{esc(tr.status)}})</span>`;
       }}).join("") || (lr.planned_tools || []).map(p => `<span class="trace-pill b-TRACE_WARN">${{esc(p)}}</span>`).join("") || "—";
       const passBadge = lr.passed ? `<span class="badge b-LIVE_PASS">PASS</span>` : `<span class="badge b-LIVE_FAIL">FAIL</span>`;
+      const qBadges = (typeof lr.output_is_text === "boolean")
+        ? `<div style="margin-bottom:4px"><span class="badge ${{lr.output_is_text ? 'b-LIVE_PASS' : 'b-LIVE_FAIL'}}">${{lr.output_is_text ? 'Text OK' : 'Raw JSON'}}</span> <span class="badge ${{lr.output_relevant ? 'b-LIVE_PASS' : 'b-LIVE_FAIL'}}">${{lr.output_relevant ? 'Relevant OK' : 'Irrelevant'}}</span></div>`
+        : "";
+      const summaryPreview = lr.result_summary ? `<div style="color:#c9d1d9;font-size:11px;max-width:340px;white-space:pre-wrap">${{esc(lr.result_summary.slice(0, 220))}}${{lr.result_summary.length > 220 ? '...' : ''}}</div>` : "";
       const errNote = (!lr.passed && lr.error) ? `<div style="color:#ff7b72;margin-top:3px;font-size:11px">${{esc(lr.error)}}</div>` : "";
       lh += `<tr>
         <td><span class="badge b-POSSIBLE_WITH_APPROVAL">${{esc(lr._suite)}}</span></td>
         <td><b>${{esc(lr.task_id)}}</b></td>
         <td><b>${{esc(lr.title)}}</b><div style="color:#8b949e;font-size:11px">${{esc(lr.sector)}}</div></td>
-        <td><code>${{esc(lr.routed_profile)}}</code> (<code>${{esc(lr.routed_kind)}}</code>)</td>
         <td><code>${{esc(lr.model)}}</code></td>
         <td>${{pills}}${{errNote}}</td>
-        <td>${{esc(lr.approvals_granted)}}</td>
+        <td>${{qBadges}}${{summaryPreview}}</td>
         <td>${{esc(lr.duration_s)}}s</td>
-        <td><code>${{esc(lr.final_status)}}</code></td>
         <td>${{passBadge}}</td>
       </tr>`;
     }}

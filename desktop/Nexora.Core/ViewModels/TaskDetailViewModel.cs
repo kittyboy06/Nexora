@@ -158,11 +158,7 @@ public partial class TaskDetailViewModel : ObservableObject
         string raw;
         if (output is System.Text.Json.JsonElement elem)
         {
-            raw = elem.ValueKind == System.Text.Json.JsonValueKind.String
-                ? elem.GetString() ?? string.Empty
-                : System.Text.Json.JsonSerializer.Serialize(
-                    elem,
-                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            raw = FormatJsonElementAsText(elem);
         }
         else
         {
@@ -172,6 +168,50 @@ public partial class TaskDetailViewModel : ObservableObject
         raw = raw.Trim();
         const int maxLength = 2500;
         return raw.Length <= maxLength ? raw : $"{raw[..maxLength]}\n... (truncated)";
+    }
+
+    private static string FormatJsonElementAsText(System.Text.Json.JsonElement elem)
+    {
+        switch (elem.ValueKind)
+        {
+            case System.Text.Json.JsonValueKind.String:
+                return elem.GetString() ?? string.Empty;
+            case System.Text.Json.JsonValueKind.Number:
+            case System.Text.Json.JsonValueKind.True:
+            case System.Text.Json.JsonValueKind.False:
+                return elem.ToString();
+            case System.Text.Json.JsonValueKind.Array:
+            {
+                var items = new System.Collections.Generic.List<string>();
+                foreach (var item in elem.EnumerateArray())
+                {
+                    var line = FormatJsonElementAsText(item).Trim();
+                    if (!string.IsNullOrEmpty(line))
+                    {
+                        items.Add($"- {line}");
+                    }
+                    if (items.Count >= 30) break;
+                }
+                return string.Join(Environment.NewLine, items);
+            }
+            case System.Text.Json.JsonValueKind.Object:
+            {
+                var lines = new System.Collections.Generic.List<string>();
+                foreach (var prop in elem.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind is System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined)
+                        continue;
+                    var val = FormatJsonElementAsText(prop.Value).Trim();
+                    if (string.IsNullOrEmpty(val))
+                        continue;
+                    var key = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(prop.Name.Replace('_', ' '));
+                    lines.Add(val.Contains('\n') ? $"{key}:\n{val}" : $"{key}: {val}");
+                }
+                return string.Join(Environment.NewLine, lines);
+            }
+            default:
+                return string.Empty;
+        }
     }
 
     [RelayCommand]

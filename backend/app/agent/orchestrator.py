@@ -31,8 +31,13 @@ def _extract_field_from_output(output: Any, field: str) -> Any:
     if isinstance(output, dict):
         if leaf in output and output[leaf] is not None:
             val = output[leaf]
-            if isinstance(val, list) and idx < len(val):
-                return val[idx]
+            if isinstance(val, list):
+                if idx < len(val):
+                    item = val[idx]
+                    if isinstance(item, dict):
+                        return item.get("path") or item.get("url") or item.get("name") or item
+                    return item
+                return None
             return val
         # Search nested lists of dicts (e.g. windows=[{hwnd:...}], matches=[{path:...}], results=[{url:...}])
         for val in output.values():
@@ -52,6 +57,9 @@ def _extract_field_from_output(output: Any, field: str) -> Any:
             return urls[min(idx, len(urls) - 1)]
     if "path" in leaf or "file" in leaf:
         if isinstance(output, dict):
+            for dir_key in ("workspace_directory", "current_working_directory", "path"):
+                if isinstance(output.get(dir_key), str) and output[dir_key]:
+                    return output[dir_key]
             for list_key in ("matches", "entries", "files"):
                 items = output.get(list_key)
                 if isinstance(items, list) and items:
@@ -332,14 +340,14 @@ class AgentOrchestrator:
                     await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
                     return
 
-        # 3. Synthesize Final Explanation (for web research tasks) & Complete
+        # 3. Synthesize Final Natural-Language Explanation across all succeeded steps & Complete
         fresh_task = await self.state_manager.get_task(task_id)
         if (
-            hasattr(self.evaluator, "synthesize_result")
+            self.evaluator
+            and hasattr(self.evaluator, "synthesize_result")
             and not fresh_task.result_summary
             and any(
                 r.status == StepStatus.SUCCEEDED
-                and r.tool_name.startswith("web_")
                 and r.output not in (None, "")
                 for r in fresh_task.execution_trace
             )

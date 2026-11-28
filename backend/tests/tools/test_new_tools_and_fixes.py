@@ -326,3 +326,50 @@ async def test_archive_xlsx_skill_and_mcp_tools(tmp_path: Path):
 
     assert (await registry.get("skill_list").execute())["count"] == 0
     assert (await registry.get("mcp_list_servers").execute())["count"] == 0
+
+
+def test_text_formatter_filters_folders_and_rejects_raw_json():
+    from backend.app.agent.result_evaluator import format_tool_outputs_as_text, looks_like_raw_json_or_dict
+    from backend.app.models.agent import StepResult, StepStatus
+
+    assert looks_like_raw_json_or_dict('{"path": "D:\\\\", "count": 9}') is True
+    assert looks_like_raw_json_or_dict("{'path': 'D:\\\\', 'entries': [{'name': 'Apps'}]}") is True
+    assert looks_like_raw_json_or_dict("Here are the folders on D drive:\n- Apps") is False
+
+    trace = [
+        StepResult(
+            step_id=1,
+            tool_name="file_list",
+            status=StepStatus.SUCCEEDED,
+            output={
+                "path": "D:\\",
+                "count": 3,
+                "entries": [
+                    {"name": "Apps", "is_dir": True, "size_bytes": None},
+                    {"name": "Games", "is_dir": True, "size_bytes": None},
+                    {"name": "pagefile.sys", "is_dir": False, "size_bytes": 1024},
+                ],
+            },
+            duration_ms=2.0,
+        )
+    ]
+    formatted = format_tool_outputs_as_text("Display the folders in d drive", trace)
+    assert formatted is not None
+    assert "Apps" in formatted and "Games" in formatted
+    assert "pagefile.sys" not in formatted
+    assert not looks_like_raw_json_or_dict(formatted)
+
+
+def test_ddg_lite_fallback_parser():
+    from backend.app.research.search.duckduckgo import _parse_ddg_lite
+
+    sample_lite = (
+        '<table><tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fbench">'
+        'Local LLM Benchmarks 2026</a></td></tr>'
+        '<tr><td class="result-snippet">Comparison of Llama and Qwen local GGUF throughput.</td></tr></table>'
+    )
+    items = _parse_ddg_lite(sample_lite, max_results=5)
+    assert len(items) == 1
+    assert items[0].url == "https://example.com/bench"
+    assert "Benchmarks" in items[0].title
+    assert "Qwen" in items[0].snippet

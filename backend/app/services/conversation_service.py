@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from fastapi import BackgroundTasks
 
+from backend.app.agent.result_evaluator import format_tool_outputs_as_text
 from backend.app.conversation.intent_classifier import IntentClassifier
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConversationNotFoundException
@@ -142,13 +143,12 @@ class ConversationService:
                 next_label = "Completed"
                 summary_text = (getattr(task, "result_summary", None) or "").strip()
                 if not summary_text and getattr(task, "execution_trace", None):
-                    succeeded_outputs = [
-                        str(r.output).strip()
-                        for r in task.execution_trace
-                        if r.status == StepStatus.SUCCEEDED and r.output not in (None, "")
-                    ]
-                    if succeeded_outputs:
-                        summary_text = succeeded_outputs[-1][:2500]
+                    formatted = format_tool_outputs_as_text(
+                        getattr(task, "prompt", "") or "",
+                        task.execution_trace,
+                    )
+                    if formatted:
+                        summary_text = formatted[:2500]
                 if summary_text:
                     next_result = summary_text
             elif task.status in {
@@ -374,10 +374,9 @@ class ConversationService:
                 created_work_item.status = WorkItemStatus.DRAFT
                 created_work_item.authorization_state = AuthorizationState.CONFIRMATION_NEEDED
 
-            kind_label = "research task" if is_research else "operational task"
             reply_text = (
-                f"I've initiated a {kind_label} (**{task_id}**): {classification.summary}.\n\n"
-                "Live progress and the final output will appear below. Click **Open** to inspect detailed execution steps or approvals."
+                f"Working on **{classification.summary}**.\n\n"
+                "Your response will appear right below once it is ready."
             )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,
@@ -409,8 +408,8 @@ class ConversationService:
             )
 
             reply_text = (
-                f"I've created a {target_module.upper()} work item: **{classification.summary}**.\n\n"
-                f"Review the configuration and required authorizations in the card below to proceed."
+                f"Prepared **{classification.summary}**.\n\n"
+                "Review and confirm below to proceed."
             )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,

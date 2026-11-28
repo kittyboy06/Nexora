@@ -17,7 +17,7 @@
   },
   "nexora-system-desktop-apps": {
     "is_enabled": true,
-    "active_version": "1.0.1"
+    "active_version": "1.0.4"
   },
   "nexora-platform-connectors": {
     "is_enabled": true,
