@@ -103,7 +103,7 @@
                         <!-- Global Emergency Stop Button (Ctrl+Shift+X) -->
                         <Button Command="{Binding DesktopVision.TriggerEmergencyStopCommand}"
                                 CommandParameter="Operator triggered global emergency stop"
-                                Background="{ThemeResource DangerBrush}"
+                                Background="{ThemeResource StatusDangerBrush}"
                                 Foreground="{ThemeResource AccentTextBrush}"
                                 CornerRadius="{StaticResource ControlCornerRadius}"
                                 ToolTipService.ToolTip="Global Emergency Stop (Ctrl+Shift+X)"
@@ -570,7 +570,7 @@
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
                                     <Button Command="{Binding Chat.CancelGenerationCommand}"
                                             Visibility="{Binding Chat.IsSending, Converter={StaticResource BoolToVisibilityConverter}}"
-                                            Background="{ThemeResource DangerBrush}"
+                                            Background="{ThemeResource StatusDangerBrush}"
                                             Foreground="{ThemeResource AccentTextBrush}"
                                             CornerRadius="{StaticResource ControlCornerRadius}"
                                             ToolTipService.ToolTip="Stop current response"
