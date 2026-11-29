@@ -199,10 +199,10 @@ class ConversationService:
                             (s for s in task.plan.steps if s.status == StepStatus.RUNNING),
                             None,
                         ) or next((s for s in task.plan.steps if s.status == StepStatus.PENDING), None)
-                        tool_name = active_step.tool_call.tool_name if active_step else "step"
-                        next_label = f"Step {min(done_steps + 1, total_steps)}/{total_steps}: {tool_name}"
+                        step_desc = (getattr(active_step, "description", "") or "").strip() if active_step else ""
+                        next_label = step_desc or f"Step {min(done_steps + 1, total_steps)} of {total_steps}..."
                 else:
-                    next_pct, next_label = 30, "Executing..."
+                    next_pct, next_label = 30, "Working..."
 
             if (
                 item.status != next_status
@@ -218,6 +218,17 @@ class ConversationService:
                 item.result_summary = next_result
                 item.updated_at = datetime.now(timezone.utc)
                 changed = True
+
+            # Update the linked assistant chat message inline so output appears right above the next prompt
+            if next_result and next_status in {WorkItemStatus.COMPLETED, WorkItemStatus.FAILED}:
+                for msg in conv.messages:
+                    if (
+                        msg.role == "assistant"
+                        and item.work_item_id in (msg.work_item_ids or [])
+                        and msg.content != next_result
+                    ):
+                        msg.content = next_result
+                        changed = True
 
         if changed:
             conv.updated_at = datetime.now(timezone.utc)
@@ -375,8 +386,8 @@ class ConversationService:
                 created_work_item.authorization_state = AuthorizationState.CONFIRMATION_NEEDED
 
             reply_text = (
-                f"Working on **{classification.summary}**.\n\n"
-                "Your response will appear right below once it is ready."
+                f"Working on {classification.summary}...\n\n"
+                "Your response will appear here as soon as it is ready."
             )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,

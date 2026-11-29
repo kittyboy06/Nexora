@@ -115,6 +115,36 @@ public record ConversationMessage(
     [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt
 );
 
+public record ChatTurnItem(
+    ConversationMessage Message,
+    ConversationWorkItem? LinkedWorkItem
+)
+{
+    public string Role => Message.Role;
+    public string? Model => Message.Model;
+    public DateTimeOffset CreatedAt => Message.CreatedAt;
+
+    public string DisplayContent
+    {
+        get
+        {
+            var text = (LinkedWorkItem?.HasResultSummary == true && !LinkedWorkItem.IsInProgress)
+                ? LinkedWorkItem.ResultSummary!
+                : Message.Content;
+            return CleanPlainText(text);
+        }
+    }
+
+    public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
+    public bool ShowOpenAction => LinkedWorkItem != null && LinkedWorkItem.Status == WorkItemStatus.WaitingApproval;
+
+    private static string CleanPlainText(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        return raw.Replace("**", string.Empty).Replace("`", string.Empty).Trim();
+    }
+}
+
 public record ConversationEvent(
     [property: JsonPropertyName("event_id")] string EventId,
     [property: JsonPropertyName("conversation_id")] string ConversationId,

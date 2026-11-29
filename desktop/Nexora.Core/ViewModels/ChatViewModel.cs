@@ -18,6 +18,7 @@ public partial class ChatViewModel : ObservableObject
     public ObservableCollection<Conversation> Conversations { get; } = new();
     public ObservableCollection<ConversationMessage> Messages { get; } = new();
     public ObservableCollection<ConversationWorkItem> WorkItems { get; } = new();
+    public ObservableCollection<ChatTurnItem> Turns { get; } = new();
 
     [ObservableProperty]
     private Conversation? _currentConversation;
@@ -117,6 +118,7 @@ public partial class ChatViewModel : ObservableObject
             {
                 WorkItems.Add(w);
             }
+            SyncTurns();
             StartWorkItemPollingIfNeeded();
         }
         catch (Exception ex)
@@ -136,6 +138,7 @@ public partial class ChatViewModel : ObservableObject
             CurrentConversation = newConv;
             Messages.Clear();
             WorkItems.Clear();
+            Turns.Clear();
         }
         catch (Exception ex)
         {
@@ -202,6 +205,7 @@ public partial class ChatViewModel : ObservableObject
             CreatedAt: DateTimeOffset.UtcNow
         );
         Messages.Add(userTurn);
+        SyncTurns();
 
         try
         {
@@ -217,7 +221,12 @@ public partial class ChatViewModel : ObservableObject
             if (response.WorkItem != null)
             {
                 WorkItems.Add(response.WorkItem);
+                SyncTurns();
                 StartWorkItemPollingIfNeeded();
+            }
+            else
+            {
+                SyncTurns();
             }
 
             if (CurrentConversation != null)
@@ -327,6 +336,27 @@ public partial class ChatViewModel : ObservableObject
                     }
                 }
 
+                if (Messages.Count == updated.Messages.Count)
+                {
+                    for (var i = 0; i < updated.Messages.Count; i++)
+                    {
+                        if (!Equals(Messages[i], updated.Messages[i]))
+                        {
+                            Messages[i] = updated.Messages[i];
+                        }
+                    }
+                }
+                else
+                {
+                    Messages.Clear();
+                    foreach (var msg in updated.Messages)
+                    {
+                        Messages.Add(msg);
+                    }
+                }
+
+                SyncTurns();
+
                 if (!WorkItems.Any(w => w.ShowProgressBar))
                 {
                     break;
@@ -340,6 +370,44 @@ public partial class ChatViewModel : ObservableObject
         catch
         {
             // Ignore transient polling failures
+        }
+    }
+
+    private void SyncTurns()
+    {
+        var workById = WorkItems
+            .GroupBy(w => w.WorkItemId)
+            .ToDictionary(g => g.Key, g => g.Last());
+
+        var desired = new System.Collections.Generic.List<ChatTurnItem>(Messages.Count);
+        foreach (var m in Messages)
+        {
+            ConversationWorkItem? linked = null;
+            if (m.WorkItemIds != null && m.WorkItemIds.Count > 0)
+            {
+                var id = m.WorkItemIds[^1];
+                workById.TryGetValue(id, out linked);
+            }
+            desired.Add(new ChatTurnItem(m, linked));
+        }
+
+        if (Turns.Count == desired.Count)
+        {
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!Equals(Turns[i], desired[i]))
+                {
+                    Turns[i] = desired[i];
+                }
+            }
+        }
+        else
+        {
+            Turns.Clear();
+            foreach (var item in desired)
+            {
+                Turns.Add(item);
+            }
         }
     }
 }

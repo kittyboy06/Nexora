@@ -391,11 +391,10 @@
                         </Grid>
                     </Border>
 
-                    <!-- Transcript Messages ScrollViewer -->
+                    <!-- Transcript Messages ScrollViewer (Inline turns: User prompt -> Assistant answer before next prompt) -->
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="12">
-                            <!-- Messages List -->
-                            <ItemsControl ItemsSource="{Binding Chat.Messages}">
+                            <ItemsControl ItemsSource="{Binding Chat.Turns}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Margin="0,0,0,8"
@@ -404,7 +403,7 @@
                                                 Background="{ThemeResource SurfaceMutedBrush}"
                                                 BorderBrush="{ThemeResource BorderBrush}"
                                                 BorderThickness="1">
-                                            <StackPanel Spacing="6">
+                                            <StackPanel Spacing="8">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -428,125 +427,42 @@
                                                                Foreground="{ThemeResource TextSecondaryBrush}"
                                                                FontFamily="{StaticResource FontFamilyUi}" />
                                                 </Grid>
-                                                <TextBlock Text="{Binding Content}"
+                                                <TextBlock Text="{Binding DisplayContent}"
                                                            TextWrapping="Wrap"
                                                            IsTextSelectionEnabled="True"
                                                            Foreground="{ThemeResource TextPrimaryBrush}"
                                                            FontFamily="{StaticResource FontFamilyUi}"
                                                            FontSize="13" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
 
-                            <!-- Linked Work Items (if any spawned) -->
-                            <ItemsControl ItemsSource="{Binding Chat.WorkItems}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Margin="0,4,0,8"
-                                                Padding="12"
-                                                CornerRadius="{StaticResource ControlCornerRadius}"
-                                                Background="{ThemeResource SurfaceMutedBrush}"
-                                                BorderBrush="{ThemeResource AccentCopperBrush}"
-                                                BorderThickness="1">
-                                            <Grid RowSpacing="10">
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-
-                                                <Grid Grid.Row="0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Grid.Column="0" Spacing="4">
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <TextBlock Text="ASSISTANT TASK"
-                                                                       FontWeight="Bold"
-                                                                       FontSize="10"
-                                                                       Foreground="{ThemeResource AccentCopperBrush}"
-                                                                       FontFamily="{StaticResource FontFamilyUi}" />
-                                                            <Border Background="{ThemeResource SurfaceBrush}"
-                                                                    BorderBrush="{ThemeResource BorderBrush}"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="{StaticResource ControlCornerRadius}"
-                                                                    Padding="6,1">
-                                                                <TextBlock Text="{Binding Status}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <TextBlock Text="{Binding Summary}"
-                                                                   FontWeight="SemiBold"
-                                                                   FontSize="13"
-                                                                   TextWrapping="Wrap"
-                                                                   Foreground="{ThemeResource TextPrimaryBrush}" />
-                                                    </StackPanel>
-                                                    <Button Grid.Column="1"
-                                                            VerticalAlignment="Center"
-                                                            Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.NavigateToWorkItemCommand}"
-                                                            CommandParameter="{Binding}"
-                                                            CornerRadius="{StaticResource ControlCornerRadius}"
-                                                            Padding="12,6">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <FontIcon Glyph="&#xE8A7;" FontSize="12" />
-                                                            <TextBlock Text="Open" FontSize="12" FontWeight="SemiBold" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                </Grid>
-
-                                                <!-- Live Progress Bar while task is running -->
-                                                <StackPanel Grid.Row="1"
-                                                            Spacing="6"
-                                                            Visibility="{Binding ShowProgressBar, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <!-- Inline Progress Bar while active -->
+                                                <StackPanel Spacing="4"
+                                                            Visibility="{Binding ShowInlineProgress, Converter={StaticResource BoolToVisibilityConverter}}">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock Grid.Column="0"
-                                                                   Text="{Binding ProgressLabel, TargetNullValue='Running...'}"
+                                                                   Text="{Binding LinkedWorkItem.ProgressLabel, TargetNullValue='Working...'}"
                                                                    FontSize="11"
                                                                    Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                        <TextBlock Grid.Column="1"
-                                                                   Text="{Binding ProgressDisplay}"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   FontFamily="{StaticResource FontFamilyCode}"
-                                                                   Foreground="{ThemeResource AccentCopperBrush}" />
+                                                        <Button Grid.Column="1"
+                                                                Visibility="{Binding ShowOpenAction, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.NavigateToWorkItemCommand}"
+                                                                CommandParameter="{Binding LinkedWorkItem}"
+                                                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                                                Padding="10,4">
+                                                            <TextBlock Text="Review Approval" FontSize="11" FontWeight="SemiBold" />
+                                                        </Button>
                                                     </Grid>
                                                     <ProgressBar Minimum="0"
                                                                  Maximum="100"
-                                                                 Value="{Binding ProgressPercent}"
+                                                                 Value="{Binding LinkedWorkItem.ProgressPercent}"
                                                                  Foreground="{ThemeResource AccentCopperBrush}"
-                                                                 Height="6"
-                                                                 CornerRadius="3" />
+                                                                 Height="4"
+                                                                 CornerRadius="2" />
                                                 </StackPanel>
-
-                                                <!-- Final Text Response displayed directly below -->
-                                                <Border Grid.Row="2"
-                                                        Background="{ThemeResource SurfaceBrush}"
-                                                        BorderBrush="{ThemeResource AccentCopperBrush}"
-                                                        BorderThickness="3,1,1,1"
-                                                        CornerRadius="{StaticResource ControlCornerRadius}"
-                                                        Padding="12"
-                                                        Visibility="{Binding HasResultSummary, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                    <StackPanel Spacing="6">
-                                                        <TextBlock Text="Response"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Foreground="{ThemeResource AccentCopperBrush}"
-                                                                   FontFamily="{StaticResource FontFamilyUi}" />
-                                                        <TextBlock Text="{Binding ResultSummary}"
-                                                                   TextWrapping="Wrap"
-                                                                   IsTextSelectionEnabled="True"
-                                                                   FontSize="13"
-                                                                   Foreground="{ThemeResource TextPrimaryBrush}"
-                                                                   FontFamily="{StaticResource FontFamilyUi}" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
+                                            </StackPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
