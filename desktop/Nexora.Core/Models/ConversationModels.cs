@@ -137,6 +137,9 @@ public record ChatTurnItem(
 
     public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
     public bool ShowOpenAction => LinkedWorkItem != null && LinkedWorkItem.Status == WorkItemStatus.WaitingApproval;
+    public bool ShowConfirmAction => LinkedWorkItem != null
+        && LinkedWorkItem.Status == WorkItemStatus.Draft
+        && LinkedWorkItem.AuthorizationState == AuthorizationState.ConfirmationNeeded;
 
     private static string CleanPlainText(string raw)
     {
@@ -203,4 +206,14 @@ public record ConversationMessageResponse(
     [property: JsonPropertyName("message")] ConversationMessage Message,
     [property: JsonPropertyName("work_item")] ConversationWorkItem? WorkItem = null,
     [property: JsonPropertyName("conversation_title")] string? ConversationTitle = null
+);
+
+public record WorkItemActionRequest(
+    [property: JsonPropertyName("approved")] bool Approved = true,
+    [property: JsonPropertyName("payload")] Dictionary<string, object>? Payload = null
+);
+
+public record WorkItemActionResponse(
+    [property: JsonPropertyName("work_item")] ConversationWorkItem WorkItem,
+    [property: JsonPropertyName("message")] ConversationMessage? Message = null
 );

@@ -15,12 +15,12 @@ logger = logging.getLogger("nexora.conversation.intent")
 CLASSIFIER_SYSTEM_PROMPT = (
     "You are NEXORA's intent classifier. Classify the user message into exactly one intent and output JSON ONLY.\n"
     "Intents:\n"
-    "- answer: questions, greetings, explanations, asking about capabilities, chat, or general knowledge.\n"
-    "- task: commands to create/edit/delete local files, run code, or execute local OS workflows.\n"
-    "- research: requests to search the live web or fetch URLs.\n"
-    "- skill_import: requests to import, paste, or preview a Markdown skill package.\n"
-    "- mcp_onboard: requests to register, inspect, or connect an MCP server.\n"
-    "- desktop_vision: requests to inspect or click GUI windows/elements on the screen.\n"
+    "- answer: pure general-knowledge questions, greetings, explanations, or concept discussions needing no local files, apps, or live web.\n"
+    "- task: commands to read/list/create/edit/delete local files, run scripts/terminal commands, inspect Windows apps, query memory, list installed skills or MCP servers, or run multi-step workflows.\n"
+    "- research: requests to search the live public internet / web or fetch https:// URLs. (Do NOT classify local file or installed software searches as 'research'.)\n"
+    "- skill_import: requests to import, paste, or preview a NEW Markdown skill package.\n"
+    "- mcp_onboard: requests to register, configure, install, or connect a NEW external MCP server command. (Simply listing existing skills or MCP servers is 'task'.)\n"
+    "- desktop_vision: requests to inspect or automate GUI windows/elements on the screen.\n"
     "- schedule: requests to set up recurring, interval, or cron background jobs.\n\n"
     "Output JSON ONLY:\n"
     '{"intent": "answer", "summary": "brief 2-5 word topic title (use \'Greeting\' for pure greetings)", "confidence": 0.95}'

@@ -98,10 +98,14 @@ def _resolve_step_placeholders(step: Any, trace: list[Any]) -> None:
         m_exact = _STEP_TEMPLATE_RE.fullmatch(val.strip())
         if m_exact:
             sid, field = int(m_exact.group(1)), m_exact.group(2)
-            if sid in by_step:
-                extracted = _extract_field_from_output(by_step[sid], field)
-                if extracted is not None:
-                    return extracted
+            extracted = _extract_field_from_output(by_step[sid], field) if sid in by_step else None
+            if extracted is None and field.lower().endswith(("pid", "hwnd")):
+                for prev_out in reversed(list(by_step.values())):
+                    extracted = _extract_field_from_output(prev_out, field)
+                    if extracted is not None:
+                        break
+            if extracted is not None:
+                return extracted
 
         m_angle = _ANGLE_STEP_RE.fullmatch(val.strip())
         if m_angle:
@@ -294,9 +298,25 @@ class AgentOrchestrator:
                     r.status == StepStatus.SUCCEEDED and r.tool_name.startswith("web_")
                     for r in fresh_state.execution_trace
                 )
+                is_last_step = bool(task.plan and task.plan.steps and step.step_id == task.plan.steps[-1].step_id)
+                is_redundant_print_or_summary = (
+                    (
+                        step.tool_call.tool_name == "terminal_run_script"
+                        and any(
+                            w in (step.description or "").lower()
+                            or w in str(step.tool_call.arguments.get("script_path", "")).lower()
+                            for w in ("summariz", "report", "explain")
+                        )
+                    )
+                    or (
+                        step.tool_call.tool_name == "terminal_run_allowlisted"
+                        and str(step.tool_call.arguments.get("command", "")).lower() in ("echo", "print", "printf")
+                    )
+                )
                 allow_trailing_file_recovery = (
-                    step.tool_call.tool_name.startswith("file_") or step.tool_call.tool_name == "terminal_run_script"
-                ) and has_prior_web_evidence
+                    (step.tool_call.tool_name.startswith("file_") or step.tool_call.tool_name == "terminal_run_script")
+                    and has_prior_web_evidence
+                ) or (has_prior_evidence and is_last_step and is_redundant_print_or_summary)
 
                 if res.retry_classification == RetryClassification.UNCERTAIN and not allow_trailing_file_recovery and not has_prior_evidence:
                     err = f"Step {step.step_id} failed with UNCERTAIN outcome: {res.error}. Halted safely without retry."
@@ -307,6 +327,11 @@ class AgentOrchestrator:
                 # Ask LLM ResultEvaluator for recovery proposal
                 logger.info("Consulting ResultEvaluator for step %d failure...", step.step_id)
                 decision = await self.evaluator.evaluate_failure(task, step, res)
+                explanation_low = (getattr(decision, "explanation", "") or "").lower()
+                evaluator_says_skip = has_prior_evidence and is_last_step and any(
+                    phrase in explanation_low
+                    for phrase in ("can be skipped", "is redundant and can be skipped", "task can be considered complete")
+                )
                 if decision.can_recover and decision.revised_tool_call:
                     logger.info("Attempting recovery for step %d: %s", step.step_id, decision.explanation)
                     step.tool_call = decision.revised_tool_call
@@ -320,7 +345,8 @@ class AgentOrchestrator:
                         return
                 elif (
                     (getattr(decision, "can_recover", False) and getattr(decision, "skip_step", False))
-                    or (allow_trailing_file_recovery and "not found" in str(res.error or "").lower())
+                    or evaluator_says_skip
+                    or (allow_trailing_file_recovery and any(k in str(res.error or "").lower() for k in ("not found", "echo")))
                 ):
                     fresh_state = await self.state_manager.get_task(task_id)
                     if any(r.status == StepStatus.SUCCEEDED for r in fresh_state.execution_trace):

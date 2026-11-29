@@ -1,12 +1,24 @@
-# NEXORA v1.0.0 Release Notes
+# NEXORA v1.2.0 Release Notes
 
-**Release Date:** November 7, 2026  
+**Release Date:** November 29, 2026  
 **Status:** General Availability (GA)  
 **Target Platform:** Windows 10/11 (x64)
 
 ---
 
 ## 1. Executive Summary
+
+**NEXORA v1.2.0** transitions NEXORA to a **100% self-contained local GGUF runtime** (eliminating the external Ollama daemon) alongside a **Chat-First WinUI 3 experience** (Phase 15) and the **Warm Utility** design system (Phase 16).
+
+### What's New in v1.2.0
+* **In-Process Local GGUF Runtime (`llama-cpp-python`):** Zero external model server required. Download `.gguf` quantizations directly from Hugging Face (with SHA-256 quarantine verification) or drop `.gguf` files into `MODELS_DIR`.
+* **Chat-First Experience with Streaming & Cancellation:** Persistent conversations, live SSE token streaming, in-flight generation cancellation, sanitized Markdown export, and one-click confirmation cards for Tasks, Research, Skills, MCP, Desktop Vision, and Scheduler.
+* **Bounded Autonomous Desktop Vision:** Session-scoped desktop automation with action/duration budgets, `WindowFocusGuard`, and a global Emergency Stop (`Ctrl+Shift+X`).
+* **Warm Utility WinUI 3 Theme:** Crisp Light (Paper & Clay), Dark (Walnut & Ink), and High-Contrast themes with instant runtime switching.
+
+---
+
+## Previous Release: v1.0.0 (2026-11-07)
 
 We are proud to announce the **General Availability of NEXORA v1.0.0**, the local-first, fail-closed autonomous intelligence platform built specifically for Windows laptops and workstations.
 

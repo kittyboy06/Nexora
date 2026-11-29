@@ -24,4 +24,8 @@ class AppGetDetailsTool(BaseTool):
         self._service = service
 
     async def execute(self, pid: int, **kwargs: Any) -> dict[str, Any]:
-        return self._service.get_process_details(pid=pid)
+        try:
+            pid_int = int(pid)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid PID {pid!r}: expected an integer process ID.") from exc
+        return self._service.get_process_details(pid=pid_int)

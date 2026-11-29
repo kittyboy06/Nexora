@@ -294,6 +294,15 @@ async def lifespan(app: FastAPI):
     app.state.quarantine_pruner = quarantine_pruner
 
     # Phase 15 Chat-First Conversation Service
+    from backend.app.desktop.autonomy import AutonomousSessionController
+    from backend.app.mcp.onboarding import McpOnboardingService
+    from backend.app.skills.importer import SkillImporterService
+
+    autonomy_controller = AutonomousSessionController(desktop_service=desktop_service)
+    app.state.autonomy_controller = autonomy_controller
+    skill_importer = SkillImporterService(manager=skill_manager)
+    mcp_onboarding = McpOnboardingService(registry=mcp_registry, vault=mcp_vault)
+
     intent_classifier = IntentClassifier(model_service=local_model_service, guard=guard)
     conversation_service = ConversationService(
         settings=settings,
@@ -301,6 +310,11 @@ async def lifespan(app: FastAPI):
         guard=guard,
         intent_classifier=intent_classifier,
         task_manager=task_manager,
+        skill_importer=skill_importer,
+        mcp_onboarding=mcp_onboarding,
+        desktop_service=desktop_service,
+        autonomy_controller=autonomy_controller,
+        scheduler_service=scheduler_service,
     )
     app.state.conversation_service = conversation_service
 

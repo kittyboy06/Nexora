@@ -5,7 +5,7 @@
   },
   "nexora-tool-chaining": {
     "is_enabled": true,
-    "active_version": "1.0.1"
+    "active_version": "1.0.3"
   },
   "nexora-web-research": {
     "is_enabled": true,

@@ -167,8 +167,8 @@ Tool Arguments: {arguments}
 Error Message: {error_message}
 
 Guidance:
-- If the failed step tried to access a fabricated local path (such as "repo", "src/read_webpage.py", or a remote filename) or a redundant `file_*`/`terminal_run_script` step failed AFTER prior `web_fetch`/`web_search` steps already retrieved the required webpage content, set "can_recover": true, "skip_step": true, "revised_tool_call": null.
-- If a revised web tool call (e.g., web_fetch on a cleaned URL without .git) can retrieve missing data, set "can_recover": true, "skip_step": false, and provide "revised_tool_call".
+- If the failed step tried to access a fabricated local path (such as "repo", "src/read_webpage.py", "scripts/summarize_results.py"), called a print/echo command (`echo`), or a redundant trailing `file_*`/`terminal_run_*` step failed AFTER prior steps ALREADY completed the user's goal, you MUST set `"can_recover": true, "skip_step": true, "revised_tool_call": null`! Never write "can be skipped" in `explanation` while setting `"can_recover": false` or `"skip_step": false`.
+- If a revised web or file tool call can retrieve missing data, set "can_recover": true, "skip_step": false, and provide "revised_tool_call".
 
 Available Tools:
 {tools_spec}

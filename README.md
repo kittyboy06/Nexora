@@ -1,17 +1,17 @@
-# NEXORA v1.0
+# NEXORA v1.2
 
 > **Production Autonomous Intelligence Platform for Windows**  
 > *Models propose. Deterministic software validates, authorizes, executes, and verifies.*
 
 ```text
 ╔══════════════════════════════════════════════════════════════════════╗
-║  NEXORA v1.0 Production Release                                      ║
-║  Native WinUI 3 Control Plane · Local Models · Governed Execution    ║
-║  Single Standalone Binary · Model Independent · Pure Production      ║
+║  NEXORA v1.2 Production Release                                      ║
+║  Warm Utility WinUI 3 · Local GGUF Runtime · Chat-First Control      ║
+║  Single Standalone Binary · Zero External Daemons · Pure Production  ║
 ╚══════════════════════════════════════════════════════════════════════╝
 ```
 
-NEXORA is a **local-first, fail-closed autonomous intelligence platform** engineered specifically for Windows laptops and workstations. It translates high-level natural language goals into deterministic, verified local actions using local Ollama model instances (dynamically auto-discovering whatever models you have installed: Llama, Mistral, Qwen, Phi, DeepSeek, etc.), an isolated Python 3.14+ FastAPI backend engine, and a high-performance modern WinUI 3 desktop application (.NET 8).
+NEXORA is a **local-first, fail-closed autonomous intelligence platform** engineered specifically for Windows laptops and workstations. It combines a **Chat-First WinUI 3 experience** with deterministic, verified local actions using **in-process local `.gguf` models** (`llama-cpp-python` + quarantine-verified Hugging Face Hub downloads), an isolated Python 3.13+ FastAPI backend engine, and a Warm Utility WinUI 3 desktop application (.NET 8).
 
 ---
 
@@ -19,9 +19,9 @@ NEXORA is a **local-first, fail-closed autonomous intelligence platform** engine
 
 NEXORA ships as a **single standalone executable (`dist\standalone\Nexora.exe`)** requiring **zero external dependencies**:
 * **Single Binary**: Runs both the native WinUI 3 desktop application and the embedded background intelligence engine.
-* **Zero External Prerequisites**: No Python, .NET SDK/runtime, or web server installation required on target Windows machines.
+* **Zero External Prerequisites**: No Ollama daemon, Python, .NET SDK/runtime, or web server installation required on target Windows machines.
 * **Silent Background Execution**: The desktop application silently extracts and manages the backend engine lifecycle in the background with kernel-enforced Win32 Job Objects (`KILL_ON_JOB_CLOSE`) ensuring zero orphaned processes upon window exit.
-* **Model Independence**: Completely independent of specific model tags. NEXORA dynamically queries local Ollama (`/api/tags`), binds to your installed model, and supports dynamic runtime model switching via UI/API.
+* **Local GGUF Model Independence**: Dynamically scans `MODELS_DIR` (`data/models/`) for `.gguf` models, supports in-app Hugging Face downloads with SHA-256 verification, and switches active models at runtime via UI/API.
 
 To build the standalone executable from source with one command:
 ```powershell
@@ -82,7 +82,9 @@ flowchart TD
 | **11**| **Long-Term Memory** | SQLite FTS5 lexical search, semantic embeddings, and automated secret scrubbing. | Completed |
 | **12**| **Desktop Vision & UI** | Real Win32 GDI DIB screen capture, UIA automation tree inspection, and target window focus guard. | Completed |
 | **13**| **Background Scheduler** | Cron/interval schedules, atomic SQLite leases, idempotency, and desktop UI drawer. | Completed |
-| **14**| **Hardening & Standalone**| Model independence, pure production registry, single-file `Nexora.exe`, diagnostics doctor, backup/restore, and security audit. | Completed |
+| **14**| **Hardening & Standalone**| Pure production registry, single-file `Nexora.exe`, diagnostics doctor, backup/restore, and security audit. | Completed |
+| **15**| **Chat-First & Autonomy** | Persistent conversations, SSE streaming & cancellation, cross-module work-item confirmation, and bounded Desktop Vision autonomy. | Completed |
+| **16**| **Warm Utility UI & GGUF**| In-process `llama-cpp-python` GGUF runtime, HF downloader, and Warm Utility Light/Dark/High-Contrast WinUI 3 theme. | Completed |
 
 ---
 

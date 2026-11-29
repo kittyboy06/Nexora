@@ -21,18 +21,18 @@ def seed_skills() -> list[str]:
             SkillManifest(
                 id="nexora-tool-chaining",
                 name="NEXORA Step Chaining & Schema Rules",
-                version="1.0.1",
+                version="1.0.3",
                 description="How to chain outputs across dependent plan steps and match exact tool argument types.",
                 tags=["always"],
                 target_roles=["planner"],
                 category="core",
             ),
             (
-                "- Always use exact argument names from Available Tools (`path`, `source`, `destination`, `target_name`, `query`, `url`, `hwnd`, `pid`).\n"
+                "- Always use exact argument names from Available Tools (`path`, `query`, `source`, `destination`, `target_name`, `url`, `hwnd`, `pid`). Note `app_find` takes `query` (NOT `name`).\n"
                 "- Only use `{{step_N.field}}` (e.g. `{{step_1.url}}`, `{{step_1.pid}}`, `{{step_1.hwnd}}`, `{{step_1.path}}`, `{{step_1.content}}`) when step `N` is an earlier step in your plan and listed in `dependencies`.\n"
                 "- NEVER write function-call expressions like `{{terminal_get_directory().path}}` or angle brackets `<URL_FROM_STEP_1>`.\n"
-                "- NEVER invent fake placeholder paths like `C:\\Users\\user\\...` or `C:\\path\\to\\...`; use relative workspace paths (e.g. `src/tool.py`, `reports/out.md`) unless an explicit path was provided.\n"
-                "- Keep plans concise (1-4 steps) and avoid redundant steps."
+                "- NEVER invent fake placeholder paths like `C:\\Users\\user\\...` or dummy summary/print steps like `scripts/summarize_results.py` or `terminal_run_allowlisted('echo', ...)` — Nexora automatically summarizes your gathered outputs after the last real tool step.\n"
+                "- Escape any inner double quotes inside JSON string arguments cleanly (`\\\"`) and keep plans concise (1-5 steps)."
             ),
         ),
         (

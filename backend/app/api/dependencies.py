@@ -255,12 +255,36 @@ def get_conversation_service(
     if service is None:
         classifier = IntentClassifier(model_service=model_service, guard=guard)
         task_manager = getattr(request.app.state, "task_manager", None)
+        skill_manager = getattr(request.app.state, "skill_manager", None)
+        mcp_registry = getattr(request.app.state, "mcp_registry", None)
+        mcp_session_pool = getattr(request.app.state, "mcp_session_pool", None)
+        desktop_service = getattr(request.app.state, "desktop_service", None)
+        autonomy_controller = getattr(request.app.state, "autonomy_controller", None)
+        scheduler_service = getattr(request.app.state, "scheduler_service", None)
+
+        skill_importer = None
+        if skill_manager is not None:
+            from backend.app.skills.importer import SkillImporterService
+            skill_importer = SkillImporterService(manager=skill_manager)
+
+        mcp_onboarding = None
+        if mcp_registry is not None and mcp_session_pool is not None:
+            from backend.app.mcp.onboarding import McpOnboardingService
+            mcp_vault = getattr(request.app.state, "mcp_vault", None)
+            if mcp_vault is not None:
+                mcp_onboarding = McpOnboardingService(registry=mcp_registry, vault=mcp_vault)
+
         service = ConversationService(
             settings=settings,
             model_service=model_service,
             guard=guard,
             intent_classifier=classifier,
             task_manager=task_manager,
+            skill_importer=skill_importer,
+            mcp_onboarding=mcp_onboarding,
+            desktop_service=desktop_service,
+            autonomy_controller=autonomy_controller,
+            scheduler_service=scheduler_service,
         )
         request.app.state.conversation_service = service
     return service

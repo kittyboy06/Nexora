@@ -14,6 +14,7 @@ public partial class ChatViewModel : ObservableObject
 {
     private readonly INexoraApiClient _apiClient;
     private CancellationTokenSource? _workItemPollCts;
+    private CancellationTokenSource? _generationCts;
 
     public ObservableCollection<Conversation> Conversations { get; } = new();
     public ObservableCollection<ConversationMessage> Messages { get; } = new();
@@ -192,6 +193,11 @@ public partial class ChatViewModel : ObservableObject
         IsSending = true;
         ErrorMessage = null;
 
+        _generationCts?.Cancel();
+        _generationCts?.Dispose();
+        _generationCts = new CancellationTokenSource();
+        var genToken = _generationCts.Token;
+
         // Optimistically add user turn
         var userTurn = new ConversationMessage(
             MessageId: $"temp_{Guid.NewGuid():N}",
@@ -205,19 +211,52 @@ public partial class ChatViewModel : ObservableObject
             CreatedAt: DateTimeOffset.UtcNow
         );
         Messages.Add(userTurn);
+
+        var streamingMsg = new ConversationMessage(
+            MessageId: $"stream_{Guid.NewGuid():N}",
+            ConversationId: CurrentConversation.ConversationId,
+            Role: "assistant",
+            Content: "...",
+            Mode: SelectedMode,
+            Model: string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride,
+            Routing: null,
+            WorkItemIds: new(),
+            CreatedAt: DateTimeOffset.UtcNow
+        );
+        Messages.Add(streamingMsg);
+        var streamIndex = Messages.Count - 1;
+        var accumulated = string.Empty;
         SyncTurns();
 
         try
         {
             var overrideModel = string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride;
-            var response = await _apiClient.SendChatMessageAsync(
+            var response = await _apiClient.StreamChatMessageAsync(
                 CurrentConversation.ConversationId,
                 text,
+                delta =>
+                {
+                    accumulated += delta;
+                    var updatedStream = streamingMsg with { Content = accumulated };
+                    if (streamIndex >= 0 && streamIndex < Messages.Count)
+                    {
+                        Messages[streamIndex] = updatedStream;
+                        SyncTurns();
+                    }
+                },
                 SelectedMode,
-                overrideModel
+                overrideModel,
+                genToken
             );
 
-            Messages.Add(response.Message);
+            if (streamIndex >= 0 && streamIndex < Messages.Count)
+            {
+                Messages[streamIndex] = response.Message;
+            }
+            else
+            {
+                Messages.Add(response.Message);
+            }
             if (response.WorkItem != null)
             {
                 WorkItems.Add(response.WorkItem);
@@ -258,14 +297,47 @@ public partial class ChatViewModel : ObservableObject
                 Conversations.Insert(0, updatedConv);
             }
         }
+        catch (OperationCanceledException)
+        {
+            if (string.IsNullOrEmpty(accumulated) && streamIndex >= 0 && streamIndex < Messages.Count)
+            {
+                Messages.RemoveAt(streamIndex);
+                SyncTurns();
+            }
+        }
         catch (Exception ex)
         {
+            if (string.IsNullOrEmpty(accumulated) && streamIndex >= 0 && streamIndex < Messages.Count)
+            {
+                Messages.RemoveAt(streamIndex);
+                SyncTurns();
+            }
             ErrorMessage = $"Chat response failed: {ex.Message}";
         }
         finally
         {
+            _generationCts?.Dispose();
+            _generationCts = null;
             IsSending = false;
         }
+    }
+
+    [RelayCommand]
+    public async Task CancelGenerationAsync()
+    {
+        if (!IsSending || CurrentConversation == null)
+        {
+            return;
+        }
+        try
+        {
+            await _apiClient.CancelChatGenerationAsync(CurrentConversation.ConversationId);
+        }
+        catch
+        {
+            // Ignore network errors when cancelling; local CTS still cancels stream read
+        }
+        _generationCts?.Cancel();
     }
 
     [RelayCommand]
@@ -274,6 +346,48 @@ public partial class ChatViewModel : ObservableObject
         if (item != null)
         {
             WorkItemNavigationRequested?.Invoke(item);
+        }
+    }
+
+    [RelayCommand]
+    public Task ConfirmWorkItemAsync(ConversationWorkItem? item)
+        => HandleWorkItemActionAsync(item, approved: true);
+
+    [RelayCommand]
+    public Task RejectWorkItemAsync(ConversationWorkItem? item)
+        => HandleWorkItemActionAsync(item, approved: false);
+
+    private async Task HandleWorkItemActionAsync(ConversationWorkItem? item, bool approved)
+    {
+        if (item == null || CurrentConversation == null)
+        {
+            return;
+        }
+        try
+        {
+            var resp = await _apiClient.ConfirmWorkItemAsync(
+                CurrentConversation.ConversationId,
+                item.WorkItemId,
+                approved: approved
+            );
+            for (var i = 0; i < WorkItems.Count; i++)
+            {
+                if (WorkItems[i].WorkItemId == resp.WorkItem.WorkItemId)
+                {
+                    WorkItems[i] = resp.WorkItem;
+                    break;
+                }
+            }
+            if (resp.Message != null)
+            {
+                Messages.Add(resp.Message);
+            }
+            SyncTurns();
+            StartWorkItemPollingIfNeeded();
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Work item action failed: {ex.Message}";
         }
     }
 

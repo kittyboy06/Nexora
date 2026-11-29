@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -126,4 +127,24 @@ public interface INexoraApiClient
     Task<Conversation> GetConversationAsync(string conversationId, CancellationToken cancellationToken = default);
     Task<bool> DeleteConversationAsync(string conversationId, CancellationToken cancellationToken = default);
     Task<ConversationMessageResponse> SendChatMessageAsync(string conversationId, string content, ChatMode mode = ChatMode.Auto, string? modelOverride = null, CancellationToken cancellationToken = default);
+
+    Task<ConversationMessageResponse> StreamChatMessageAsync(
+        string conversationId,
+        string content,
+        Action<string> onToken,
+        ChatMode mode = ChatMode.Auto,
+        string? modelOverride = null,
+        CancellationToken cancellationToken = default)
+        => SendChatMessageAsync(conversationId, content, mode, modelOverride, cancellationToken);
+
+    Task<bool> CancelChatGenerationAsync(string conversationId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    Task<WorkItemActionResponse> ConfirmWorkItemAsync(
+        string conversationId,
+        string workItemId,
+        bool approved = true,
+        Dictionary<string, object>? payload = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotImplementedException();
 }

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 import gc
 import json
 import logging
 from pathlib import Path
+import threading
 import time
 from typing import Any
 
@@ -357,3 +359,55 @@ class LocalModelService:
             eval_count=eval_count,
             duration_ms=duration_ms,
         )
+
+    async def stream_chat(
+        self,
+        request: ChatRequest,
+        cancel_event: asyncio.Event | None = None,
+    ) -> AsyncIterator[str]:
+        """Stream local chat completion tokens from the active or requested GGUF model."""
+        resolved_name, llama_instance = await self._ensure_model_loaded(request.model)
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        def _worker() -> None:
+            try:
+                messages = [{"role": m.role, "content": m.content} for m in request.messages]
+                kwargs: dict[str, Any] = {"messages": messages, "stream": True}
+                if request.temperature is not None:
+                    kwargs["temperature"] = request.temperature
+
+                for chunk in llama_instance.create_chat_completion(**kwargs):
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    choices = chunk.get("choices") or []
+                    if not choices or not isinstance(choices[0], dict):
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    token = delta.get("content")
+                    if token:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("token", str(token)))
+                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+            except Exception as exc:
+                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+
+        worker = threading.Thread(target=_worker, daemon=True, name="nexora-gguf-stream")
+        worker.start()
+
+        timeout = float(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS)
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            try:
+                kind, payload = await asyncio.wait_for(queue.get(), timeout=timeout)
+            except TimeoutError as exc:
+                raise InferenceTimeoutException(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS) from exc
+            if kind == "token":
+                yield payload
+            elif kind == "done":
+                break
+            elif kind == "error":
+                raise ModelLoadException(
+                    f"Streaming inference failed for model '{resolved_name}': {payload}",
+                    details={"model": resolved_name},
+                ) from payload

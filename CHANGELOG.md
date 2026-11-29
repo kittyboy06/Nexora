@@ -4,6 +4,23 @@ All notable changes to the NEXORA platform are documented in this file.
 
 ---
 
+## [1.2.0] - 2026-11-29
+
+### Added
+* **Local Hugging Face GGUF Runtime:**
+  * Completely removed external Ollama daemon dependency; replaced with in-process `llama-cpp-python` (`LocalModelService`) and GPU/CPU automatic fallback.
+  * Added `ModelDirectoryScanner` for automatic `.gguf` discovery (including split shards) and `HuggingFaceDownloader` with quarantine staging and SHA-256 verification.
+  * Added WinUI 3 Local Models workspace for browsing Hugging Face repos, downloading GGUF quantizations, switching active models, and managing `MODELS_DIR`.
+* **Phase 15 — Chat-First Experience & Autonomous Desktop:**
+  * Durable conversation storage (`ConversationService`), intent routing, SSE token streaming (`POST /api/conversations/{id}/messages/stream`), generation cancellation (`POST /api/conversations/{id}/cancel`), and sanitized Markdown export (`GET /api/conversations/{id}/export`).
+  * Unified cross-module work-item confirmation & dispatch (`POST /api/conversations/{id}/work-items/{work_item_id}/confirm`) across Tasks, Research, Skills, MCP, Desktop Vision, and Scheduler.
+  * Safe Skill import (folder/paste/GitHub README preview) and fingerprint-bound MCP onboarding wizard.
+  * Bounded `AutonomousSessionController` with budget/duration caps, `WindowFocusGuard`, and global Emergency Stop (`Ctrl+Shift+X`).
+* **Phase 16 — Warm Utility WinUI 3 Design System:**
+  * Added `ThemeResources.xaml` with Light (Paper & Clay), Dark (Walnut & Ink), and High-Contrast theme dictionaries and runtime theme switching.
+
+---
+
 ## [1.0.0] - 2026-11-07
 
 ### Added

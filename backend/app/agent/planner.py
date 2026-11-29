@@ -222,7 +222,10 @@ class Planner:
                 messages.append(
                     ChatMessage(
                         role="user",
-                        content=f"Your previous plan was invalid with error: {last_error}. Please correct the plan and return valid JSON.",
+                        content=(
+                            f"Your previous plan was invalid with error: {last_error}. "
+                            "Return ONLY a single valid JSON object starting with '{' (no prose, and escape any inner double quotes inside string values as \\\")."
+                        ),
                     )
                 )
 

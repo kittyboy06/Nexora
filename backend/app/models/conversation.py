@@ -143,3 +143,13 @@ class ConversationMessageResponse(BaseModel):
     message: ConversationMessage
     work_item: ConversationWorkItem | None = None
     conversation_title: str | None = None
+
+
+class WorkItemActionRequest(BaseModel):
+    approved: bool = True
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkItemActionResponse(BaseModel):
+    work_item: ConversationWorkItem
+    message: ConversationMessage | None = None
