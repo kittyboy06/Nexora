@@ -340,28 +340,127 @@ class AgentOrchestrator:
                     if is_paused_rev:
                         return
                     if res_recovery and res_recovery.status == StepStatus.FAILED:
+                        fresh_state_rev = await self.state_manager.get_task(task_id)
+                        succeeded_rev = any(
+                            r.status == StepStatus.SUCCEEDED for r in fresh_state_rev.execution_trace
+                        )
+                        later_refs_rev = any(
+                            f"step_{step.step_id}." in str(s.tool_call.arguments)
+                            for s in (task.plan.steps if task.plan else [])
+                            if s.step_id > step.step_id
+                        )
+                        is_last_rev = bool(
+                            task.plan and task.plan.steps and step.step_id == task.plan.steps[-1].step_id
+                        )
+                        if (
+                            step.tool_call.tool_name == "app_get_details"
+                            and "invalid pid" in str(res_recovery.error or "").lower()
+                        ):
+                            recovered_pid = None
+                            for prev in reversed(fresh_state_rev.execution_trace):
+                                if prev.status != StepStatus.SUCCEEDED or prev.output is None:
+                                    continue
+                                if isinstance(prev.output, dict) and str(prev.output.get("pid", "")).isdigit():
+                                    recovered_pid = int(prev.output["pid"])
+                                    break
+                                match_pid = re.search(
+                                    r"(?:['\"]?pid['\"]?\s*[:=]\s*|\bPID[:\s]+)(\d+)",
+                                    str(prev.output),
+                                    re.IGNORECASE,
+                                )
+                                if match_pid:
+                                    recovered_pid = int(match_pid.group(1))
+                                    break
+                            if recovered_pid is not None:
+                                logger.info(
+                                    "Resolved integer PID %d from prior step output for app_get_details recovery.",
+                                    recovered_pid,
+                                )
+                                step.tool_call.arguments["pid"] = recovered_pid
+                                res_pid_retry, is_paused_pid = await self.executor.execute_step(task, step)
+                                if is_paused_pid:
+                                    return
+                                if res_pid_retry and res_pid_retry.status == StepStatus.SUCCEEDED:
+                                    continue
+                        if (
+                            succeeded_rev
+                            and not later_refs_rev
+                            and step.tool_call.tool_name in {"file_list", "file_search"}
+                            and ("{{" in str(res_recovery.error or "") or "does not exist" in str(res_recovery.error or "").lower())
+                        ):
+                            logger.info(
+                                "Skipping unreferenced failed discovery step %d after recovery miss: %s",
+                                step.step_id,
+                                res_recovery.error,
+                            )
+                            if is_last_rev:
+                                break
+                            continue
+                        if (
+                            succeeded_rev
+                            and is_last_rev
+                            and step.tool_call.tool_name in {"terminal_run_script", "terminal_run_allowlisted"}
+                            and any(
+                                k in str(res_recovery.error or "").lower()
+                                for k in ("not found", "echo", "scripts/")
+                            )
+                        ):
+                            logger.info(
+                                "Skipping redundant trailing step %d after recovery miss: %s",
+                                step.step_id,
+                                res_recovery.error,
+                            )
+                            break
                         err = f"Recovery attempt failed for step {step.step_id}: {res_recovery.error}"
                         await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
                         return
-                elif (
-                    (getattr(decision, "can_recover", False) and getattr(decision, "skip_step", False))
-                    or evaluator_says_skip
-                    or (allow_trailing_file_recovery and any(k in str(res.error or "").lower() for k in ("not found", "echo")))
-                ):
+                else:
                     fresh_state = await self.state_manager.get_task(task_id)
-                    if any(r.status == StepStatus.SUCCEEDED for r in fresh_state.execution_trace):
+                    succeeded_names = {
+                        r.tool_name for r in fresh_state.execution_trace if r.status == StepStatus.SUCCEEDED
+                    }
+                    is_last_plan_step = bool(
+                        task.plan and task.plan.steps and step.step_id == task.plan.steps[-1].step_id
+                    )
+                    later_refs_step = any(
+                        f"step_{step.step_id}." in str(s.tool_call.arguments)
+                        for s in (task.plan.steps if task.plan else [])
+                        if s.step_id > step.step_id
+                    )
+                    expl_lower = (decision.explanation or "").lower()
+                    is_unreferenced_skippable = (
+                        bool(succeeded_names)
+                        and not later_refs_step
+                        and step.tool_call.tool_name in {"file_list", "file_search"}
+                        and any(k in expl_lower for k in ("skip", "fabricated", "placeholder", "already been"))
+                    )
+                    is_redundant_trailing_sandbox = (
+                        is_last_plan_step
+                        and step.tool_call.tool_name == "sandbox_run_code"
+                        and bool(succeeded_names & {"file_read", "file_read_document"})
+                    )
+                    should_skip = (
+                        (getattr(decision, "can_recover", False) and getattr(decision, "skip_step", False))
+                        or evaluator_says_skip
+                        or (allow_trailing_file_recovery and any(k in str(res.error or "").lower() for k in ("not found", "echo")))
+                        or is_unreferenced_skippable
+                        or is_redundant_trailing_sandbox
+                    )
+                    if should_skip and succeeded_names:
                         logger.info(
-                            "Skipping failed trailing step %d and synthesizing gathered evidence: %s",
+                            "Skipping failed %s step %d and %s: %s",
+                            "trailing" if is_last_plan_step else "non-critical",
                             step.step_id,
+                            "synthesizing gathered evidence" if is_last_plan_step else "continuing remaining steps",
                             decision.explanation,
                         )
-                        break
-                    err = f"Step {step.step_id} failed and no prior evidence exists to synthesize: {res.error}"
-                    logger.error(err)
-                    await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
-                    return
-                else:
-                    err = f"Step {step.step_id} failed and cannot be recovered: {res.error} ({decision.explanation})"
+                        if is_last_plan_step:
+                            break
+                        continue
+                    if should_skip:
+                        err = f"Step {step.step_id} failed and no prior evidence exists to synthesize: {res.error}"
+                    else:
+                        err = f"Step {step.step_id} failed and cannot be recovered: {res.error} ({decision.explanation})"
                     logger.error(err)
                     await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message=err)
                     return

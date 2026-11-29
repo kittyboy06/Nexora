@@ -1575,14 +1575,16 @@ def render_html_dashboard(
     cells: list[dict[str, Any]],
     live_eval: Optional[dict[str, Any]] = None,
     live_eval_s2: Optional[dict[str, Any]] = None,
+    chat_tiered_eval: Optional[dict[str, Any]] = None,
 ) -> str:
-    """Render a standalone, filterable N×M HTML matrix dashboard with Suite 1 + Suite 2 live local-AI results."""
+    """Render a standalone, filterable N×M HTML matrix dashboard with Suite 1, Suite 2, and Chat Tiered local-AI results."""
     payload = json.dumps({
         "summary": summary,
         "tasks": task_evals,
         "cells": cells,
         "live_eval": live_eval,
         "live_eval_s2": live_eval_s2,
+        "chat_tiered": chat_tiered_eval,
     })
     dims = f"{summary['total_tasks']}×{summary['total_tools']}"
     live_parts: list[str] = []
@@ -1683,9 +1685,10 @@ def render_html_dashboard(
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:10px">
       <h3 style="margin:0">Live Local-AI End-to-End Prompt Execution (Natural Language &rarr; Local GGUF &rarr; Tool Execution)</h3>
       <select id="liveSuiteFilter">
+        <option value="S3">Suite 3: Tiered Chat E2E (C01–C30 Easy/Medium/Hard)</option>
         <option value="S2">Suite 2: Multi-Sector All-Tools (S01–S30)</option>
         <option value="S1">Suite 1: Core Matrix Benchmark (T01–T30)</option>
-        <option value="ALL">Combined: Suite 1 + Suite 2 (60 Prompts)</option>
+        <option value="ALL">Combined: Suite 1 + Suite 2 + Chat Tiered (90 Prompts)</option>
       </select>
     </div>
     <table id="livePromptTable"></table>
@@ -1709,8 +1712,10 @@ const allTools = [...new Set(DATA.cells.map(c => c.tool_name))].sort();
 const cellMap = new Map(DATA.cells.map(c => [c.task_id + "::" + c.tool_name, c]));
 const liveS1 = (DATA.live_eval && DATA.live_eval.results) || [];
 const liveS2 = (DATA.live_eval_s2 && DATA.live_eval_s2.results) || [];
+const chatTiered = (DATA.chat_tiered && DATA.chat_tiered.results) || [];
 const liveMap = new Map(liveS1.map(r => [r.task_id, r]));
 const liveAll = [
+  ...chatTiered.map(r => ({{...r, task_id: r.case_id, planned_tools: r.planned_tools || [], model: "Qwen2.5-Coder-7B-Instruct.Q4_K_M.gguf", result_summary: r.assistant_reply, error: r.reason, _suite: "Chat Tiered", _tier: r.difficulty}})),
   ...liveS2.map(r => ({{...r, _suite: "Suite 2"}})),
   ...liveS1.map(r => ({{...r, _suite: "Suite 1"}})),
 ];
@@ -1732,8 +1737,8 @@ const taskReadyPct = nonBlockedTotal ? ((actionableTasks / nonBlockedTotal) * 10
 const overallCompliance = actionableTasks + blockedPolicyTasks;
 const compliancePct = DATA.tasks.length ? ((overallCompliance / DATA.tasks.length) * 100).toFixed(1) : "0.0";
 
-const combTotal = (DATA.live_eval ? DATA.live_eval.total : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.total : 0);
-const combPass = (DATA.live_eval ? DATA.live_eval.passed : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.passed : 0);
+const combTotal = (DATA.live_eval ? DATA.live_eval.total : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.total : 0) + (DATA.chat_tiered ? DATA.chat_tiered.total : 0);
+const combPass = (DATA.live_eval ? DATA.live_eval.passed : 0) + (DATA.live_eval_s2 ? DATA.live_eval_s2.passed : 0) + (DATA.chat_tiered ? DATA.chat_tiered.passed : 0);
 const combPct = combTotal ? ((combPass / combTotal) * 100).toFixed(1) : "0.0";
 const textPass = liveAll.filter(r => r.output_is_text).length;
 const relPass = liveAll.filter(r => r.output_relevant).length;
@@ -1750,6 +1755,9 @@ const statCards = [
 if (hasQualityMetrics && combTotal > 0) {{
   statCards.unshift(["Relevant Outputs", `${{relPass}}/${{combTotal}} (${{((relPass / combTotal) * 100).toFixed(1)}}%)`]);
   statCards.unshift(["Text Format (No JSON)", `${{textPass}}/${{combTotal}} (${{((textPass / combTotal) * 100).toFixed(1)}}%)`]);
+}}
+if (DATA.chat_tiered && DATA.chat_tiered.total) {{
+  statCards.unshift(["Suite 3: Chat Tiered (E/M/H)", `${{DATA.chat_tiered.passed}}/${{DATA.chat_tiered.total}} (${{DATA.chat_tiered.pass_rate_pct}}%)`]);
 }}
 if (DATA.live_eval_s2 && DATA.live_eval_s2.total) {{
   const cov = DATA.live_eval_s2.tools_covered_count || liveToolHitSet.size;
@@ -1793,14 +1801,15 @@ function render() {{
   document.getElementById("matrixTable").innerHTML = mh;
 
   const livePanel = document.getElementById("livePanel");
-  const lsf = document.getElementById("liveSuiteFilter") ? document.getElementById("liveSuiteFilter").value : "S2";
+  const lsf = document.getElementById("liveSuiteFilter") ? document.getElementById("liveSuiteFilter").value : "S3";
   if (liveAll.length) {{
     livePanel.style.display = "block";
     const rows = liveAll.filter(lr => {{
+      if (lsf === "S3" && lr._suite !== "Chat Tiered") return false;
       if (lsf === "S2" && lr._suite !== "Suite 2") return false;
       if (lsf === "S1" && lr._suite !== "Suite 1") return false;
       if (!q) return true;
-      const txt = [lr.task_id, lr.title, lr.sector, lr.prompt, lr.model, (lr.planned_tools || []).join(" "), lr.error].join(" ").toLowerCase();
+      const txt = [lr.task_id, lr.title, lr.sector, lr._tier, lr.prompt, lr.model, (lr.planned_tools || []).join(" "), lr.error].join(" ").toLowerCase();
       return txt.includes(q);
     }});
     let lh = "<thead><tr><th>Suite</th><th>ID</th><th>Task &amp; Sector</th><th>Local Model</th><th>Execution Trace</th><th>Synthesized Chat Answer &amp; Relevance</th><th>Time</th><th>Live Eval</th></tr></thead><tbody>";
@@ -1816,8 +1825,9 @@ function render() {{
         : "";
       const summaryPreview = lr.result_summary ? `<div style="color:#c9d1d9;font-size:11px;max-width:340px;white-space:pre-wrap">${{esc(lr.result_summary.slice(0, 220))}}${{lr.result_summary.length > 220 ? '...' : ''}}</div>` : "";
       const errNote = (!lr.passed && lr.error) ? `<div style="color:#ff7b72;margin-top:3px;font-size:11px">${{esc(lr.error)}}</div>` : "";
+      const tierBadge = lr._tier ? ` <span class="badge b-TRACE_WARN">${{esc(lr._tier)}}</span>` : "";
       lh += `<tr>
-        <td><span class="badge b-POSSIBLE_WITH_APPROVAL">${{esc(lr._suite)}}</span></td>
+        <td><span class="badge b-POSSIBLE_WITH_APPROVAL">${{esc(lr._suite)}}</span>${{tierBadge}}</td>
         <td><b>${{esc(lr.task_id)}}</b></td>
         <td><b>${{esc(lr.title)}}</b><div style="color:#8b949e;font-size:11px">${{esc(lr.sector)}}</div></td>
         <td><code>${{esc(lr.model)}}</code></td>
@@ -1957,6 +1967,10 @@ async def run_evaluation(live_web: bool = False) -> dict[str, Any]:
         live_eval_s2: Optional[dict[str, Any]] = None
         if live_s2_path.exists():
             live_eval_s2 = json.loads(live_s2_path.read_text(encoding="utf-8"))
+        chat_tiered_path = out_dir / "nexora_chat_tiered_results.json"
+        chat_tiered_eval: Optional[dict[str, Any]] = None
+        if chat_tiered_path.exists():
+            chat_tiered_eval = json.loads(chat_tiered_path.read_text(encoding="utf-8"))
 
         json_path.write_text(
             json.dumps({"summary": summary, "tasks": task_evals, "cells": all_cells}, indent=2),
@@ -1964,7 +1978,14 @@ async def run_evaluation(live_web: bool = False) -> dict[str, Any]:
         )
         md_path.write_text(render_markdown_report(summary, task_evals, all_cells), encoding="utf-8")
         html_path.write_text(
-            render_html_dashboard(summary, task_evals, all_cells, live_eval=live_eval, live_eval_s2=live_eval_s2),
+            render_html_dashboard(
+                summary,
+                task_evals,
+                all_cells,
+                live_eval=live_eval,
+                live_eval_s2=live_eval_s2,
+                chat_tiered_eval=chat_tiered_eval,
+            ),
             encoding="utf-8",
         )
 

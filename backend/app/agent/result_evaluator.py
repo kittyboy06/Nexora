@@ -293,7 +293,8 @@ class ResultEvaluator:
                     "STRICT RULES:\n"
                     "1. Output natural conversational prose and/or Markdown bullet lists. NEVER output raw JSON objects, Python dicts ({'key': ...}), code-fenced JSON, or internal XML tags.\n"
                     "2. Evaluate relevance: include ONLY the items/facts from tool outputs that directly answer the user's request (for example, if asked for folders, list folders clearly and omit unrelated files or noisy metadata).\n"
-                    "3. If a search or lookup returned empty results or 'No search results found', state that clearly and honestly in plain English — NEVER invent facts or emit vague 1-3 word titles like 'Benchmark summary'."
+                    "3. If a search or lookup returned empty results or 'No search results found', state that clearly and honestly in plain English — NEVER invent facts or emit vague 1-3 word titles like 'Benchmark summary'.\n"
+                    "4. Keep high-level data abstraction: NEVER include internal task IDs (like task_1 or task_abc123) or raw internal paths like data/quarantine/task_1/."
                 ),
             ),
             ChatMessage(
@@ -305,6 +306,11 @@ class ResultEvaluator:
             ),
         ]
 
+        def _abstract_internal_refs(value: str) -> str:
+            cleaned = re.sub(r"\bdata/quarantine/task_[A-Za-z0-9_-]+/", "quarantine storage/", value)
+            cleaned = re.sub(r"\btask_[A-Za-z0-9_-]+\b", "work-item", cleaned)
+            return cleaned
+
         try:
             async with self.guard.acquire():
                 resp = await self.model_service.generate_chat(
@@ -314,15 +320,15 @@ class ResultEvaluator:
                         temperature=0.2,
                     )
                 )
-            text = _clean_evidence_text((resp.message.content or "").strip())
+            text = _abstract_internal_refs(_clean_evidence_text((resp.message.content or "").strip()))
             # Reject raw JSON/dict dumps, empty replies, or ultra-short uninformative stubs
             if (
                 not text
                 or looks_like_raw_json_or_dict(text)
                 or len(text.split()) < 4
             ):
-                return format_tool_outputs_as_text(task.prompt, succeeded_steps)
+                return _abstract_internal_refs(format_tool_outputs_as_text(task.prompt, succeeded_steps))
             return text
         except Exception as exc:
             logger.warning("Result synthesis fallback for task %s: %s", task.task_id, exc)
-            return format_tool_outputs_as_text(task.prompt, succeeded_steps)
+            return _abstract_internal_refs(format_tool_outputs_as_text(task.prompt, succeeded_steps))

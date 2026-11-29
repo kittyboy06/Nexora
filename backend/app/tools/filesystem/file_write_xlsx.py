@@ -1,10 +1,12 @@
 """Pure-Python OOXML .xlsx spreadsheet writer without third-party dependencies."""
 
+import ast
+import json
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.core.exceptions import FileAlreadyExistsException
 from backend.app.models.agent import RiskLevel
@@ -17,6 +19,21 @@ class FileWriteXlsxArgs(BaseModel):
     sheet_name: str = Field(default="Sheet1", min_length=1, max_length=31, description="Worksheet tab name")
     rows: list[list[Any]] = Field(..., min_length=1, description="2D array of rows and cell values")
     overwrite: bool = Field(default=True, description="Whether to overwrite existing .xlsx file")
+
+    @field_validator("rows", mode="before")
+    @classmethod
+    def _coerce_rows(cls, value: Any) -> Any:
+        """Accept JSON or Python-literal stringified 2D row arrays from LLM tool calls."""
+        if isinstance(value, str):
+            raw = value.strip()
+            for parser in (json.loads, ast.literal_eval):
+                try:
+                    parsed = parser(raw)
+                    if isinstance(parsed, list):
+                        return parsed
+                except Exception:
+                    continue
+        return value
 
 
 def _col_letter(col_idx: int) -> str:
