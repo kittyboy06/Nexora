@@ -107,4 +107,34 @@ public class ModelsViewModelTests
         Assert.Single(vm.LocalModels);
         Assert.Equal("AIRLLM", vm.LocalModels[0].RuntimeBadge);
     }
+
+    [Fact]
+    public async Task RefreshDownloadsAsync_UpdatesProgressSpeedAndActiveIndicators()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        var downloadingJob = new ModelDownloadJobDto(
+            JobId: "dl_fast",
+            RepoId: "unsloth/Qwen3.5-4B-GGUF",
+            Filename: "Qwen3.5-4B-Q4_K_M.gguf",
+            Revision: "main",
+            Status: "downloading",
+            BytesDownloaded: 1024L * 1024L * 512L,
+            TotalBytes: 1024L * 1024L * 1024L,
+            ProgressPercent: 46.0,
+            SpeedBps: 1024.0 * 1024.0 * 50.0);
+
+        mockClient.Setup(c => c.ListModelDownloadsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ModelDownloadJobDto> { downloadingJob });
+
+        var vm = new ModelsViewModel(mockClient.Object);
+        await vm.RefreshDownloadsAsync();
+
+        Assert.True(vm.HasActiveDownloads);
+        Assert.Equal(1, vm.ActiveDownloadsCount);
+        Assert.Equal("46%", vm.ActiveDownloadBadgeText);
+        Assert.Contains("50 MB/s", vm.DownloadStatusSummary);
+        Assert.Equal("50 MB/s", downloadingJob.SpeedDisplay);
+        Assert.Equal("46%", downloadingJob.ProgressDisplay);
+        Assert.True(downloadingJob.CanCancel);
+    }
 }

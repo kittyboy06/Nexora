@@ -17,9 +17,10 @@
         <!-- MODULAR TOP TITLE BAR -->
         <controls:ModularTopBar x:Name="AppTopBar" Grid.Row="0" />
 
-        <!-- WORKSPACE BODY (Left Rail + Active View) -->
-        <Grid Grid.Row="1">
+        <!-- WORKSPACE BODY (Left Rail + Collapsible History Drawer + Active View) -->
+        <Grid x:Name="WorkspaceBodyGrid" Grid.Row="1">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -62,19 +63,6 @@
                         </Grid>
                     </Button>
 
-                    <Button Command="{Binding ToggleChatHistoryCommand}"
-                            Width="44" Height="44"
-                            Padding="0"
-                            CornerRadius="8"
-                            BorderThickness="2"
-                            BorderBrush="{ThemeResource BorderBrush}"
-                            Background="{ThemeResource SurfaceBrush}"
-                            ToolTipService.ToolTip="Toggle chat history"
-                            AutomationProperties.Name="Toggle chat history">
-                        <FontIcon Glyph="&#xE8A0;" FontSize="16"
-                                  Foreground="{ThemeResource TextPrimaryBrush}" />
-                    </Button>
-
                     <Button Command="{Binding ShowTasksViewCommand}"
                             Width="44" Height="44"
                             Padding="0"
@@ -97,25 +85,25 @@
                         </Grid>
                     </Button>
 
-                    <Button Command="{Binding ShowGeneratedToolsViewCommand}"
+                    <Button Command="{Binding ShowMcpViewCommand}"
                             Width="44" Height="44"
                             Padding="0"
                             CornerRadius="8"
                             BorderThickness="2"
                             BorderBrush="{ThemeResource BorderBrush}"
                             Background="{ThemeResource SurfaceBrush}"
-                            ToolTipService.ToolTip="Tools"
-                            AutomationProperties.Name="Tools">
+                            ToolTipService.ToolTip="MCP"
+                            AutomationProperties.Name="MCP">
                         <Grid Width="40" Height="40">
                             <Border Background="{ThemeResource HighlightYellowBrush}"
                                     CornerRadius="6"
-                                    Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    Visibility="{Binding IsMcpViewVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <FontIcon Glyph="&#xE90F;" FontSize="16"
                                       Foreground="{ThemeResource TextPrimaryBrush}"
-                                      Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                      Visibility="{Binding IsMcpViewVisible, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
                             <FontIcon Glyph="&#xE90F;" FontSize="16"
                                       Foreground="{ThemeResource InkBlackBrush}"
-                                      Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                      Visibility="{Binding IsMcpViewVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                         </Grid>
                     </Button>
 
@@ -191,150 +179,145 @@
             </Grid>
         </Border>
 
+        <!-- Compact Overlay Backdrop -->
+        <Border x:Name="ChatHistoryOverlayBackdrop"
+                Grid.Column="2"
+                Background="#66000000"
+                Visibility="Collapsed"
+                Tapped="HistoryOverlayBackdrop_Tapped" />
+
+        <!-- Collapsible Chat History Notebook Drawer (Visible only in Chat View) -->
+        <Border x:Name="ChatHistoryPanel"
+                Grid.Column="1"
+                Width="264"
+                Background="{ThemeResource SurfaceSecondaryBrush}"
+                BorderBrush="{ThemeResource BorderBrush}"
+                BorderThickness="0,0,2,0"
+                Padding="16"
+                Visibility="{Binding IsChatHistoryVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+            <Grid RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0"
+                               Text="History"
+                               FontFamily="{StaticResource FontFamilyDisplay}"
+                               FontWeight="Bold"
+                               FontSize="16"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextPrimaryBrush}" />
+
+                    <Grid Grid.Column="1" Margin="0,0,4,4">
+                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="8">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="3" Y="3" />
+                            </Border.RenderTransform>
+                        </Border>
+                        <Button Command="{Binding NewChatCommand}"
+                                Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                Padding="12,4"
+                                ToolTipService.ToolTip="New chat">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{ThemeResource InkBlackBrush}" />
+                                <TextBlock Text="New"
+                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           Foreground="{ThemeResource InkBlackBrush}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Grid>
+
+                <TextBox Grid.Row="1"
+                         Style="{StaticResource NeoBrutalTextBoxStyle}"
+                         PlaceholderText="Search history"
+                         FontSize="12"
+                         Padding="12,8"
+                         Text="{Binding Chat.ConversationSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Chat.FilteredConversations}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{ThemeResource SurfaceBrush}"
+                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="8"
+                                        Padding="12,8"
+                                        Margin="0,0,0,8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="0"
+                                                Click="HistoryItem_Click"
+                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.SelectConversationCommand}"
+                                                CommandParameter="{Binding}">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontFamily="{StaticResource FontFamilyUi}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="13"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxLines="1" />
+                                                <TextBlock Text="{Binding UpdatedAt}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontSize="10"
+                                                           Foreground="{ThemeResource TextSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxLines="1" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Grid.Column="1"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="4"
+                                                VerticalAlignment="Center"
+                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.DeleteConversationCommand}"
+                                                CommandParameter="{Binding}"
+                                                ToolTipService.ToolTip="Delete conversation">
+                                            <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
         <!-- MAIN WORKSPACE HOST -->
-        <Grid Grid.Column="1">
+        <Grid x:Name="WorkspaceHostGrid" Grid.Column="2">
 
             <!-- ============================================================ -->
             <!-- 1. CHAT WORKSPACE (LANDING VIEW)                             -->
             <!-- ============================================================ -->
-            <Grid x:Name="ChatLayoutGrid"
+            <Grid x:Name="ChatMainArea"
+                  Background="{ThemeResource CanvasBrush}"
                   Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Compact Overlay Backdrop -->
-                <Border x:Name="ChatHistoryOverlayBackdrop"
-                        Background="#66000000"
-                        Visibility="Collapsed"
-                        Tapped="HistoryOverlayBackdrop_Tapped" />
-
-                <!-- Collapsible Chat History Notebook Drawer -->
-                <Border x:Name="ChatHistoryPanel"
-                        Grid.Column="0"
-                        Width="264"
-                        Background="{ThemeResource SurfaceSecondaryBrush}"
-                        BorderBrush="{ThemeResource BorderBrush}"
-                        BorderThickness="0,0,2,0"
-                        Padding="16"
-                        Visibility="{Binding IsChatHistoryOpen, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <Grid RowSpacing="12">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <Grid Grid.Row="0" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <TextBlock Grid.Column="0"
-                                       Text="History"
-                                       FontFamily="{StaticResource FontFamilyDisplay}"
-                                       FontWeight="Bold"
-                                       FontSize="16"
-                                       VerticalAlignment="Center"
-                                       Foreground="{ThemeResource TextPrimaryBrush}" />
-
-                            <Grid Grid.Column="1" Margin="0,0,4,4">
-                                <Border Background="{ThemeResource ShadowBrush}" CornerRadius="8">
-                                    <Border.RenderTransform>
-                                        <TranslateTransform X="3" Y="3" />
-                                    </Border.RenderTransform>
-                                </Border>
-                                <Button Command="{Binding Chat.NewConversationCommand}"
-                                        Style="{StaticResource NeoBrutalHighlightButtonStyle}"
-                                        Padding="12,4"
-                                        ToolTipService.ToolTip="New chat">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{ThemeResource InkBlackBrush}" />
-                                        <TextBlock Text="New"
-                                                   FontFamily="{StaticResource FontFamilyDisplay}"
-                                                   FontWeight="SemiBold"
-                                                   FontSize="12"
-                                                   Foreground="{ThemeResource InkBlackBrush}" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                        </Grid>
-
-                        <TextBox Grid.Row="1"
-                                 Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                 PlaceholderText="Search history"
-                                 FontSize="12"
-                                 Padding="12,8"
-                                 Text="{Binding Chat.ConversationSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding Chat.FilteredConversations}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{ThemeResource SurfaceBrush}"
-                                                BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                                BorderThickness="2"
-                                                CornerRadius="8"
-                                                Padding="12,8"
-                                                Margin="0,0,0,8">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Button Grid.Column="0"
-                                                        HorizontalAlignment="Stretch"
-                                                        HorizontalContentAlignment="Left"
-                                                        Background="Transparent"
-                                                        BorderThickness="0"
-                                                        Padding="0"
-                                                        Click="HistoryItem_Click"
-                                                        Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.SelectConversationCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <StackPanel Spacing="4">
-                                                        <TextBlock Text="{Binding Title}"
-                                                                   FontFamily="{StaticResource FontFamilyUi}"
-                                                                   FontWeight="SemiBold"
-                                                                   FontSize="13"
-                                                                   Foreground="{ThemeResource TextPrimaryBrush}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   MaxLines="1" />
-                                                        <TextBlock Text="{Binding UpdatedAt}"
-                                                                   FontFamily="{StaticResource FontFamilyCode}"
-                                                                   FontSize="10"
-                                                                   Foreground="{ThemeResource TextSecondaryBrush}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   MaxLines="1" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button Grid.Column="1"
-                                                        Background="Transparent"
-                                                        BorderThickness="0"
-                                                        Padding="4"
-                                                        VerticalAlignment="Center"
-                                                        Command="{Binding ElementName=MainRootGrid, Path=DataContext.Chat.DeleteConversationCommand}"
-                                                        CommandParameter="{Binding}"
-                                                        ToolTipService.ToolTip="Delete conversation">
-                                                    <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                </Button>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
-
-                <!-- Main Chat Column -->
-                <Grid x:Name="ChatMainArea" Grid.Column="1" Background="{ThemeResource CanvasBrush}">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                     <!-- Center Content: Empty Welcome State OR Transcript -->
                     <Grid Grid.Row="0">
@@ -772,29 +755,11 @@
 
                                 <Grid Grid.Row="1" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <ComboBox Grid.Column="0"
-                                              SelectedValue="{Binding Chat.SelectedModeTag, Mode=TwoWay}"
-                                              SelectedValuePath="Tag"
-                                              MinWidth="172"
-                                              MaxWidth="212"
-                                              FontFamily="{StaticResource FontFamilyUi}"
-                                              FontSize="12"
-                                              BorderThickness="2"
-                                              CornerRadius="8">
-                                        <ComboBoxItem Content="Auto (Hybrid routing)" Tag="auto" IsSelected="True" />
-                                        <ComboBoxItem Content="Answer only" Tag="answer_only" />
-                                        <ComboBoxItem Content="Action task" Tag="task" />
-                                        <ComboBoxItem Content="Research" Tag="research" />
-                                        <ComboBoxItem Content="Desktop vision" Tag="desktop_vision" />
-                                        <ComboBoxItem Content="Schedule" Tag="schedule" />
-                                    </ComboBox>
-
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                                         <Button Command="{Binding Chat.CancelGenerationCommand}"
                                                 Visibility="{Binding Chat.IsSending, Converter={StaticResource BoolToVisibilityConverter}}"
                                                 Style="{StaticResource NeoBrutalDangerButtonStyle}"
@@ -832,7 +797,6 @@
                         </Border>
                     </Grid>
                 </Grid>
-            </Grid>
 
             <!-- ============================================================ -->
             <!-- 2. TASKS VIEW                                                -->
@@ -1197,12 +1161,13 @@
             </Grid>
 
             <!-- ============================================================ -->
-            <!-- 3. TOOLS VIEW                                                -->
+            <!-- 3. MCP VIEW                                                  -->
             <!-- ============================================================ -->
-            <Grid Visibility="{Binding IsGeneratedToolsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+            <Grid Visibility="{Binding IsMcpViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
                   Padding="24"
                   RowSpacing="16">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
@@ -1214,19 +1179,19 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Spacing="4">
-                        <TextBlock Text="Tools"
+                        <TextBlock Text="MCP"
                                    FontFamily="{StaticResource FontFamilyDisplay}"
                                    FontWeight="Bold"
                                    FontSize="24"
                                    Foreground="{ThemeResource TextPrimaryBrush}" />
-                        <TextBlock Text="Registered tools, permission classifications, and sandbox verification"
+                        <TextBlock Text="External Model Context Protocol servers, advertised tools, and encrypted secret vault"
                                    FontFamily="{StaticResource FontFamilyUi}"
                                    FontSize="13"
                                    Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Button Command="{Binding ShowToolsCatalogCommand}"
+                        <Button Command="{Binding ShowMcpServersTabCommand}"
                                 Background="{ThemeResource SurfaceBrush}"
                                 BorderBrush="{ThemeResource BorderBrush}"
                                 BorderThickness="2"
@@ -1234,16 +1199,16 @@
                                 Padding="0">
                             <Grid>
                                 <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
-                                        Visibility="{Binding IsToolsCatalogTab, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                <TextBlock Text="Catalog" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                        Visibility="{Binding IsMcpServersTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="Servers" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource TextPrimaryBrush}"
-                                           Visibility="{Binding IsToolsCatalogTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                                <TextBlock Text="Catalog" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Visibility="{Binding IsMcpServersTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="Servers" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource InkBlackBrush}"
-                                           Visibility="{Binding IsToolsCatalogTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                           Visibility="{Binding IsMcpServersTab, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </Grid>
                         </Button>
-                        <Button Command="{Binding ShowToolsSynthesisCommand}"
+                        <Button Command="{Binding ShowMcpAddTabCommand}"
                                 Background="{ThemeResource SurfaceBrush}"
                                 BorderBrush="{ThemeResource BorderBrush}"
                                 BorderThickness="2"
@@ -1251,23 +1216,55 @@
                                 Padding="0">
                             <Grid>
                                 <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
-                                        Visibility="{Binding IsToolsSynthesisTab, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                <TextBlock Text="Sandbox synthesis" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                        Visibility="{Binding IsMcpAddTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="Add server" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource TextPrimaryBrush}"
-                                           Visibility="{Binding IsToolsSynthesisTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                                <TextBlock Text="Sandbox synthesis" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Visibility="{Binding IsMcpAddTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="Add server" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource InkBlackBrush}"
-                                           Visibility="{Binding IsToolsSynthesisTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                           Visibility="{Binding IsMcpAddTab, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </Grid>
+                        </Button>
+                        <Button Command="{Binding ShowMcpVaultTabCommand}"
+                                Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="8"
+                                Padding="0">
+                            <Grid>
+                                <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                        Visibility="{Binding IsMcpVaultTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="Vault" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource TextPrimaryBrush}"
+                                           Visibility="{Binding IsMcpVaultTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="Vault" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource InkBlackBrush}"
+                                           Visibility="{Binding IsMcpVaultTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+                        <Button Command="{Binding Mcp.RefreshAllCommand}"
+                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                Width="36" Height="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Refresh MCP servers and vault"
+                                AutomationProperties.Name="Refresh MCP">
+                            <FontIcon Glyph="&#xE72C;" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" />
                         </Button>
                     </StackPanel>
                 </Grid>
 
-                <!-- Catalog Sub-view -->
-                <Grid Grid.Row="1"
+                <TextBlock Grid.Row="1"
+                           Text="{Binding Mcp.StatusMessage}"
+                           FontFamily="{StaticResource FontFamilyCode}"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextSecondaryBrush}"
+                           Visibility="{Binding Mcp.HasStatusMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <!-- Sub-view 1: Registered MCP Servers -->
+                <Grid Grid.Row="2"
                       Tag="ResponsiveSplit"
                       ColumnSpacing="16"
-                      Visibility="{Binding IsToolsCatalogTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                      Visibility="{Binding IsMcpServersTab, Converter={StaticResource BoolToVisibilityConverter}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="0.40*" MinWidth="260" MaxWidth="460" />
                         <ColumnDefinition Width="0.60*" />
@@ -1290,16 +1287,57 @@
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0"
-                                           Text="Approved tools"
-                                           FontFamily="{StaticResource FontFamilyDisplay}"
-                                           FontWeight="Bold"
-                                           FontSize="16"
-                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <Grid Grid.Row="0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="Registered servers"
+                                               FontFamily="{StaticResource FontFamilyDisplay}"
+                                               FontWeight="Bold"
+                                               FontSize="16"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <Button Grid.Column="1"
+                                            Content="+ Add"
+                                            Command="{Binding ShowMcpAddTabCommand}"
+                                            Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                            Padding="10,4"
+                                            FontSize="11" />
+                                </Grid>
+
+                                <Border Grid.Row="1"
+                                        Background="{ThemeResource SurfaceSecondaryBrush}"
+                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="8"
+                                        Padding="16"
+                                        VerticalAlignment="Top"
+                                        Visibility="{Binding Mcp.HasNoServers, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="No MCP servers registered"
+                                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="13"
+                                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Add a stdio MCP server (filesystem, git, GitHub, database) to expose external tools safely."
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                </Border>
 
                                 <ListView Grid.Row="1"
-                                          ItemsSource="{Binding GeneratedTools.Tools}"
-                                          SelectedItem="{Binding GeneratedTools.SelectedTool, Mode=TwoWay}">
+                                          ItemsSource="{Binding Mcp.Servers}"
+                                          SelectedItem="{Binding Mcp.SelectedServer, Mode=TwoWay}"
+                                          Visibility="{Binding Mcp.HasNoServers, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
                                             <Border Margin="0,4"
@@ -1308,58 +1346,37 @@
                                                     BorderBrush="{ThemeResource BorderSubtleBrush}"
                                                     BorderThickness="2"
                                                     CornerRadius="8">
-                                                <StackPanel Spacing="8">
+                                                <StackPanel Spacing="6">
                                                     <Grid ColumnSpacing="8">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock Grid.Column="0"
-                                                                   Text="{Binding Manifest.Name}"
-                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   Text="{Binding Config.Name}"
+                                                                   FontFamily="{StaticResource FontFamilyDisplay}"
                                                                    FontWeight="SemiBold"
                                                                    FontSize="13"
                                                                    TextTrimming="CharacterEllipsis"
                                                                    Foreground="{ThemeResource TextPrimaryBrush}" />
                                                         <Border Grid.Column="1"
-                                                                Background="{Binding IsEnabled, Converter={StaticResource BoolToEnabledBrushConverter}}"
+                                                                Background="{Binding Status, Converter={StaticResource StatusToBrushConverter}}"
                                                                 BorderBrush="{ThemeResource InkBlackBrush}"
                                                                 BorderThickness="1.5"
                                                                 CornerRadius="4"
                                                                 Padding="8,2">
-                                                            <TextBlock Text="{Binding IsEnabled, Converter={StaticResource BoolToEnabledLabelConverter}}"
+                                                            <TextBlock Text="{Binding Status}"
                                                                        FontFamily="{StaticResource FontFamilyCode}"
                                                                        FontSize="10"
                                                                        FontWeight="SemiBold"
                                                                        Foreground="{ThemeResource InkBlackBrush}" />
                                                         </Border>
                                                     </Grid>
-
-                                                    <TextBlock Text="{Binding Manifest.Description}"
-                                                               FontFamily="{StaticResource FontFamilyUi}"
-                                                               FontSize="12"
-                                                               Foreground="{ThemeResource TextSecondaryBrush}"
-                                                               MaxLines="2"
-                                                               TextWrapping="Wrap" />
-
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <Border Background="{ThemeResource HighlightYellowBrush}"
-                                                                BorderBrush="{ThemeResource InkBlackBrush}"
-                                                                BorderThickness="1.5"
-                                                                CornerRadius="4"
-                                                                Padding="8,2">
-                                                            <TextBlock Text="CONTROLLED"
-                                                                       FontFamily="{StaticResource FontFamilyCode}"
-                                                                       FontWeight="SemiBold"
-                                                                       FontSize="10"
-                                                                       Foreground="{ThemeResource InkBlackBrush}" />
-                                                        </Border>
-                                                        <TextBlock Text="{Binding Manifest.Version}"
-                                                                   FontFamily="{StaticResource FontFamilyCode}"
-                                                                   FontSize="11"
-                                                                   VerticalAlignment="Center"
-                                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Config.Command}"
+                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                               FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{ThemeResource TextSecondaryBrush}" />
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>
@@ -1380,75 +1397,196 @@
                                 BorderThickness="2"
                                 CornerRadius="12"
                                 Padding="16">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <StackPanel Spacing="16">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="4">
-                                            <TextBlock Text="{Binding GeneratedTools.SelectedTool.Manifest.Name, TargetNullValue='Select a tool'}"
-                                                       FontFamily="{StaticResource FontFamilyCode}"
-                                                       FontWeight="Bold"
-                                                       FontSize="16"
-                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
-                                            <TextBlock Text="{Binding GeneratedTools.SelectedTool.Manifest.Description}"
-                                                       FontFamily="{StaticResource FontFamilyUi}"
-                                                       FontSize="13"
-                                                       TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource TextSecondaryBrush}" />
-                                        </StackPanel>
-
-                                        <Button Grid.Column="1"
-                                                Content="Toggle enabled"
-                                                Style="{StaticResource NeoBrutalHighlightButtonStyle}"
-                                                Command="{Binding GeneratedTools.ToggleToolEnabledCommand}"
-                                                VerticalAlignment="Center" />
-                                        <Button Grid.Column="2"
-                                                Content="Delete"
-                                                Style="{StaticResource NeoBrutalDangerButtonStyle}"
-                                                Command="{Binding GeneratedTools.DeleteToolCommand}"
-                                                VerticalAlignment="Center" />
-                                    </Grid>
-
-                                    <Border Background="{ThemeResource CodeBlockBgBrush}"
-                                            BorderBrush="{ThemeResource BorderBrush}"
-                                            BorderThickness="2"
-                                            CornerRadius="8"
-                                            Padding="12">
-                                        <StackPanel Spacing="8">
-                                            <TextBlock Text="Python implementation"
-                                                       FontFamily="{StaticResource FontFamilyCode}"
-                                                       FontWeight="SemiBold"
-                                                       FontSize="11"
-                                                       Foreground="{ThemeResource HighlightYellowBrush}" />
-                                            <TextBox Text="{Binding GeneratedTools.SelectedTool.Code}"
-                                                     IsReadOnly="True"
-                                                     AcceptsReturn="True"
-                                                     FontFamily="{StaticResource FontFamilyCode}"
-                                                     FontSize="12"
-                                                     Background="Transparent"
-                                                     Foreground="{ThemeResource CodeBlockTextBrush}"
-                                                     BorderThickness="0"
-                                                     MinHeight="240" />
-                                        </StackPanel>
-                                    </Border>
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center"
+                                            HorizontalAlignment="Center"
+                                            Spacing="8"
+                                            Visibility="{Binding Mcp.NoSelectedServer, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBlock Text="Select an MCP server"
+                                               FontFamily="{StaticResource FontFamilyDisplay}"
+                                               FontWeight="Bold"
+                                               FontSize="16"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{ThemeResource TextPrimaryBrush}" />
+                                    <TextBlock Text="Inspect server status, approve or connect it, and review its advertised tools."
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{ThemeResource TextSecondaryBrush}" />
                                 </StackPanel>
-                            </ScrollViewer>
+
+                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                              Visibility="{Binding Mcp.HasSelectedServer, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel Spacing="16">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="4">
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.Config.Name}"
+                                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                                           FontWeight="Bold"
+                                                           FontSize="18"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.Config.Id}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource AccentBlueBrush}" />
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.Config.Description}"
+                                                           FontFamily="{StaticResource FontFamilyUi}"
+                                                           FontSize="13"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Border Background="{Binding Mcp.SelectedServer.Status, Converter={StaticResource StatusToBrushConverter}}"
+                                                        BorderBrush="{ThemeResource InkBlackBrush}"
+                                                        BorderThickness="1.5"
+                                                        CornerRadius="4"
+                                                        Padding="10,4">
+                                                    <TextBlock Text="{Binding Mcp.SelectedServer.Status}"
+                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="11"
+                                                               Foreground="{ThemeResource InkBlackBrush}" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Mcp.PingLatencyText}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontSize="11"
+                                                           HorizontalAlignment="Right"
+                                                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Approve"
+                                                    Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                                    Command="{Binding Mcp.ApproveServerCommand}"
+                                                    Padding="12,6" FontSize="12" />
+                                            <Button Content="Connect"
+                                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                                    Command="{Binding Mcp.ConnectServerCommand}"
+                                                    Padding="12,6" FontSize="12" />
+                                            <Button Content="Disconnect"
+                                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                                    Command="{Binding Mcp.DisconnectServerCommand}"
+                                                    Padding="12,6" FontSize="12" />
+                                            <Button Content="Ping"
+                                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                                    Command="{Binding Mcp.PingServerCommand}"
+                                                    Padding="12,6" FontSize="12" />
+                                            <Button Content="Delete"
+                                                    Style="{StaticResource NeoBrutalDangerButtonStyle}"
+                                                    Command="{Binding Mcp.DeleteServerCommand}"
+                                                    Padding="12,6" FontSize="12" />
+                                        </StackPanel>
+
+                                        <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                BorderThickness="2"
+                                                CornerRadius="8"
+                                                Padding="12">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="Server configuration"
+                                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="12"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.Config.Command}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.Fingerprint}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontSize="11"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                <TextBlock Text="{Binding Mcp.SelectedServer.LastError}"
+                                                           FontSize="11"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource StatusDangerBrush}"
+                                                           Visibility="{Binding Mcp.SelectedServer.LastError, Converter={StaticResource NullToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock Text="Advertised tools"
+                                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                                   FontWeight="Bold"
+                                                   FontSize="14"
+                                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+
+                                        <TextBlock Text="Connect this server to discover and register its tools."
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                   Visibility="{Binding Mcp.HasNoAdvertisedTools, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                        <ListView ItemsSource="{Binding Mcp.AdvertisedTools}"
+                                                  SelectionMode="None"
+                                                  Visibility="{Binding Mcp.HasNoAdvertisedTools, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
+                                            <ListView.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Margin="0,4"
+                                                            Padding="12"
+                                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                            BorderThickness="2"
+                                                            CornerRadius="8">
+                                                        <StackPanel Spacing="4">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Grid.Column="0"
+                                                                           Text="{Binding Name}"
+                                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                                           FontWeight="SemiBold"
+                                                                           FontSize="12"
+                                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                                <Border Grid.Column="1"
+                                                                        Background="{ThemeResource HighlightYellowBrush}"
+                                                                        BorderBrush="{ThemeResource InkBlackBrush}"
+                                                                        BorderThickness="1.5"
+                                                                        CornerRadius="4"
+                                                                        Padding="6,2">
+                                                                    <TextBlock Text="{Binding RiskLevel}"
+                                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                                               FontWeight="SemiBold"
+                                                                               FontSize="10"
+                                                                               Foreground="{ThemeResource InkBlackBrush}" />
+                                                                </Border>
+                                                            </Grid>
+                                                            <TextBlock Text="{Binding Description}"
+                                                                       FontSize="12"
+                                                                       TextWrapping="Wrap"
+                                                                       Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ListView.ItemTemplate>
+                                        </ListView>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
                         </Border>
                     </Grid>
                 </Grid>
 
-                <!-- Sandbox Synthesis Sub-view -->
-                <Grid Grid.Row="1"
+                <!-- Sub-view 2: Add / Onboard MCP Server -->
+                <Grid Grid.Row="2"
                       Tag="ResponsiveSplit"
                       ColumnSpacing="16"
-                      Visibility="{Binding IsToolsSynthesisTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                      Visibility="{Binding IsMcpAddTab, Converter={StaticResource BoolToVisibilityConverter}}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="0.45*" MinWidth="260" MaxWidth="480" />
-                        <ColumnDefinition Width="0.55*" />
+                        <ColumnDefinition Width="0.48*" MinWidth="280" MaxWidth="520" />
+                        <ColumnDefinition Width="0.52*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0"
@@ -1459,50 +1597,99 @@
                             Padding="16">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="Propose tool capability"
+                                <TextBlock Text="Onboard MCP server"
                                            FontFamily="{StaticResource FontFamilyDisplay}"
                                            FontWeight="Bold"
                                            FontSize="16" />
-                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                         Header="Tool slug name"
-                                         PlaceholderText="calculate_summary"
-                                         Text="{Binding GeneratedTools.ProposalName, Mode=TwoWay}" />
-                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                         Header="Description"
-                                         PlaceholderText="Describe what the tool does"
-                                         Text="{Binding GeneratedTools.ProposalDescription, Mode=TwoWay}" />
-                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                         Header="Python code"
-                                         PlaceholderText="def calculate_summary(...):"
-                                         Text="{Binding GeneratedTools.ProposalCode, Mode=TwoWay}"
-                                         AcceptsReturn="True"
-                                         FontFamily="{StaticResource FontFamilyCode}"
-                                         MinHeight="152" />
-                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                         Header="Test input JSON"
-                                         PlaceholderText="{}"
-                                         Text="{Binding GeneratedTools.ProposalTestInputs, Mode=TwoWay}"
-                                         FontFamily="{StaticResource FontFamilyCode}" />
-                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                         Header="Expected output"
-                                         Text="{Binding GeneratedTools.ProposalExpectedOutput, Mode=TwoWay}"
-                                         FontFamily="{StaticResource FontFamilyCode}" />
-
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             Header="Server ID"
+                                             PlaceholderText="filesystem"
+                                             FontFamily="{StaticResource FontFamilyCode}"
+                                             Text="{Binding Mcp.NewServerId, Mode=TwoWay}" />
+                                    <TextBox Grid.Column="1"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             Header="Display name"
+                                             PlaceholderText="Local Filesystem"
+                                             Text="{Binding Mcp.NewServerName, Mode=TwoWay}" />
+                                </Grid>
+                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                         Header="Description"
+                                         PlaceholderText="Describe server capabilities"
+                                         Text="{Binding Mcp.NewServerDescription, Mode=TwoWay}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="0.38*" />
+                                        <ColumnDefinition Width="0.62*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             Header="Command"
+                                             PlaceholderText="npx"
+                                             FontFamily="{StaticResource FontFamilyCode}"
+                                             Text="{Binding Mcp.NewServerCommand, Mode=TwoWay}" />
+                                    <TextBox Grid.Column="1"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             Header="Arguments"
+                                             PlaceholderText="-y @modelcontextprotocol/server-filesystem ."
+                                             FontFamily="{StaticResource FontFamilyCode}"
+                                             Text="{Binding Mcp.NewServerArgs, Mode=TwoWay}" />
+                                </Grid>
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Working directory (optional)" FontFamily="{StaticResource FontFamilyUi}" FontWeight="Medium" FontSize="12" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0"
+                                                 Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                                 FontFamily="{StaticResource FontFamilyCode}"
+                                                 PlaceholderText="D:\Projects"
+                                                 Text="{Binding Mcp.NewServerWorkingDir, Mode=TwoWay}" />
+                                        <Button Grid.Column="1"
+                                                Width="36" Height="36"
+                                                Padding="0"
+                                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                                ToolTipService.ToolTip="Browse folder"
+                                                Click="BrowseMcpWorkingDir_Click">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                         Header="Environment variables (KEY=value per line)"
+                                         PlaceholderText="GITHUB_TOKEN=${VAULT:github_token}"
+                                         AcceptsReturn="True"
+                                         MinHeight="72"
+                                         FontFamily="{StaticResource FontFamilyCode}"
+                                         Text="{Binding Mcp.NewServerEnv, Mode=TwoWay}" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0"
-                                            Content="Validate AST"
+                                            Content="Inspect"
                                             Style="{StaticResource NeoBrutalButtonStyle}"
                                             HorizontalAlignment="Stretch"
-                                            Command="{Binding GeneratedTools.ValidateProposalCommand}" />
+                                            Command="{Binding Mcp.InspectNewServerCommand}" />
                                     <Button Grid.Column="1"
-                                            Content="Run trial"
+                                            Content="Test probe"
+                                            Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                            HorizontalAlignment="Stretch"
+                                            Command="{Binding Mcp.TestNewServerConnectionCommand}" />
+                                    <Button Grid.Column="2"
+                                            Content="Approve &amp; add"
                                             Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
                                             HorizontalAlignment="Stretch"
-                                            Command="{Binding GeneratedTools.RunTrialCommand}" />
+                                            Command="{Binding Mcp.ApproveAndRegisterCommand}" />
                                 </Grid>
                             </StackPanel>
                         </ScrollViewer>
@@ -1516,7 +1703,7 @@
                             Padding="16">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="16">
-                                <TextBlock Text="Sandbox telemetry"
+                                <TextBlock Text="Security &amp; handshake probe"
                                            FontFamily="{StaticResource FontFamilyDisplay}"
                                            FontWeight="Bold"
                                            FontSize="16" />
@@ -1525,64 +1712,175 @@
                                         BorderBrush="{ThemeResource BorderSubtleBrush}"
                                         BorderThickness="2"
                                         CornerRadius="8"
-                                        Padding="12">
-                                    <StackPanel Spacing="8">
-                                        <Grid ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="Status" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1"
-                                                       Text="{Binding GeneratedTools.LatestTrialResult.Status, TargetNullValue='No run yet'}"
-                                                       FontFamily="{StaticResource FontFamilyCode}"
-                                                       FontWeight="SemiBold"
-                                                       VerticalAlignment="Center" />
-                                            <Button Grid.Column="2"
-                                                    Content="Promote to catalog"
-                                                    Style="{StaticResource NeoBrutalHighlightButtonStyle}"
-                                                    Command="{Binding GeneratedTools.PromoteProposalCommand}" />
-                                        </Grid>
-
-                                        <StackPanel Orientation="Horizontal" Spacing="12">
-                                            <TextBlock Text="Duration (ms)" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                            <TextBlock Text="{Binding GeneratedTools.LatestTrialResult.ExecutionTimeMs}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" FontWeight="SemiBold" />
-                                            <TextBlock Text="Peak RAM (bytes)" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                            <TextBlock Text="{Binding GeneratedTools.LatestTrialResult.PeakMemoryBytes}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" FontWeight="SemiBold" />
-                                        </StackPanel>
+                                        Padding="12"
+                                        Visibility="{Binding Mcp.HasInspectionReport, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Security inspection"
+                                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="13" />
+                                        <TextBlock Text="{Binding Mcp.InspectionReport.RiskLevel}"
+                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource AccentBlueBrush}" />
+                                        <TextBlock Text="{Binding Mcp.InspectionReport.Fingerprint}"
+                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                   FontSize="11"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="Sandbox audit trail"
-                                           FontFamily="{StaticResource FontFamilyDisplay}"
-                                           FontWeight="Bold"
-                                           FontSize="14" />
-                                <ListView ItemsSource="{Binding GeneratedTools.EvidenceRuns}" MaxHeight="280">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,4"
-                                                    Padding="12,8"
-                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
-                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                                    BorderThickness="2"
-                                                    CornerRadius="8">
-                                                <Grid ColumnSpacing="8">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding ToolName}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Status}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                    <TextBlock Grid.Column="2" Text="{Binding ExecutionTimeMs}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" />
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                                <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="8"
+                                        Padding="12"
+                                        Visibility="{Binding Mcp.HasTestResult, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Handshake probe"
+                                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="13" />
+                                        <StackPanel Orientation="Horizontal" Spacing="12">
+                                            <TextBlock Text="Tools discovered:" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Mcp.TestResult.DiscoveredToolsCount}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
+                                            <TextBlock Text="{Binding Mcp.TestResult.LatencyMs}" FontFamily="{StaticResource FontFamilyCode}" FontSize="12" Foreground="{ThemeResource AccentBlueBrush}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Mcp.TestResult.ErrorMessage}"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource StatusDangerBrush}"
+                                                   Visibility="{Binding Mcp.TestResult.ErrorMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="8"
+                                        Padding="16"
+                                        Visibility="{Binding Mcp.HasInspectionReport, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                    <TextBlock Text="Run Inspect or Test probe before adding a server to verify command safety, referenced vault secrets, and advertised tools."
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </Border>
                             </StackPanel>
                         </ScrollViewer>
+                    </Border>
+                </Grid>
+
+                <!-- Sub-view 3: Encrypted Vault -->
+                <Grid Grid.Row="2"
+                      Tag="ResponsiveSplit"
+                      ColumnSpacing="16"
+                      Visibility="{Binding IsMcpVaultTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="0.50*" MinWidth="260" MaxWidth="480" />
+                        <ColumnDefinition Width="0.50*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Background="{ThemeResource SurfaceBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
+                            BorderThickness="2"
+                            CornerRadius="12"
+                            Padding="16">
+                        <Grid RowSpacing="12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0"
+                                       Text="Encrypted vault secrets"
+                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                       FontWeight="Bold"
+                                       FontSize="16" />
+                            <TextBlock Grid.Row="1"
+                                       Text="No secrets stored yet. Reference saved keys in MCP server env as ${VAULT:key}."
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextSecondaryBrush}"
+                                       Visibility="{Binding Mcp.HasNoVaultSecrets, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <ListView Grid.Row="1"
+                                      ItemsSource="{Binding Mcp.VaultSecrets}"
+                                      SelectionMode="None"
+                                      Visibility="{Binding Mcp.HasNoVaultSecrets, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,4"
+                                                Padding="12"
+                                                Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                BorderThickness="2"
+                                                CornerRadius="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <TextBlock Text="{Binding Key}"
+                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="12" />
+                                                    <TextBlock Text="{Binding Description}"
+                                                               FontSize="11"
+                                                               Foreground="{ThemeResource TextSecondaryBrush}"
+                                                               TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1"
+                                                        Content="Delete"
+                                                        Style="{StaticResource NeoBrutalDangerButtonStyle}"
+                                                        Command="{Binding DataContext.Mcp.DeleteSecretCommand, ElementName=MainRootGrid}"
+                                                        CommandParameter="{Binding Key}"
+                                                        Padding="10,4" FontSize="11" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="1"
+                            Background="{ThemeResource SurfaceBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
+                            BorderThickness="2"
+                            CornerRadius="12"
+                            Padding="16">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Store vault secret"
+                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                       FontWeight="Bold"
+                                       FontSize="16" />
+                            <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                     Header="Secret key"
+                                     PlaceholderText="github_token"
+                                     FontFamily="{StaticResource FontFamilyCode}"
+                                     Text="{Binding Mcp.NewSecretKey, Mode=TwoWay}" />
+                            <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                     Header="Secret value"
+                                     PlaceholderText="Enter token or API key"
+                                     FontFamily="{StaticResource FontFamilyCode}"
+                                     Text="{Binding Mcp.NewSecretValue, Mode=TwoWay}" />
+                            <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                     Header="Description"
+                                     PlaceholderText="Used by GitHub MCP server"
+                                     Text="{Binding Mcp.NewSecretDescription, Mode=TwoWay}" />
+                            <Button Content="Save encrypted secret"
+                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                    HorizontalAlignment="Left"
+                                    Command="{Binding Mcp.SaveSecretCommand}" />
+                        </StackPanel>
                     </Border>
                 </Grid>
             </Grid>
@@ -1598,24 +1896,53 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
+                <!-- Top Header Bar -->
                 <Grid Grid.Row="0" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Spacing="4">
-                        <TextBlock Text="Skills"
-                                   FontFamily="{StaticResource FontFamilyDisplay}"
-                                   FontWeight="Bold"
-                                   FontSize="24"
-                                   Foreground="{ThemeResource TextPrimaryBrush}" />
-                        <TextBlock Text="Installed instruction bundles and GitHub discovery"
-                                   FontFamily="{StaticResource FontFamilyUi}"
-                                   FontSize="13"
-                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+
+                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="Skills"
+                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                       FontWeight="Bold"
+                                       FontSize="24"
+                                       Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <Border Background="{ThemeResource HighlightYellowBrush}"
+                                    BorderBrush="{ThemeResource InkBlackBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Skills.InstalledSummaryLabel}"
+                                           FontFamily="{StaticResource FontFamilyCode}"
+                                           FontWeight="SemiBold"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource InkBlackBrush}" />
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                 PlaceholderText="Filter skills"
+                                 Width="220"
+                                 FontSize="12"
+                                 Visibility="{Binding IsSkillsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}"
+                                 Text="{Binding Skills.InstalledSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <Button Command="{Binding Skills.LoadInstalledSkillsCommand}"
+                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                Visibility="{Binding IsSkillsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}"
+                                Content="Refresh" />
+
+                        <Button Command="{Binding Skills.ToggleImportBarCommand}"
+                                Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                Visibility="{Binding IsSkillsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}"
+                                Content="Import" />
+
                         <Button Command="{Binding ShowSkillsInstalledCommand}"
                                 Background="{ThemeResource SurfaceBrush}"
                                 BorderBrush="{ThemeResource BorderBrush}"
@@ -1633,6 +1960,7 @@
                                            Visibility="{Binding IsSkillsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </Grid>
                         </Button>
+
                         <Button Command="{Binding ShowSkillsDiscoveryCommand}"
                                 Background="{ThemeResource SurfaceBrush}"
                                 BorderBrush="{ThemeResource BorderBrush}"
@@ -1642,10 +1970,10 @@
                             <Grid>
                                 <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
                                         Visibility="{Binding IsSkillsDiscoveryTab, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                <TextBlock Text="GitHub discovery" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                <TextBlock Text="GitHub" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource TextPrimaryBrush}"
                                            Visibility="{Binding IsSkillsDiscoveryTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
-                                <TextBlock Text="GitHub discovery" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                <TextBlock Text="GitHub" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{ThemeResource InkBlackBrush}"
                                            Visibility="{Binding IsSkillsDiscoveryTab, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </Grid>
@@ -1653,171 +1981,340 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Installed Skills -->
+                <!-- Installed Skills Grid + Collapsible Inspector -->
                 <Grid Grid.Row="1"
-                      Tag="ResponsiveSplit"
-                      ColumnSpacing="16"
+                      RowSpacing="12"
                       Visibility="{Binding IsSkillsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="0.42*" MinWidth="260" MaxWidth="480" />
-                        <ColumnDefinition Width="0.58*" />
-                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
-                    <Grid Grid.Column="0" Margin="0,0,4,4">
-                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
-                            <Border.RenderTransform>
-                                <TranslateTransform X="4" Y="4" />
-                            </Border.RenderTransform>
-                        </Border>
-                        <Border Background="{ThemeResource SurfaceBrush}"
-                                BorderBrush="{ThemeResource BorderBrush}"
-                                BorderThickness="2"
-                                CornerRadius="12"
-                                Padding="16">
-                            <Grid RowSpacing="12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
+                    <!-- Filter Strip -->
+                    <Grid Grid.Row="0" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                                <Grid Grid.Row="0" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Installed skills" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Command="{Binding Skills.OpenSkillsDirectoryCommand}" Style="{StaticResource NeoBrutalButtonStyle}" Padding="8,8" ToolTipService.ToolTip="Open folder">
-                                        <FontIcon Glyph="&#xE8B7;" FontSize="12" />
-                                    </Button>
-                                    <Button Grid.Column="2" Command="{Binding Skills.LoadInstalledSkillsCommand}" Style="{StaticResource NeoBrutalButtonStyle}" Padding="8,8" ToolTipService.ToolTip="Refresh">
-                                        <FontIcon Glyph="&#xE72C;" FontSize="12" />
-                                    </Button>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                            <Button Command="{Binding Skills.SetStatusFilterCommand}"
+                                    CommandParameter="all"
+                                    Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="8"
+                                    Padding="0">
+                                <Grid>
+                                    <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                            Visibility="{Binding Skills.IsFilterAll, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="All" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource TextPrimaryBrush}"
+                                               Visibility="{Binding Skills.IsFilterAll, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                    <TextBlock Text="All" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource InkBlackBrush}"
+                                               Visibility="{Binding Skills.IsFilterAll, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 </Grid>
+                            </Button>
 
-                                <Grid Grid.Row="1" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0"
-                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                             PlaceholderText="Import folder path"
-                                             FontSize="12"
-                                             Text="{Binding Skills.ImportFolderPath, Mode=TwoWay}" />
-                                    <Button Grid.Column="1"
-                                            Content="Import"
-                                            Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
-                                            Command="{Binding Skills.ImportFromFolderCommand}" />
+                            <Button Command="{Binding Skills.SetStatusFilterCommand}"
+                                    CommandParameter="active"
+                                    Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="8"
+                                    Padding="0">
+                                <Grid>
+                                    <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                            Visibility="{Binding Skills.IsFilterActive, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="Active" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource TextPrimaryBrush}"
+                                               Visibility="{Binding Skills.IsFilterActive, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                    <TextBlock Text="Active" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource InkBlackBrush}"
+                                               Visibility="{Binding Skills.IsFilterActive, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 </Grid>
+                            </Button>
 
-                                <ListView Grid.Row="2"
-                                          ItemsSource="{Binding Skills.InstalledSkills}"
-                                          SelectedItem="{Binding Skills.SelectedSkill, Mode=TwoWay}"
-                                          SelectionMode="Single">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,4"
-                                                    Padding="12"
-                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
-                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                                    BorderThickness="2"
-                                                    CornerRadius="8">
-                                                <StackPanel Spacing="8">
-                                                    <Grid ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Name}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" />
-                                                            <Border Background="{ThemeResource ScrapbookVintagePaperBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1.5" CornerRadius="4" Padding="8,2">
-                                                                <TextBlock Text="{Binding Category}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource InkBlackBrush}" />
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <ToggleSwitch Grid.Column="1" IsOn="{Binding IsEnabled, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0" />
-                                                    </Grid>
+                            <Button Command="{Binding Skills.SetStatusFilterCommand}"
+                                    CommandParameter="disabled"
+                                    Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="8"
+                                    Padding="0">
+                                <Grid>
+                                    <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                            Visibility="{Binding Skills.IsFilterDisabled, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="Disabled" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource TextPrimaryBrush}"
+                                               Visibility="{Binding Skills.IsFilterDisabled, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                    <TextBlock Text="Disabled" Margin="12,6" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{ThemeResource InkBlackBrush}"
+                                               Visibility="{Binding Skills.IsFilterDisabled, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
 
-                                                    <TextBlock Text="{Binding Description}"
-                                                               FontFamily="{StaticResource FontFamilyUi}"
-                                                               FontSize="12"
-                                                               Foreground="{ThemeResource TextSecondaryBrush}"
-                                                               TextWrapping="Wrap" />
-
-                                                    <Grid ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding Author}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                                        <Button Grid.Column="1" Content="Inspect" Style="{StaticResource NeoBrutalButtonStyle}" Padding="8,4" FontSize="11"
-                                                                Command="{Binding DataContext.Skills.InspectSkillCommand, ElementName=MainRootGrid}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button Grid.Column="2" Content="Delete" Style="{StaticResource NeoBrutalDangerButtonStyle}" Padding="8,4" FontSize="11"
-                                                                Command="{Binding DataContext.Skills.DeleteSkillCommand, ElementName=MainRootGrid}"
-                                                                CommandParameter="{Binding}" />
-                                                    </Grid>
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                            </Grid>
-                        </Border>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Skills.StatusMessage}"
+                                   FontFamily="{StaticResource FontFamilyCode}"
+                                   FontSize="11"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
                     </Grid>
 
-                    <!-- Right: Guidance Inspector -->
-                    <Grid Grid.Column="1" Margin="0,0,4,4">
-                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
-                            <Border.RenderTransform>
-                                <TranslateTransform X="4" Y="4" />
-                            </Border.RenderTransform>
-                        </Border>
-                        <Border Background="{ThemeResource SurfaceBrush}"
-                                BorderBrush="{ThemeResource BorderBrush}"
-                                BorderThickness="2"
-                                CornerRadius="12"
-                                Padding="16">
-                            <Grid RowSpacing="12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
+                    <!-- Collapsible Local Folder Import Bar -->
+                    <Border Grid.Row="1"
+                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                            BorderBrush="{ThemeResource BorderBrush}"
+                            BorderThickness="2"
+                            CornerRadius="8"
+                            Padding="12"
+                            Visibility="{Binding Skills.IsImportBarVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0"
+                                     Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                     PlaceholderText="Local skill folder path"
+                                     FontSize="12"
+                                     Text="{Binding Skills.ImportFolderPath, Mode=TwoWay}" />
+                            <Button Grid.Column="1"
+                                    Width="36"
+                                    Height="36"
+                                    Padding="0"
+                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                    ToolTipService.ToolTip="Browse folder"
+                                    Click="BrowseSkillFolder_Click">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                            </Button>
+                            <Button Grid.Column="2"
+                                    Content="Import folder"
+                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                    Command="{Binding Skills.ImportFromFolderCommand}" />
+                            <Button Grid.Column="3"
+                                    Content="Open folder"
+                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                    Command="{Binding Skills.OpenSkillsDirectoryCommand}" />
+                        </Grid>
+                    </Border>
 
-                                <TextBlock Grid.Row="0" Text="Guidance inspector" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="16" />
+                    <!-- Card Grid + Optional Slide-Over Guidance Inspector -->
+                    <Grid Grid.Row="2" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                                <Border Grid.Row="1"
-                                        Background="{ThemeResource SurfaceSecondaryBrush}"
-                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                        BorderThickness="2"
-                                        CornerRadius="8"
-                                        Padding="12"
-                                        Visibility="{Binding Skills.InspectedBundle, Converter={StaticResource NullToVisibilityConverter}}">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="{Binding Skills.InspectedBundle.Manifest.Name}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="15" />
-                                        <TextBlock Text="{Binding Skills.InspectedBundle.Manifest.Description}" FontSize="12" TextWrapping="Wrap" />
-                                        <TextBlock FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}">
-                                            <Run Text="SHA-256 " />
-                                            <Run Text="{Binding Skills.InspectedBundle.Provenance.SkillSha256}" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
+                        <!-- Responsive 3-Column Virtualized Card Grid -->
+                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,8,8">
+                            <ItemsRepeater ItemsSource="{Binding Skills.FilteredInstalledSkills}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinItemWidth="296"
+                                                       MinItemHeight="212"
+                                                       MinColumnSpacing="16"
+                                                       MinRowSpacing="16"
+                                                       ItemsStretch="Fill" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,4,4">
+                                            <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                                                <Border.RenderTransform>
+                                                    <TranslateTransform X="4" Y="4" />
+                                                </Border.RenderTransform>
+                                            </Border>
+                                            <Border Background="{ThemeResource SurfaceBrush}"
+                                                    BorderBrush="{ThemeResource BorderBrush}"
+                                                    BorderThickness="2"
+                                                    CornerRadius="12"
+                                                    Padding="16">
+                                                <Grid RowSpacing="8">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="*" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
 
-                                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                                    <TextBox Text="{Binding Skills.MarkdownPreview, Mode=OneWay}"
-                                             IsReadOnly="True"
-                                             AcceptsReturn="True"
-                                             TextWrapping="Wrap"
-                                             FontFamily="{StaticResource FontFamilyCode}"
-                                             FontSize="12"
-                                             BorderThickness="0"
-                                             Background="Transparent" />
-                                </ScrollViewer>
-                            </Grid>
-                        </Border>
+                                                    <!-- Category Tag + Status Pill -->
+                                                    <Grid Grid.Row="0" ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0"
+                                                                Background="{ThemeResource ScrapbookVintagePaperBrush}"
+                                                                BorderBrush="{ThemeResource InkBlackBrush}"
+                                                                BorderThickness="1.5"
+                                                                CornerRadius="4"
+                                                                Padding="8,2"
+                                                                HorizontalAlignment="Left">
+                                                            <TextBlock Text="{Binding CategoryLabel}"
+                                                                       FontFamily="{StaticResource FontFamilyCode}"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{ThemeResource InkBlackBrush}" />
+                                                        </Border>
+
+                                                        <Border Grid.Column="1"
+                                                                Background="{Binding IsEnabled, Converter={StaticResource BoolToEnabledBrushConverter}}"
+                                                                BorderBrush="{ThemeResource InkBlackBrush}"
+                                                                BorderThickness="1.5"
+                                                                CornerRadius="4"
+                                                                Padding="8,2">
+                                                            <TextBlock Text="{Binding IsEnabled, Converter={StaticResource BoolToEnabledLabelConverter}}"
+                                                                       FontFamily="{StaticResource FontFamilyCode}"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{ThemeResource InkBlackBrush}" />
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <!-- Skill Title -->
+                                                    <TextBlock Grid.Row="1"
+                                                               Text="{Binding Name}"
+                                                               FontFamily="{StaticResource FontFamilyDisplay}"
+                                                               FontWeight="Bold"
+                                                               FontSize="15"
+                                                               MaxLines="2"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource TextPrimaryBrush}" />
+
+                                                    <!-- Skill Description -->
+                                                    <TextBlock Grid.Row="2"
+                                                               Text="{Binding Description}"
+                                                               FontFamily="{StaticResource FontFamilyUi}"
+                                                               FontSize="12"
+                                                               LineHeight="18"
+                                                               MaxLines="3"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource TextSecondaryBrush}" />
+
+                                                    <!-- Footer Meta + Actions -->
+                                                    <Grid Grid.Row="3" ColumnSpacing="8" Margin="0,4,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding VersionLabel}"
+                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   FontSize="11"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+
+                                                        <Button Grid.Column="1"
+                                                                Content="Inspect"
+                                                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                                                Padding="8,4"
+                                                                FontSize="11"
+                                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Skills.InspectSkillCommand}"
+                                                                CommandParameter="{Binding}" />
+
+                                                        <Button Grid.Column="2"
+                                                                Content="{Binding ToggleActionLabel}"
+                                                                Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                                                Padding="12,4"
+                                                                FontSize="11"
+                                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Skills.ToggleSkillCommand}"
+                                                                CommandParameter="{Binding}" />
+
+                                                        <Button Grid.Column="3"
+                                                                Style="{StaticResource NeoBrutalDangerButtonStyle}"
+                                                                Padding="8,4"
+                                                                ToolTipService.ToolTip="Delete skill"
+                                                                Command="{Binding ElementName=MainRootGrid, Path=DataContext.Skills.DeleteSkillCommand}"
+                                                                CommandParameter="{Binding}">
+                                                            <FontIcon Glyph="&#xE74D;" FontSize="11" Foreground="{ThemeResource InkBlackBrush}" />
+                                                        </Button>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </ScrollViewer>
+
+                        <!-- Collapsible Guidance Inspector Drawer -->
+                        <Grid Grid.Column="1"
+                              Width="400"
+                              Margin="0,0,4,4"
+                              Visibility="{Binding Skills.IsInspectorOpen, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                                <Border.RenderTransform>
+                                    <TranslateTransform X="4" Y="4" />
+                                </Border.RenderTransform>
+                            </Border>
+                            <Border Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="12"
+                                    Padding="16">
+                                <Grid RowSpacing="12">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <Grid Grid.Row="0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Guidance inspector" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1"
+                                                Content="Close"
+                                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                                Padding="8,4"
+                                                FontSize="11"
+                                                Command="{Binding Skills.CloseInspectorCommand}" />
+                                    </Grid>
+
+                                    <Border Grid.Row="1"
+                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                            BorderThickness="2"
+                                            CornerRadius="8"
+                                            Padding="12">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Skills.InspectedBundle.Manifest.Name}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" />
+                                            <TextBlock Text="{Binding Skills.InspectedBundle.Manifest.Description}" FontSize="12" TextWrapping="Wrap" />
+                                            <TextBlock FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis">
+                                                <Run Text="SHA-256 " />
+                                                <Run Text="{Binding Skills.InspectedBundle.Provenance.SkillSha256}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                        <TextBox Text="{Binding Skills.MarkdownPreview, Mode=OneWay}"
+                                                 IsReadOnly="True"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 FontFamily="{StaticResource FontFamilyCode}"
+                                                 FontSize="12"
+                                                 BorderThickness="0"
+                                                 Background="Transparent" />
+                                    </ScrollViewer>
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
 
@@ -2052,6 +2549,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBox Grid.Column="0"
                                                      Style="{StaticResource NeoBrutalTextBoxStyle}"
@@ -2060,6 +2558,15 @@
                                                      FontSize="12"
                                                      PlaceholderText="data/models" />
                                             <Button Grid.Column="1"
+                                                    Width="36"
+                                                    Height="36"
+                                                    Padding="0"
+                                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                                    ToolTipService.ToolTip="Browse folder"
+                                                    Click="BrowseModelsDir_Click">
+                                                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                            </Button>
+                                            <Button Grid.Column="2"
                                                     Content="Apply"
                                                     Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
                                                     Command="{Binding Models.ApplyModelsDirectoryCommand}" />
@@ -2234,7 +2741,7 @@
                                                         <TextBlock Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <TextBlock Text="{Binding Quantization}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource AccentBlueBrush}" />
-                                                            <TextBlock Text="{Binding SizeBytes}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                            <TextBlock Text="{Binding SizeDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
                                                         </StackPanel>
                                                     </StackPanel>
                                                     <Button Grid.Column="1"
@@ -2268,24 +2775,29 @@
                                             <TextBlock Grid.Column="0" Text="Download queue" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12" />
                                             <Button Grid.Column="1" Content="Refresh" Style="{StaticResource NeoBrutalButtonStyle}" Command="{Binding Models.RefreshDownloadsCommand}" Padding="8,4" FontSize="11" />
                                         </Grid>
-                                        <ListView Grid.Row="1" ItemsSource="{Binding Models.DownloadJobs}">
+                                        <ListView Grid.Row="1" SelectionMode="None" ItemsSource="{Binding Models.DownloadJobs}">
                                             <ListView.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Grid Margin="0,4" ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="92" />
-                                                            <ColumnDefinition Width="56" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding Status}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource AccentBlueBrush}" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding ProgressPercent}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" VerticalAlignment="Center" />
-                                                        <Button Grid.Column="3" Content="Cancel" Style="{StaticResource NeoBrutalButtonStyle}"
-                                                                Command="{Binding DataContext.Models.CancelDownloadCommand, ElementName=MainRootGrid}"
-                                                                CommandParameter="{Binding}"
-                                                                Padding="8,4" FontSize="10" />
-                                                    </Grid>
+                                                    <StackPanel Margin="0,4" Spacing="4">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="52" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding SpeedDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource AccentBlueBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="2" Text="{Binding ProgressDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                            <Button Grid.Column="3" Content="Cancel" Style="{StaticResource NeoBrutalButtonStyle}"
+                                                                    Command="{Binding DataContext.Models.CancelDownloadCommand, ElementName=MainRootGrid}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Padding="8,4" FontSize="10" />
+                                                        </Grid>
+                                                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Height="4" CornerRadius="2" Foreground="{ThemeResource AccentBlueBrush}" />
+                                                        <TextBlock Text="{Binding StatusSummaryDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
                                                 </DataTemplate>
                                             </ListView.ItemTemplate>
                                         </ListView>
@@ -2474,6 +2986,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBox Grid.Column="0"
                                                      Style="{StaticResource NeoBrutalTextBoxStyle}"
@@ -2481,6 +2994,15 @@
                                                      FontSize="12"
                                                      Text="{Binding Models.ModelsDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                             <Button Grid.Column="1"
+                                                    Width="36"
+                                                    Height="36"
+                                                    Padding="0"
+                                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                                    ToolTipService.ToolTip="Browse folder"
+                                                    Click="BrowseModelsDir_Click">
+                                                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                            </Button>
+                                            <Button Grid.Column="2"
                                                     Content="Apply"
                                                     Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
                                                     Command="{Binding Models.ApplyModelsDirectoryCommand}" />

@@ -78,9 +78,33 @@ public partial class McpViewModel : ObservableObject
     public ObservableCollection<McpToolDefinitionDto> AdvertisedTools { get; } = new();
     public ObservableCollection<McpVaultItemSummaryDto> VaultSecrets { get; } = new();
 
+    public bool HasSelectedServer => SelectedServer != null;
+    public bool NoSelectedServer => SelectedServer == null;
+    public bool HasNoServers => Servers.Count == 0;
+    public bool HasNoAdvertisedTools => AdvertisedTools.Count == 0;
+    public bool HasNoVaultSecrets => VaultSecrets.Count == 0;
+    public bool HasInspectionReport => InspectionReport != null;
+    public bool HasTestResult => TestResult != null;
+    public bool HasStatusMessage => !string.IsNullOrWhiteSpace(StatusMessage);
+
+    partial void OnSelectedServerChanged(McpServerRecordDto? value) => SyncSelectedServerDetails(value);
+    partial void OnInspectionReportChanged(McpInspectionReportDto? value) => OnPropertyChanged(nameof(HasInspectionReport));
+    partial void OnTestResultChanged(McpTestConnectionResultDto? value) => OnPropertyChanged(nameof(HasTestResult));
+    partial void OnStatusMessageChanged(string value) => OnPropertyChanged(nameof(HasStatusMessage));
+
     public McpViewModel(INexoraApiClient apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        Servers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoServers));
+        AdvertisedTools.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoAdvertisedTools));
+        VaultSecrets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoVaultSecrets));
+    }
+
+    [RelayCommand]
+    public async Task RefreshAllAsync()
+    {
+        await LoadServersAsync();
+        await LoadVaultSecretsAsync();
     }
 
     [RelayCommand]
@@ -141,7 +165,18 @@ public partial class McpViewModel : ObservableObject
 
     public void SelectServer(McpServerRecordDto? server)
     {
-        SelectedServer = server;
+        if (ReferenceEquals(SelectedServer, server))
+        {
+            SyncSelectedServerDetails(server);
+        }
+        else
+        {
+            SelectedServer = server;
+        }
+    }
+
+    private void SyncSelectedServerDetails(McpServerRecordDto? server)
+    {
         AdvertisedTools.Clear();
         PingLatencyText = string.Empty;
 
@@ -156,6 +191,9 @@ public partial class McpViewModel : ObservableObject
                 PingLatencyText = $"{server.PingLatencyMs.Value:F1} ms";
             }
         }
+        OnPropertyChanged(nameof(HasSelectedServer));
+        OnPropertyChanged(nameof(NoSelectedServer));
+        OnPropertyChanged(nameof(HasNoAdvertisedTools));
     }
 
     [RelayCommand]

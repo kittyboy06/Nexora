@@ -91,17 +91,19 @@ public class ThemeAndConverterTests
     }
 
     [Fact]
-    public void ToggleChatHistory_TogglesStateAndActivatesChatWhenOnAnotherView()
+    public void ToggleChatHistory_TogglesStateWithoutChangingActiveView()
     {
         _mainVm.ShowTasksView();
         _mainVm.IsChatHistoryOpen = false;
 
         _mainVm.ToggleChatHistory();
 
-        Assert.True(_mainVm.IsChatViewVisible);
+        Assert.True(_mainVm.IsTasksViewVisible);
+        Assert.False(_mainVm.IsChatViewVisible);
         Assert.True(_mainVm.IsChatHistoryOpen);
 
         _mainVm.ToggleChatHistory();
+        Assert.True(_mainVm.IsTasksViewVisible);
         Assert.False(_mainVm.IsChatHistoryOpen);
     }
 

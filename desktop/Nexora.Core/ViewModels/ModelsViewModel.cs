@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -12,10 +14,44 @@ namespace Nexora.Desktop.ViewModels;
 public partial class ModelsViewModel : ObservableObject
 {
     private readonly INexoraApiClient _apiClient;
+    private readonly HashSet<string> _promotedJobIds = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _pollCts;
 
     public ObservableCollection<LocalModelItemDto> LocalModels { get; } = new();
     public ObservableCollection<HuggingFaceFileEntryDto> HfFiles { get; } = new();
     public ObservableCollection<ModelDownloadJobDto> DownloadJobs { get; } = new();
+
+    public int ActiveDownloadsCount => DownloadJobs.Count(j => j.IsActive);
+    public bool HasActiveDownloads => ActiveDownloadsCount > 0;
+    public bool HasNoDownloadJobs => DownloadJobs.Count == 0;
+
+    public string ActiveDownloadBadgeText
+    {
+        get
+        {
+            var active = DownloadJobs.Where(j => j.IsActive).ToList();
+            if (active.Count == 0) return string.Empty;
+            if (active.Count == 1) return $"{active[0].ProgressPercent:0}%";
+            return $"{active.Count}";
+        }
+    }
+
+    public string DownloadStatusSummary
+    {
+        get
+        {
+            var active = DownloadJobs.Where(j => j.IsActive).ToList();
+            if (active.Count > 0)
+            {
+                var totalSpeed = active.Sum(j => Math.Max(0, j.SpeedBps));
+                var speedText = totalSpeed > 0 ? $" · {ByteFormat.FormatSize((long)totalSpeed)}/s" : string.Empty;
+                return $"{active.Count} active{speedText}";
+            }
+            return DownloadJobs.Count > 0
+                ? $"{DownloadJobs.Count} recent"
+                : "No downloads yet";
+        }
+    }
 
     [ObservableProperty]
     private string _modelsDir = "data/models";
@@ -217,7 +253,9 @@ public partial class ModelsViewModel : ObservableObject
             var rev = string.IsNullOrWhiteSpace(HfRevision) ? "main" : HfRevision.Trim();
             var job = await _apiClient.StartModelDownloadAsync(HfRepoId.Trim(), file.Filename, rev);
             DownloadJobs.Insert(0, job);
+            NotifyDownloadPropertiesChanged();
             StatusMessage = $"Started download '{file.Filename}' ({job.JobId}).";
+            StartDownloadPollingIfNeeded();
         }
         catch (Exception ex)
         {
@@ -231,17 +269,23 @@ public partial class ModelsViewModel : ObservableObject
         try
         {
             var jobs = await _apiClient.ListModelDownloadsAsync();
-            bool anyReady = false;
+            bool newlyReady = false;
             DownloadJobs.Clear();
             foreach (var j in jobs)
             {
                 DownloadJobs.Add(j);
-                if (string.Equals(j.Status, "ready", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(j.Status, "ready", StringComparison.OrdinalIgnoreCase)
+                    && _promotedJobIds.Add(j.JobId))
                 {
-                    anyReady = true;
+                    newlyReady = true;
                 }
             }
-            if (anyReady)
+            NotifyDownloadPropertiesChanged();
+            if (HasActiveDownloads)
+            {
+                StartDownloadPollingIfNeeded();
+            }
+            if (newlyReady)
             {
                 await LoadLocalModelsAsync();
                 InventoryChanged?.Invoke();
@@ -265,6 +309,51 @@ public partial class ModelsViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusMessage = $"Failed cancelling download: {ex.Message}";
+        }
+    }
+
+    private void NotifyDownloadPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(ActiveDownloadsCount));
+        OnPropertyChanged(nameof(HasActiveDownloads));
+        OnPropertyChanged(nameof(HasNoDownloadJobs));
+        OnPropertyChanged(nameof(ActiveDownloadBadgeText));
+        OnPropertyChanged(nameof(DownloadStatusSummary));
+    }
+
+    private void StartDownloadPollingIfNeeded()
+    {
+        if (!HasActiveDownloads || _pollCts is { IsCancellationRequested: false })
+        {
+            return;
+        }
+
+        _pollCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _pollCts = cts;
+        _ = PollDownloadsLoopAsync(cts);
+    }
+
+    private async Task PollDownloadsLoopAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            while (!cts.IsCancellationRequested && HasActiveDownloads)
+            {
+                await Task.Delay(600, cts.Token);
+                await RefreshDownloadsAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_pollCts, cts))
+            {
+                _pollCts = null;
+            }
+            cts.Dispose();
         }
     }
 }

@@ -230,4 +230,41 @@ public class SkillsViewModelTests
         Assert.Equal("# Hello World\nClean description.", vm.ReadmePreview);
         Assert.Contains("README loaded", vm.StatusMessage);
     }
+
+    [Fact]
+    public async Task FilterAndStatusCommands_FilterInstalledSkillsAndSummary()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        mockClient
+            .Setup(c => c.ListSkillsAsync(false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SkillSummaryDto>
+            {
+                new() { Id = "git-pro", Name = "Git Pro", Category = "git", IsEnabled = true, Version = "1.0.0" },
+                new() { Id = "docker-ops", Name = "Docker Ops", Category = "devops", IsEnabled = false, Version = "1.2.0" },
+            });
+
+        var vm = new SkillsViewModel(mockClient.Object);
+        await vm.LoadInstalledSkillsCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, vm.FilteredInstalledSkills.Count);
+        Assert.Equal("2 installed · 1 active", vm.InstalledSummaryLabel);
+
+        vm.SetStatusFilter("active");
+        Assert.Single(vm.FilteredInstalledSkills);
+        Assert.Equal("git-pro", vm.FilteredInstalledSkills[0].Id);
+
+        vm.SetStatusFilter("disabled");
+        Assert.Single(vm.FilteredInstalledSkills);
+        Assert.Equal("docker-ops", vm.FilteredInstalledSkills[0].Id);
+
+        vm.SetStatusFilter("all");
+        vm.InstalledSearchQuery = "docker";
+        Assert.Single(vm.FilteredInstalledSkills);
+        Assert.Equal("docker-ops", vm.FilteredInstalledSkills[0].Id);
+
+        vm.InspectedBundle = new SkillBundleDto { Manifest = new SkillManifestDto { Id = "docker-ops" } };
+        Assert.True(vm.IsInspectorOpen);
+        vm.CloseInspector();
+        Assert.False(vm.IsInspectorOpen);
+    }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -28,7 +29,35 @@ public partial class SkillsViewModel : ObservableObject
     private SkillSummaryDto? _selectedSkill;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInspectorOpen))]
     private SkillBundleDto? _inspectedBundle;
+
+    public bool IsInspectorOpen => InspectedBundle != null;
+
+    [ObservableProperty]
+    private bool _isImportBarVisible;
+
+    [ObservableProperty]
+    private string _installedSearchQuery = string.Empty;
+
+    partial void OnInstalledSearchQueryChanged(string value) => SyncFilteredInstalledSkills();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFilterAll))]
+    [NotifyPropertyChangedFor(nameof(IsFilterActive))]
+    [NotifyPropertyChangedFor(nameof(IsFilterDisabled))]
+    private string _installedStatusFilter = "all";
+
+    partial void OnInstalledStatusFilterChanged(string value) => SyncFilteredInstalledSkills();
+
+    public bool IsFilterAll => InstalledStatusFilter == "all";
+    public bool IsFilterActive => InstalledStatusFilter == "active";
+    public bool IsFilterDisabled => InstalledStatusFilter == "disabled";
+
+    public int InstalledTotalCount => InstalledSkills.Count;
+    public int InstalledActiveCount => InstalledSkills.Count(s => s.IsEnabled);
+    public int InstalledDisabledCount => InstalledSkills.Count(s => !s.IsEnabled);
+    public string InstalledSummaryLabel => $"{InstalledTotalCount} installed · {InstalledActiveCount} active";
 
     [ObservableProperty]
     private SkillDiscoveryCandidateDto? _selectedCandidate;
@@ -55,11 +84,66 @@ public partial class SkillsViewModel : ObservableObject
     private bool _enableOnImport;
 
     public ObservableCollection<SkillSummaryDto> InstalledSkills { get; } = new();
+    public ObservableCollection<SkillSummaryDto> FilteredInstalledSkills { get; } = new();
     public ObservableCollection<SkillDiscoveryCandidateDto> DiscoveryCandidates { get; } = new();
 
     public SkillsViewModel(INexoraApiClient apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        InstalledSkills.CollectionChanged += (_, _) => SyncFilteredInstalledSkills();
+    }
+
+    [RelayCommand]
+    public void SetStatusFilter(string? filter)
+    {
+        InstalledStatusFilter = filter?.ToLowerInvariant() switch
+        {
+            "active" => "active",
+            "disabled" => "disabled",
+            _ => "all"
+        };
+    }
+
+    [RelayCommand]
+    public void ToggleImportBar()
+    {
+        IsImportBarVisible = !IsImportBarVisible;
+    }
+
+    [RelayCommand]
+    public void CloseInspector()
+    {
+        InspectedBundle = null;
+        SelectedSkill = null;
+    }
+
+    private void SyncFilteredInstalledSkills()
+    {
+        var query = InstalledSearchQuery?.Trim() ?? string.Empty;
+        FilteredInstalledSkills.Clear();
+
+        foreach (var s in InstalledSkills)
+        {
+            if (InstalledStatusFilter == "active" && !s.IsEnabled) continue;
+            if (InstalledStatusFilter == "disabled" && s.IsEnabled) continue;
+
+            if (!string.IsNullOrEmpty(query)
+                && !s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !s.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !s.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !s.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !s.Author.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            FilteredInstalledSkills.Add(s);
+        }
+
+        OnPropertyChanged(nameof(InstalledTotalCount));
+        OnPropertyChanged(nameof(InstalledActiveCount));
+        OnPropertyChanged(nameof(InstalledDisabledCount));
+        OnPropertyChanged(nameof(InstalledSummaryLabel));
     }
 
     [RelayCommand]

@@ -125,6 +125,7 @@ class ModelDownloadJob(BaseModel):
     bytes_downloaded: int = 0
     total_bytes: int | None = None
     progress_percent: float = 0.0
+    speed_bps: float = 0.0
     error_message: str | None = None
     model_name: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -11,7 +12,9 @@ using Microsoft.UI.Xaml.Media;
 using Nexora.Desktop.Models;
 using Nexora.Desktop.ViewModels;
 using Windows.Graphics;
+using Windows.Storage.Pickers;
 using Windows.System;
+using WinRT.Interop;
 
 namespace Nexora.Desktop;
 
@@ -50,7 +53,7 @@ public sealed partial class MainWindow : Window
         ViewModel.Chat.Turns.CollectionChanged += OnChatTurnsChanged;
         ViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(MainViewModel.IsChatHistoryOpen))
+            if (args.PropertyName == nameof(MainViewModel.IsChatHistoryVisible))
             {
                 UpdateHistoryOverlayBackdrop();
             }
@@ -145,6 +148,47 @@ public sealed partial class MainWindow : Window
         App.ShowCompanionWindow();
     }
 
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.ComputerFolder
+        };
+        picker.FileTypeFilter.Add("*");
+        var hwnd = WindowNative.GetWindowHandle(this);
+        InitializeWithWindow.Initialize(picker, hwnd);
+        var folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    private async void BrowseModelsDir_Click(object sender, RoutedEventArgs e)
+    {
+        var path = await PickFolderAsync();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            ViewModel.Models.ModelsDir = path;
+            await ViewModel.Models.ApplyModelsDirectoryCommand.ExecuteAsync(null);
+        }
+    }
+
+    private async void BrowseSkillFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var path = await PickFolderAsync();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            ViewModel.Skills.ImportFolderPath = path;
+        }
+    }
+
+    private async void BrowseMcpWorkingDir_Click(object sender, RoutedEventArgs e)
+    {
+        var path = await PickFolderAsync();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            ViewModel.Mcp.NewServerWorkingDir = path;
+        }
+    }
+
     private void HistoryOverlayBackdrop_Tapped(object sender, TappedRoutedEventArgs e)
     {
         ViewModel.IsChatHistoryOpen = false;
@@ -153,13 +197,17 @@ public sealed partial class MainWindow : Window
     private void UpdateHistoryOverlayBackdrop()
     {
         if (ChatHistoryOverlayBackdrop == null) return;
-        ChatHistoryOverlayBackdrop.Visibility = (_lastIsCompact == true && ViewModel.IsChatHistoryOpen)
+        ChatHistoryOverlayBackdrop.Visibility = (_lastIsCompact == true && ViewModel.IsChatHistoryVisible)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
 
     private void HistoryItem_Click(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.IsChatViewVisible)
+        {
+            ViewModel.ShowChatView();
+        }
         if (_lastIsCompact == true)
         {
             ViewModel.IsChatHistoryOpen = false;
@@ -199,25 +247,25 @@ public sealed partial class MainWindow : Window
             ViewModel.IsChatHistoryOpen = false;
         }
 
-        if (ChatLayoutGrid != null && ChatHistoryPanel != null && ChatMainArea != null)
+        if (WorkspaceBodyGrid != null && ChatHistoryPanel != null && WorkspaceHostGrid != null)
         {
             if (isCompact)
             {
-                ChatLayoutGrid.ColumnDefinitions[0].Width = new GridLength(0, GridUnitType.Pixel);
-                Grid.SetColumn(ChatHistoryPanel, 1);
+                WorkspaceBodyGrid.ColumnDefinitions[1].Width = new GridLength(0, GridUnitType.Pixel);
+                Grid.SetColumn(ChatHistoryPanel, 2);
                 ChatHistoryPanel.HorizontalAlignment = HorizontalAlignment.Left;
                 ChatHistoryPanel.Width = 270;
                 Canvas.SetZIndex(ChatHistoryPanel, 20);
                 if (ChatHistoryOverlayBackdrop != null)
                 {
-                    Grid.SetColumn(ChatHistoryOverlayBackdrop, 1);
+                    Grid.SetColumn(ChatHistoryOverlayBackdrop, 2);
                     Canvas.SetZIndex(ChatHistoryOverlayBackdrop, 15);
                 }
             }
             else
             {
-                ChatLayoutGrid.ColumnDefinitions[0].Width = GridLength.Auto;
-                Grid.SetColumn(ChatHistoryPanel, 0);
+                WorkspaceBodyGrid.ColumnDefinitions[1].Width = GridLength.Auto;
+                Grid.SetColumn(ChatHistoryPanel, 1);
                 ChatHistoryPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
                 ChatHistoryPanel.Width = 264;
                 Canvas.SetZIndex(ChatHistoryPanel, 0);

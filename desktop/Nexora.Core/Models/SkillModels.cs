@@ -121,6 +121,15 @@ public class SkillSummaryDto
 
     [JsonPropertyName("installed_at")]
     public string InstalledAt { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string ToggleActionLabel => IsEnabled ? "Disable" : "Enable";
+
+    [JsonIgnore]
+    public string VersionLabel => string.IsNullOrWhiteSpace(Version) ? string.Empty : $"v{Version}";
+
+    [JsonIgnore]
+    public string CategoryLabel => string.IsNullOrWhiteSpace(Category) ? "general" : Category;
 }
 
 public class InstallSkillRequestDto

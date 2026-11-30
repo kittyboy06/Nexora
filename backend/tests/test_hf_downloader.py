@@ -133,3 +133,86 @@ async def test_hf_download_rejects_sha256_mismatch(tmp_path: Path):
     assert "SHA-256 verification failed" in (final_job.error_message or "")
     assert not (models_dir / "Qwen--Bad-GGUF" / "bad-q4_k_m.gguf").exists()
     assert not (quarantine_dir / "models" / job.job_id).exists()
+
+
+def test_parallel_http_range_download_reassembles_bytes_and_reports_progress(tmp_path: Path):
+    import http.server
+    import threading
+    from backend.app.services.hf_downloader import _try_parallel_http_download
+
+    payload = b"GGUF" + bytes((i % 251 for i in range(128 * 1024)))
+    range_requests = []
+
+    class RangeHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+
+        def do_GET(self):
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                range_requests.append(rng)
+                s_str, e_str = rng[len("bytes="):].split("-")
+                s, e = int(s_str), int(e_str)
+                part = payload[s : e + 1]
+                self.send_response(206)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(part)))
+                self.send_header("Content-Range", f"bytes {s}-{e}/{len(payload)}")
+                self.end_headers()
+                self.wfile.write(part)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    seen_progress: list[tuple[int, int | None]] = []
+    dest = tmp_path / "parallel.gguf"
+    try:
+        out = _try_parallel_http_download(
+            url=f"http://127.0.0.1:{port}/model.gguf",
+            dest_path=dest,
+            headers={},
+            on_progress=lambda b, t: seen_progress.append((b, t)),
+            cancel_event=threading.Event(),
+            expected_size=len(payload),
+            max_workers=4,
+            chunk_size=32 * 1024,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert out == dest
+    assert dest.read_bytes() == payload
+    assert len(range_requests) == 5
+    assert seen_progress
+    assert seen_progress[-1] == (len(payload), len(payload))
+
+
+def test_progress_tqdm_deduplicates_transfer_and_disk_bytes():
+    import threading
+    from backend.app.services.hf_downloader import _make_progress_tqdm_class
+
+    recorded: list[tuple[int, int | None]] = []
+    tqdm_cls = _make_progress_tqdm_class(
+        on_progress=lambda b, t: recorded.append((b, t)),
+        cancel_event=threading.Event(),
+    )
+    bar = tqdm_cls(total=1000, initial=0)
+    bar.update_transfer(400)
+    bar.update(250)
+    assert recorded[-1] == (400, 1000)
+    bar.update(750)
+    assert recorded[-1] == (1000, 1000)

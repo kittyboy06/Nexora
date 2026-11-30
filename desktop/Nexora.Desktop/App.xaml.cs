@@ -19,6 +19,17 @@ public partial class App : Application
     public App()
     {
         this.InitializeComponent();
+        this.UnhandledException += (sender, args) =>
+        {
+            var msg = $"[{DateTimeOffset.Now:O}] UnhandledException: {args.Message}\n{args.Exception}\n";
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "nexora_unhandled.log"), msg);
+            }
+            catch
+            {
+            }
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

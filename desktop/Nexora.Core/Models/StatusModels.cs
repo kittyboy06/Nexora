@@ -116,7 +116,10 @@ public record HuggingFaceFileEntryDto(
     [property: JsonPropertyName("sha256")] string? Sha256 = null,
     [property: JsonPropertyName("quantization")] string? Quantization = null,
     [property: JsonPropertyName("shard_files")] List<string>? ShardFiles = null
-);
+)
+{
+    public string SizeDisplay => ByteFormat.FormatSize(SizeBytes);
+}
 
 public record HuggingFaceRepoFilesResponseDto(
     [property: JsonPropertyName("repo_id")] string RepoId,
@@ -140,8 +143,74 @@ public record ModelDownloadJobDto(
     [property: JsonPropertyName("total_bytes")] long? TotalBytes = null,
     [property: JsonPropertyName("progress_percent")] double ProgressPercent = 0.0,
     [property: JsonPropertyName("error_message")] string? ErrorMessage = null,
-    [property: JsonPropertyName("model_name")] string? ModelName = null
-);
+    [property: JsonPropertyName("model_name")] string? ModelName = null,
+    [property: JsonPropertyName("speed_bps")] double SpeedBps = 0.0
+)
+{
+    public bool IsActive =>
+        string.Equals(Status, "queued", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "downloading", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "verifying", StringComparison.OrdinalIgnoreCase);
+
+    public bool CanCancel => IsActive;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public string ProgressDisplay => $"{ProgressPercent:0.#}%";
+
+    public string SpeedDisplay => SpeedBps > 0 && string.Equals(Status, "downloading", StringComparison.OrdinalIgnoreCase)
+        ? $"{ByteFormat.FormatSize((long)SpeedBps)}/s"
+        : string.Empty;
+
+    public string SizeProgressDisplay => TotalBytes is > 0
+        ? $"{ByteFormat.FormatSize(BytesDownloaded)} / {ByteFormat.FormatSize(TotalBytes.Value)}"
+        : (BytesDownloaded > 0 ? ByteFormat.FormatSize(BytesDownloaded) : string.Empty);
+
+    public string StatusSummaryDisplay
+    {
+        get
+        {
+            var statusLabel = Status?.ToLowerInvariant() switch
+            {
+                "queued" => "Queued",
+                "downloading" => "Downloading",
+                "verifying" => "Verifying SHA-256",
+                "ready" => "Ready",
+                "cancelled" => "Cancelled",
+                "failed" => "Failed",
+                _ => Status ?? string.Empty
+            };
+
+            var parts = new List<string> { statusLabel };
+            if (!string.IsNullOrEmpty(SizeProgressDisplay))
+            {
+                parts.Add(SizeProgressDisplay);
+            }
+            if (!string.IsNullOrEmpty(SpeedDisplay))
+            {
+                parts.Add(SpeedDisplay);
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+}
+
+internal static class ByteFormat
+{
+    internal static string FormatSize(long? bytes)
+    {
+        if (bytes is null or < 0) return string.Empty;
+        double value = bytes.Value;
+        string[] units = { "B", "KB", "MB", "GB", "TB" };
+        int idx = 0;
+        while (value >= 1024 && idx < units.Length - 1)
+        {
+            value /= 1024;
+            idx++;
+        }
+        return idx == 0 ? $"{value:0} {units[idx]}" : $"{value:0.##} {units[idx]}";
+    }
+}
 
 public enum AppThemeMode
 {

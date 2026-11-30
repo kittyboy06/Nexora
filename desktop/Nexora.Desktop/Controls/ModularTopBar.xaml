@@ -8,7 +8,7 @@
             BorderBrush="{ThemeResource BorderBrush}"
             BorderThickness="0,0,0,2"
             Height="48">
-        <Grid ColumnSpacing="8">
+        <Grid x:Name="TopBarRootGrid" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -42,16 +42,7 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,4,0">
                 <Border Width="2" Height="20" Background="{ThemeResource BorderSubtleBrush}" Margin="0,0,4,0" />
 
-                <Button Command="{Binding ToggleChatHistoryCommand}"
-                        Style="{StaticResource NeoBrutalButtonStyle}"
-                        Width="32" Height="32"
-                        Padding="0"
-                        ToolTipService.ToolTip="Toggle chat history"
-                        AutomationProperties.Name="Toggle chat history">
-                    <FontIcon Glyph="&#xE700;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
-                </Button>
-
-                <Button Command="{Binding Chat.NewConversationCommand}"
+                <Button Command="{Binding NewChatCommand}"
                         Style="{StaticResource NeoBrutalHighlightButtonStyle}"
                         Height="32"
                         Padding="12,0"
@@ -65,6 +56,16 @@
                                    FontSize="12"
                                    Foreground="{ThemeResource InkBlackBrush}" />
                     </StackPanel>
+                </Button>
+
+                <Button Command="{Binding ToggleChatHistoryCommand}"
+                        Style="{StaticResource NeoBrutalButtonStyle}"
+                        Width="32" Height="32"
+                        Padding="0"
+                        Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                        ToolTipService.ToolTip="Toggle chat history"
+                        AutomationProperties.Name="Toggle chat history">
+                    <FontIcon Glyph="&#xE8A0;" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
                 </Button>
             </StackPanel>
 
@@ -84,7 +85,7 @@
                            Foreground="{ThemeResource TextPrimaryBrush}" />
             </Grid>
 
-            <!-- Right Utility Controls (Model Status + Theme Toggle) -->
+            <!-- Right Utility Controls (Model Status + Downloads + Theme Toggle) -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="4,0">
                 <Button Command="{Binding ShowModelsViewCommand}"
                         Style="{StaticResource NeoBrutalButtonStyle}"
@@ -105,6 +106,183 @@
                                    MaxWidth="192"
                                    Foreground="{ThemeResource TextPrimaryBrush}" />
                     </StackPanel>
+                </Button>
+
+                <Button Style="{StaticResource NeoBrutalButtonStyle}"
+                        Height="32"
+                        MinWidth="32"
+                        Padding="8,0"
+                        ToolTipService.ToolTip="Downloads"
+                        AutomationProperties.Name="Downloads">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE896;" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <Ellipse Width="7" Height="7"
+                                 Fill="{ThemeResource AccentBlueBrush}"
+                                 Visibility="{Binding Models.HasActiveDownloads, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <TextBlock Text="{Binding Models.ActiveDownloadBadgeText}"
+                                   FontFamily="{StaticResource FontFamilyCode}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AccentBlueBrush}"
+                                   Visibility="{Binding Models.HasActiveDownloads, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <Flyout x:Name="DownloadsFlyout"
+                                Placement="BottomEdgeAlignedRight"
+                                Opening="DownloadsFlyout_Opening">
+                            <Flyout.FlyoutPresenterStyle>
+                                <Style TargetType="FlyoutPresenter">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MaxWidth" Value="400" />
+                                </Style>
+                            </Flyout.FlyoutPresenterStyle>
+                            <Border Width="376"
+                                    MaxHeight="420"
+                                    Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="10"
+                                    Padding="12">
+                                <Grid RowSpacing="10">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <Grid Grid.Row="0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Downloads"
+                                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                                       FontWeight="Bold"
+                                                       FontSize="14"
+                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding Models.DownloadStatusSummary}"
+                                                       FontFamily="{StaticResource FontFamilyCode}"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource TextSecondaryBrush}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Command="{Binding Models.RefreshDownloadsCommand}"
+                                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                                Width="30" Height="30"
+                                                Padding="0"
+                                                ToolTipService.ToolTip="Refresh downloads"
+                                                AutomationProperties.Name="Refresh downloads">
+                                            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Grid.Column="2"
+                                                Content="Models"
+                                                Click="OpenModelsFromFlyout_Click"
+                                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                                Height="30"
+                                                Padding="10,0"
+                                                FontSize="11" />
+                                    </Grid>
+
+                                    <Border Grid.Row="1"
+                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                            BorderThickness="2"
+                                            CornerRadius="8"
+                                            Padding="16"
+                                            Visibility="{Binding Models.HasNoDownloadJobs, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="No downloads yet"
+                                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
+                                            <TextBlock Text="Pick a GGUF file in Models to download at maximum speed."
+                                                       FontSize="11"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource TextSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <ListView Grid.Row="1"
+                                              MaxHeight="320"
+                                              SelectionMode="None"
+                                              ItemsSource="{Binding Models.DownloadJobs}"
+                                              Visibility="{Binding Models.HasNoDownloadJobs, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem">
+                                                <Setter Property="Padding" Value="0" />
+                                                <Setter Property="Margin" Value="0,0,0,8" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                        BorderThickness="2"
+                                                        CornerRadius="8"
+                                                        Padding="10">
+                                                    <StackPanel Spacing="6">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding Filename}"
+                                                                       FontFamily="{StaticResource FontFamilyCode}"
+                                                                       FontWeight="SemiBold"
+                                                                       FontSize="11"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding ProgressDisplay}"
+                                                                       FontFamily="{StaticResource FontFamilyCode}"
+                                                                       FontWeight="SemiBold"
+                                                                       FontSize="11"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="{ThemeResource AccentBlueBrush}" />
+                                                            <Button Grid.Column="2"
+                                                                    Style="{StaticResource NeoBrutalButtonStyle}"
+                                                                    Click="CancelDownloadFromFlyout_Click"
+                                                                    Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Width="24" Height="24"
+                                                                    Padding="0"
+                                                                    ToolTipService.ToolTip="Cancel download">
+                                                                <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                            </Button>
+                                                        </Grid>
+                                                        <ProgressBar Minimum="0"
+                                                                     Maximum="100"
+                                                                     Value="{Binding ProgressPercent}"
+                                                                     Height="6"
+                                                                     CornerRadius="3"
+                                                                     Foreground="{ThemeResource AccentBlueBrush}"
+                                                                     Background="{ThemeResource BorderSubtleBrush}" />
+                                                        <TextBlock Text="{Binding StatusSummaryDisplay}"
+                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   FontSize="10"
+                                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding ErrorMessage}"
+                                                                   FontSize="10"
+                                                                   Foreground="{ThemeResource StatusDangerBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Grid>
+                            </Border>
+                        </Flyout>
+                    </Button.Flyout>
                 </Button>
 
                 <Button Command="{Binding ToggleLightDarkThemeCommand}"

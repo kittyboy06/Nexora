@@ -42,6 +42,7 @@ public partial class MainViewModel : ObservableObject
         get
         {
             if (IsTasksViewVisible) return "Tasks";
+            if (IsMcpViewVisible) return "MCP";
             if (IsGeneratedToolsViewVisible) return "Tools";
             if (IsSkillsViewVisible) return "Skills";
             if (IsModelsViewVisible) return "Models";
@@ -53,10 +54,14 @@ public partial class MainViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsChatHistoryVisible))]
     private bool _isChatViewVisible = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsChatHistoryVisible))]
     private bool _isChatHistoryOpen = true;
+
+    public bool IsChatHistoryVisible => IsChatViewVisible && IsChatHistoryOpen;
 
     [ObservableProperty]
     private bool _isModelsViewVisible;
@@ -83,6 +88,15 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isMcpViewVisible;
+
+    [ObservableProperty]
+    private bool _isMcpServersTab = true;
+
+    [ObservableProperty]
+    private bool _isMcpAddTab;
+
+    [ObservableProperty]
+    private bool _isMcpVaultTab;
 
     [ObservableProperty]
     private bool _isGeneratedToolsViewVisible;
@@ -238,6 +252,7 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnIsChatViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
     partial void OnIsTasksViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsMcpViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
     partial void OnIsGeneratedToolsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
     partial void OnIsSkillsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
     partial void OnIsModelsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
@@ -246,13 +261,14 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void ToggleChatHistory()
     {
-        if (!IsChatViewVisible)
-        {
-            ShowChatView();
-            IsChatHistoryOpen = true;
-            return;
-        }
         IsChatHistoryOpen = !IsChatHistoryOpen;
+    }
+
+    [RelayCommand]
+    public async Task NewChatAsync()
+    {
+        ShowChatView();
+        await Chat.NewConversationAsync();
     }
 
     [RelayCommand]
@@ -260,6 +276,30 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsSettingsViewVisible = true;
+    }
+
+    [RelayCommand]
+    public void ShowMcpServersTab()
+    {
+        IsMcpServersTab = true;
+        IsMcpAddTab = false;
+        IsMcpVaultTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowMcpAddTab()
+    {
+        IsMcpServersTab = false;
+        IsMcpAddTab = true;
+        IsMcpVaultTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowMcpVaultTab()
+    {
+        IsMcpServersTab = false;
+        IsMcpAddTab = false;
+        IsMcpVaultTab = true;
     }
 
     [RelayCommand]
@@ -377,6 +417,7 @@ public partial class MainViewModel : ObservableObject
                 StatusMessage = "Backend connected. Scanning local GGUF models...";
                 await RefreshStatusAsync();
                 await Models.LoadLocalModelsAsync();
+                await Models.RefreshDownloadsAsync();
                 await Chat.LoadConversationsAsync();
                 await Composer.LoadProfilesAsync();
                 await LoadRecentTasksAsync();
