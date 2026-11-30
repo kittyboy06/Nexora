@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- Hard shadow block -->
+  <rect x="18" y="18" width="80" height="80" fill="#000000" />
+  <!-- Yellow base square offset -->
+  <rect x="14" y="14" width="76" height="76" fill="#FACC15" stroke="#000000" stroke-width="4" />
+  <!-- Interlocking cobalt blue polygon fold -->
+  <polygon points="36,14 90,14 90,68 64,90 36,90" fill="#3B82F6" stroke="#000000" stroke-width="4" />
+  <!-- Inner geometric ink core cutout fold -->
+  <polygon points="46,32 76,32 76,62 58,80 46,80" fill="#000000" />
+  <!-- High contrast accent tab -->
+  <rect x="52" y="40" width="16" height="16" fill="#FFFFFF" stroke="#000000" stroke-width="3" />
+</svg>

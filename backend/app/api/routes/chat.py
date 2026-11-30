@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
-from backend.app.api.dependencies import get_inference_guard, get_local_model_service
+from backend.app.api.dependencies import get_inference_guard, get_model_router_service
 from backend.app.core.guard import InferenceGuard
 from backend.app.models.chat import ChatRequest, ChatResponse
-from backend.app.services.local_model_service import LocalModelService
+from backend.app.services.model_router_service import ModelRouterService
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
 @router.post("", response_model=ChatResponse, summary="Execute chat generation")
 async def chat(
     request: ChatRequest,
-    service: LocalModelService = Depends(get_local_model_service),
+    service: ModelRouterService = Depends(get_model_router_service),
     guard: InferenceGuard = Depends(get_inference_guard),
 ) -> ChatResponse:
     """

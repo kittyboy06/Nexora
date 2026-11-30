@@ -37,7 +37,16 @@ public partial class App : Application
 
         taskDetail.ApprovalRequested += approval => approvalDialog.SetApproval(approval);
 
-        var mainViewModel = new MainViewModel(apiClient, _supervisor, composer, taskDetail, approvalDialog, chat, skills, mcp);
+        var mainViewModel = new MainViewModel(
+            apiClient,
+            _supervisor,
+            composer,
+            taskDetail,
+            approvalDialog,
+            chat,
+            skills,
+            mcp,
+            preferences: new FileUiPreferencesService());
         MainViewModelInstance = mainViewModel;
 
         var window = new MainWindow(mainViewModel);

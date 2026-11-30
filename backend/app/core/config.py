@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     MODEL_ROUTER_CONFIDENCE_THRESHOLD: float = Field(default=0.65, ge=0.0, le=1.0)
     MODEL_PROFILES_FILE: str = "data/model_profiles.json"
 
+    # Optional AirLLM Layer-Wise Inference Configuration
+    AIRLLM_MODELS_FILE: str = "data/airllm_models.json"
+    AIRLLM_INFERENCE_TIMEOUT_SECONDS: float = 600.0
+    AIRLLM_MAX_SEQ_LEN: int = 2048
+    AIRLLM_MAX_NEW_TOKENS: int = 512
+
     # GPU & Concurrency Protection
     INFERENCE_CONCURRENCY_LIMIT: int = 1
     INFERENCE_SEMAPHORE_TIMEOUT_SECONDS: float = 5.0
@@ -252,6 +258,17 @@ class Settings(BaseSettings):
     def get_local_model_settings_file(self) -> Path:
         """Resolve path for persisted local model directory / active model overrides."""
         return self.get_quarantine_data_dir().parent / "local_model_settings.json"
+
+    def get_airllm_models_file(self) -> Path:
+        """Resolve path for registered AirLLM Hugging Face models."""
+        p = Path(self.AIRLLM_MODELS_FILE)
+        if p.is_absolute():
+            return p.resolve()
+        if Path.cwd().name == "backend":
+            candidate = Path.cwd().parent / p
+        else:
+            candidate = Path.cwd() / p
+        return candidate.resolve()
 
     def get_model_profiles_file(self) -> Path:
         """Resolve the editable specialist profile catalogue path."""

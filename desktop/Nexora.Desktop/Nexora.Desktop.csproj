@@ -29,6 +29,12 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="Assets\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <ItemGroup Condition="Exists('Resources\nexora-server.exe')">
     <EmbeddedResource Include="Resources\nexora-server.exe">
       <LogicalName>nexora-server.exe</LogicalName>

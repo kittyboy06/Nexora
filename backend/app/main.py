@@ -13,9 +13,11 @@ from backend.app.api.routes.conversation import router as conversation_router
 from backend.app.api.routes.health import router as health_router
 from backend.app.api.routes.models import router as models_router
 from backend.app.conversation.intent_classifier import IntentClassifier
+from backend.app.services.airllm_service import AirLLMService
 from backend.app.services.conversation_service import ConversationService
 from backend.app.services.hf_downloader import HuggingFaceDownloader
 from backend.app.services.local_model_service import LocalModelService
+from backend.app.services.model_router_service import ModelRouterService
 from backend.app.skills.router import router as skills_router
 from backend.app.skills.manager import SkillManager
 from backend.app.skills.discovery import GitHubDiscoveryService
@@ -168,12 +170,27 @@ async def lifespan(app: FastAPI):
     register_skill_tools(tool_registry, skill_manager)
 
     local_model_service = LocalModelService(settings=settings)
+    airllm_service = AirLLMService(
+        settings=settings,
+        token_provider=lambda: (
+            app.state.mcp_vault.get_secret("hf_token")
+            if getattr(app.state, "mcp_vault", None) is not None
+            else None
+        ),
+    )
+    model_router_service = ModelRouterService(
+        settings=settings,
+        local_service=local_model_service,
+        airllm_service=airllm_service,
+    )
     app.state.local_model_service = local_model_service
+    app.state.airllm_service = airllm_service
+    app.state.model_router_service = model_router_service
     plan_validator = PlanValidator(registry=tool_registry, settings=settings)
     model_profile_registry = ModelProfileRegistry(settings)
     app.state.model_profile_registry = model_profile_registry
     planner = Planner(
-        model_service=local_model_service,
+        model_service=model_router_service,
         validator=plan_validator,
         registry=tool_registry,
         settings=settings,
@@ -191,7 +208,7 @@ async def lifespan(app: FastAPI):
         settings=settings,
     )
     evaluator = ResultEvaluator(
-        model_service=local_model_service,
+        model_service=model_router_service,
         registry=tool_registry,
         guard=guard,
     )
@@ -303,10 +320,10 @@ async def lifespan(app: FastAPI):
     skill_importer = SkillImporterService(manager=skill_manager)
     mcp_onboarding = McpOnboardingService(registry=mcp_registry, vault=mcp_vault)
 
-    intent_classifier = IntentClassifier(model_service=local_model_service, guard=guard)
+    intent_classifier = IntentClassifier(model_service=model_router_service, guard=guard)
     conversation_service = ConversationService(
         settings=settings,
-        model_service=local_model_service,
+        model_service=model_router_service,
         guard=guard,
         intent_classifier=intent_classifier,
         task_manager=task_manager,
@@ -328,6 +345,7 @@ async def lifespan(app: FastAPI):
     await mcp_session_pool.disconnect_all()
     await scheduler_service.stop()
     await local_model_service.unload_model()
+    await airllm_service.unload_model()
     logger.info("Application shutdown complete.")
 
 

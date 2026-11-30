@@ -1,0 +1,121 @@
+<UserControl
+    x:Class="Nexora.Desktop.Controls.ModularTopBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Nexora.Desktop.Controls">
+
+    <Border Background="{ThemeResource RailBrush}"
+            BorderBrush="{ThemeResource BorderBrush}"
+            BorderThickness="0,0,0,2"
+            Height="48">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="CaptionButtonsSpacerColumn" Width="140" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Brand Zone (Left, aligns over rail) -->
+            <Button Grid.Column="0"
+                    Command="{Binding ShowChatViewCommand}"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Padding="12,0"
+                    Height="46"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="NEXORA Home"
+                    AutomationProperties.Name="NEXORA Home">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <controls:NexoraLogo Width="24" Height="24" />
+                    <TextBlock Text="NEXORA"
+                               FontFamily="{StaticResource FontFamilyDisplay}"
+                               FontWeight="Bold"
+                               FontSize="14"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextPrimaryBrush}" />
+                </StackPanel>
+            </Button>
+
+            <!-- Quick Workspace Actions -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,4,0">
+                <Border Width="2" Height="20" Background="{ThemeResource BorderSubtleBrush}" Margin="0,0,4,0" />
+
+                <Button Command="{Binding ToggleChatHistoryCommand}"
+                        Style="{StaticResource NeoBrutalButtonStyle}"
+                        Width="32" Height="32"
+                        Padding="0"
+                        ToolTipService.ToolTip="Toggle chat history"
+                        AutomationProperties.Name="Toggle chat history">
+                    <FontIcon Glyph="&#xE700;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                </Button>
+
+                <Button Command="{Binding Chat.NewConversationCommand}"
+                        Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                        Height="32"
+                        Padding="12,0"
+                        ToolTipService.ToolTip="New chat"
+                        AutomationProperties.Name="New chat">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE710;" FontSize="12" Foreground="{ThemeResource InkBlackBrush}" />
+                        <TextBlock Text="New"
+                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                   FontWeight="SemiBold"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource InkBlackBrush}" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- Drag Region + Active Context Title -->
+            <Grid x:Name="TitleBarDragRegion"
+                  Grid.Column="2"
+                  Background="Transparent"
+                  VerticalAlignment="Stretch"
+                  Padding="8,0">
+                <TextBlock Text="{Binding CurrentHeaderTitle}"
+                           FontFamily="{StaticResource FontFamilyDisplay}"
+                           FontWeight="SemiBold"
+                           FontSize="13"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           Foreground="{ThemeResource TextPrimaryBrush}" />
+            </Grid>
+
+            <!-- Right Utility Controls (Model Status + Theme Toggle) -->
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="4,0">
+                <Button Command="{Binding ShowModelsViewCommand}"
+                        Style="{StaticResource NeoBrutalButtonStyle}"
+                        Height="32"
+                        Padding="12,0"
+                        MaxWidth="240"
+                        ToolTipService.ToolTip="Open models"
+                        AutomationProperties.Name="Open models">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Ellipse Width="8" Height="8"
+                                 Fill="{Binding StatusBadgeState, Converter={StaticResource StatusToBrushConverter}}" />
+                        <TextBlock Text="{Binding HeaderModelStatus}"
+                                   FontFamily="{StaticResource FontFamilyCode}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"
+                                   MaxWidth="192"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                    </StackPanel>
+                </Button>
+
+                <Button Command="{Binding ToggleLightDarkThemeCommand}"
+                        Style="{StaticResource NeoBrutalButtonStyle}"
+                        Width="32" Height="32"
+                        Padding="0"
+                        ToolTipService.ToolTip="Switch light or dark theme"
+                        AutomationProperties.Name="Switch theme">
+                    <FontIcon Glyph="&#xE793;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

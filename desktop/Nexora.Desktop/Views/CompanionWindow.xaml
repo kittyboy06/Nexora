@@ -4,14 +4,11 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:Nexora.Desktop.Controls"
     Title="NEXORA Companion"
     mc:Ignorable="d">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
-
-    <Grid Padding="16" Background="Transparent">
+    <Grid Padding="16" Background="{ThemeResource CanvasBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -25,22 +22,24 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Border Background="{ThemeResource AccentFillColorDefaultBrush}"
-                        CornerRadius="6"
-                        Width="24" Height="24">
-                    <FontIcon Glyph="&#xE7E8;" Foreground="White" FontSize="12" />
-                </Border>
-                <TextBlock Text="NEXORA Companion" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" />
-                <Ellipse Width="7" Height="7" Margin="4,0,0,0"
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <controls:NexoraLogo Width="28" Height="28" />
+                <TextBlock Text="NEXORA"
+                           FontFamily="{StaticResource FontFamilyDisplay}"
+                           FontWeight="Bold"
+                           FontSize="15"
+                           Foreground="{ThemeResource TextPrimaryBrush}"
+                           VerticalAlignment="Center" />
+                <Ellipse Width="8" Height="8"
                          Fill="{Binding IsBackendOnline, Converter={StaticResource StatusToBrushConverter}}"
                          VerticalAlignment="Center" />
             </StackPanel>
 
             <Button Grid.Column="1"
                     x:Name="OpenDashboardButton"
-                    ToolTipService.ToolTip="Open Full Dashboard"
-                    Padding="6,4">
+                    Style="{StaticResource NeoBrutalButtonStyle}"
+                    ToolTipService.ToolTip="Open Full Workspace"
+                    Padding="8,6">
                 <FontIcon Glyph="&#xE740;" FontSize="12" />
             </Button>
         </Grid>
@@ -48,19 +47,26 @@
         <!-- Companion Body -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Spacing="12">
-                <!-- If Approval Pending -->
-                <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
-                        BorderBrush="Goldenrod"
-                        BorderThickness="1"
-                        CornerRadius="8"
+                <!-- Pending Approval Card -->
+                <Border Background="{ThemeResource HighlightYellowBrush}"
+                        BorderBrush="{ThemeResource InkBlackBrush}"
+                        BorderThickness="2"
+                        CornerRadius="12"
                         Padding="12"
                         Visibility="{Binding ApprovalDialog.Approval, Converter={StaticResource NullToVisibilityConverter}}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE7BA;" Foreground="Goldenrod" FontSize="14" />
-                            <TextBlock Text="Approval Required" FontWeight="SemiBold" FontSize="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE7BA;" Foreground="{ThemeResource InkBlackBrush}" FontSize="14" />
+                            <TextBlock Text="Approval required"
+                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                       FontWeight="Bold"
+                                       FontSize="13"
+                                       Foreground="{ThemeResource InkBlackBrush}" />
                         </StackPanel>
-                        <TextBlock Text="{Binding ApprovalDialog.Approval.ToolName}" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Text="{Binding ApprovalDialog.Approval.ToolName}"
+                                   FontFamily="{StaticResource FontFamilyCode}"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource InkBlackBrush}" />
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -68,12 +74,13 @@
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0"
                                     Content="Reject"
+                                    Style="{StaticResource NeoBrutalDangerButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     FontSize="11"
                                     Command="{Binding ApprovalDialog.RejectCommand}" />
                             <Button Grid.Column="1"
                                     Content="Approve"
-                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     FontSize="11"
                                     Command="{Binding ApprovalDialog.ApproveCommand}" />
@@ -82,41 +89,47 @@
                 </Border>
 
                 <!-- Active Task Card -->
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
+                <Border Background="{ThemeResource SurfaceBrush}"
+                        BorderBrush="{ThemeResource BorderBrush}"
+                        BorderThickness="2"
+                        CornerRadius="12"
                         Padding="12"
                         Visibility="{Binding TaskDetail.HasCurrentTask, Converter={StaticResource BoolToVisibilityConverter}}">
                     <StackPanel Spacing="8">
-                        <Grid>
+                        <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
                                        Text="{Binding TaskDetail.CurrentTaskId}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{StaticResource FontFamilyCode}"
                                        FontSize="11"
-                                       FontWeight="Bold" />
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource TextPrimaryBrush}" />
                             <Border Grid.Column="1"
                                     Background="{Binding TaskDetail.CurrentTaskStatus, Converter={StaticResource StatusToBrushConverter}}"
+                                    BorderBrush="{ThemeResource InkBlackBrush}"
+                                    BorderThickness="2"
                                     CornerRadius="6"
-                                    Padding="6,1">
+                                    Padding="6,2">
                                 <TextBlock Text="{Binding TaskDetail.CurrentTaskStatus}"
-                                           Foreground="White"
+                                           Foreground="{ThemeResource InkBlackBrush}"
+                                           FontFamily="{StaticResource FontFamilyCode}"
                                            FontSize="10"
                                            FontWeight="Bold" />
                             </Border>
                         </Grid>
 
                         <TextBlock Text="{Binding TaskDetail.CurrentTaskPrompt}"
+                                   FontFamily="{StaticResource FontFamilyUi}"
                                    FontSize="12"
                                    MaxLines="3"
-                                   TextWrapping="Wrap" />
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
 
-                        <!-- Cancel Button -->
                         <Button Content="Cancel Task"
+                                Style="{StaticResource NeoBrutalButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 FontSize="11"
                                 Command="{Binding TaskDetail.CancelTaskCommand}"
@@ -124,29 +137,35 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Quick Composer (When no task or for quick instructions) -->
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
+                <!-- Quick Composer -->
+                <Border Background="{ThemeResource SurfaceBrush}"
+                        BorderBrush="{ThemeResource BorderBrush}"
+                        BorderThickness="2"
+                        CornerRadius="12"
                         Padding="12">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="Quick Instruction" FontWeight="SemiBold" FontSize="12" />
-                        <TextBox PlaceholderText="Enter prompt..."
+                        <TextBlock Text="Quick Instruction"
+                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                   FontWeight="Bold"
+                                   FontSize="13"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                 PlaceholderText="Enter prompt..."
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
-                                 Height="70"
+                                 Height="76"
                                  FontSize="12"
                                  Text="{Binding Composer.Prompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
-                        <Button Content="Run"
-                                Style="{ThemeResource AccentButtonStyle}"
+                        <Button Content="Run Task"
+                                Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 FontSize="12"
                                 Command="{Binding Composer.SubmitTaskCommand}"
                                 IsEnabled="{Binding Composer.CanSubmit}" />
 
                         <ProgressBar IsIndeterminate="True"
+                                     Foreground="{ThemeResource AccentBlueBrush}"
                                      Visibility="{Binding Composer.IsSubmitting, Converter={StaticResource BoolToVisibilityConverter}}" />
                     </StackPanel>
                 </Border>
@@ -154,9 +173,10 @@
         </ScrollViewer>
 
         <!-- Companion Footer -->
-        <Border Grid.Row="2" Margin="0,10,0,0">
+        <Border Grid.Row="2" Margin="0,12,0,0">
             <Button x:Name="FooterDashboardButton"
-                    Content="Open Full Dashboard"
+                    Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                    Content="Open Full Workspace"
                     HorizontalAlignment="Stretch"
                     FontSize="12" />
         </Border>

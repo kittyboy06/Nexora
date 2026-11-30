@@ -12,9 +12,11 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly INexoraApiClient _apiClient;
     private readonly IBackendSupervisor _supervisor;
+    private readonly IUiPreferencesService? _preferences;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusBadgeState))]
+    [NotifyPropertyChangedFor(nameof(HeaderModelStatus))]
     private bool _isBackendOnline;
 
     [ObservableProperty]
@@ -22,14 +24,39 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusBadgeState))]
+    [NotifyPropertyChangedFor(nameof(HeaderModelStatus))]
     private bool _isModelAvailable;
 
     public string StatusBadgeState => !IsBackendOnline
         ? "ERROR"
         : (IsModelAvailable ? "HEALTHY" : "WAITING_APPROVAL");
 
+    public string HeaderModelStatus => !IsBackendOnline
+        ? "Backend offline"
+        : (IsModelAvailable && !string.IsNullOrWhiteSpace(ActiveModel) && ActiveModel != "None"
+            ? ActiveModel
+            : "No local model");
+
+    public string CurrentHeaderTitle
+    {
+        get
+        {
+            if (IsTasksViewVisible) return "Tasks";
+            if (IsGeneratedToolsViewVisible) return "Tools";
+            if (IsSkillsViewVisible) return "Skills";
+            if (IsModelsViewVisible) return "Models";
+            if (IsSettingsViewVisible) return "Settings";
+            return !string.IsNullOrWhiteSpace(Chat.CurrentConversation?.Title)
+                ? Chat.CurrentConversation!.Title
+                : "New conversation";
+        }
+    }
+
     [ObservableProperty]
     private bool _isChatViewVisible = true;
+
+    [ObservableProperty]
+    private bool _isChatHistoryOpen = true;
 
     [ObservableProperty]
     private bool _isModelsViewVisible;
@@ -49,10 +76,22 @@ public partial class MainViewModel : ObservableObject
     private bool _isSkillsViewVisible;
 
     [ObservableProperty]
+    private bool _isSkillsInstalledTab = true;
+
+    [ObservableProperty]
+    private bool _isSkillsDiscoveryTab;
+
+    [ObservableProperty]
     private bool _isMcpViewVisible;
 
     [ObservableProperty]
     private bool _isGeneratedToolsViewVisible;
+
+    [ObservableProperty]
+    private bool _isToolsCatalogTab = true;
+
+    [ObservableProperty]
+    private bool _isToolsSynthesisTab;
 
     [ObservableProperty]
     private bool _isMemoryViewVisible;
@@ -64,15 +103,27 @@ public partial class MainViewModel : ObservableObject
     private bool _isSchedulerViewVisible;
 
     [ObservableProperty]
+    private bool _isSettingsViewVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderModelStatus))]
     private string _activeModel = "None";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsThemeSystem))]
+    [NotifyPropertyChangedFor(nameof(IsThemeLight))]
+    [NotifyPropertyChangedFor(nameof(IsThemeDark))]
     private AppThemeMode _currentThemeMode = AppThemeMode.SystemDefault;
+
+    public bool IsThemeSystem => CurrentThemeMode == AppThemeMode.SystemDefault;
+    public bool IsThemeLight => CurrentThemeMode == AppThemeMode.Light;
+    public bool IsThemeDark => CurrentThemeMode == AppThemeMode.Dark;
 
     public event Action<AppThemeMode>? ThemeChanged;
 
     partial void OnCurrentThemeModeChanged(AppThemeMode value)
     {
+        _preferences?.SaveThemeMode(value);
         ThemeChanged?.Invoke(value);
     }
 
@@ -127,10 +178,16 @@ public partial class MainViewModel : ObservableObject
         MemoryViewModel? memory = null,
         DesktopVisionViewModel? desktopVision = null,
         SchedulerViewModel? scheduler = null,
-        ModelsViewModel? models = null)
+        ModelsViewModel? models = null,
+        IUiPreferencesService? preferences = null)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
         _supervisor = supervisor ?? throw new ArgumentNullException(nameof(supervisor));
+        _preferences = preferences;
+        if (_preferences != null)
+        {
+            _currentThemeMode = _preferences.LoadThemeMode();
+        }
         Composer = composer ?? throw new ArgumentNullException(nameof(composer));
         TaskDetail = taskDetail ?? throw new ArgumentNullException(nameof(taskDetail));
         ApprovalDialog = approvalDialog ?? throw new ArgumentNullException(nameof(approvalDialog));
@@ -146,7 +203,22 @@ public partial class MainViewModel : ObservableObject
         Composer.TaskCreated += OnTaskCreated;
         ApprovalDialog.DecisionCompleted += OnApprovalDecided;
         Chat.WorkItemNavigationRequested += OnWorkItemNavigationRequested;
+        Chat.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.CurrentConversation))
+            {
+                OnPropertyChanged(nameof(CurrentHeaderTitle));
+            }
+        };
         Models.InventoryChanged += async () => await RefreshStatusAsync();
+    }
+
+    [RelayCommand]
+    public void ToggleLightDarkTheme()
+    {
+        CurrentThemeMode = CurrentThemeMode == AppThemeMode.Dark
+            ? AppThemeMode.Light
+            : AppThemeMode.Dark;
     }
 
     private void HideAllViews()
@@ -161,6 +233,61 @@ public partial class MainViewModel : ObservableObject
         IsDesktopVisionViewVisible = false;
         IsSchedulerViewVisible = false;
         IsModelsViewVisible = false;
+        IsSettingsViewVisible = false;
+    }
+
+    partial void OnIsChatViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsTasksViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsGeneratedToolsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsSkillsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsModelsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+    partial void OnIsSettingsViewVisibleChanged(bool value) => OnPropertyChanged(nameof(CurrentHeaderTitle));
+
+    [RelayCommand]
+    public void ToggleChatHistory()
+    {
+        if (!IsChatViewVisible)
+        {
+            ShowChatView();
+            IsChatHistoryOpen = true;
+            return;
+        }
+        IsChatHistoryOpen = !IsChatHistoryOpen;
+    }
+
+    [RelayCommand]
+    public void ShowSettingsView()
+    {
+        HideAllViews();
+        IsSettingsViewVisible = true;
+    }
+
+    [RelayCommand]
+    public void ShowToolsCatalog()
+    {
+        IsToolsCatalogTab = true;
+        IsToolsSynthesisTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowToolsSynthesis()
+    {
+        IsToolsCatalogTab = false;
+        IsToolsSynthesisTab = true;
+    }
+
+    [RelayCommand]
+    public void ShowSkillsInstalled()
+    {
+        IsSkillsInstalledTab = true;
+        IsSkillsDiscoveryTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowSkillsDiscovery()
+    {
+        IsSkillsInstalledTab = false;
+        IsSkillsDiscoveryTab = true;
     }
 
     [RelayCommand]
@@ -285,7 +412,9 @@ public partial class MainViewModel : ObservableObject
             var modelStatus = await _apiClient.GetModelsStatusAsync();
             IsModelEngineReady = modelStatus.Ready;
             IsModelAvailable = modelStatus.ModelAvailable;
-            ActiveModel = !string.IsNullOrWhiteSpace(modelStatus.ActiveModel) ? modelStatus.ActiveModel : "None";
+            ActiveModel = (modelStatus.ModelAvailable && !string.IsNullOrWhiteSpace(modelStatus.ActiveModel))
+                ? modelStatus.ActiveModel
+                : "None";
             Models.ModelsDir = modelStatus.ModelsDir;
             Models.ActiveModel = ActiveModel;
             Models.AccelBackend = modelStatus.AccelBackend;

@@ -13,6 +13,7 @@ public interface INexoraApiClient
     Task<ModelListResponseDto> ListLocalModelsAsync(CancellationToken cancellationToken = default);
     Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default);
     Task<bool> SetActiveModelAsync(string modelName, CancellationToken cancellationToken = default);
+    Task<AirLLMRegisterResponseDto> RegisterAirLlmModelAsync(string repoId, string compression = "none", int maxSeqLen = 2048, CancellationToken cancellationToken = default);
     Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default);
     Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, CancellationToken cancellationToken = default);
     Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", CancellationToken cancellationToken = default);

@@ -123,17 +123,23 @@ public record ChatTurnItem(
     public string Role => Message.Role;
     public string? Model => Message.Model;
     public DateTimeOffset CreatedAt => Message.CreatedAt;
+    public bool IsUserTurn => string.Equals(Role, "user", StringComparison.OrdinalIgnoreCase);
+    public bool IsAssistantTurn => !IsUserTurn;
+    public string RoleLabel => IsUserTurn ? "You" : "Nexora";
+    public string FormattedTimestamp => CreatedAt.ToLocalTime().ToString("HH:mm");
 
-    public string DisplayContent
+    public string RawContent
     {
         get
         {
             var text = (LinkedWorkItem?.HasResultSummary == true && !LinkedWorkItem.IsInProgress)
                 ? LinkedWorkItem.ResultSummary!
                 : Message.Content;
-            return CleanPlainText(text);
+            return text?.Trim() ?? string.Empty;
         }
     }
+
+    public string DisplayContent => CleanPlainText(RawContent);
 
     public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
     public bool ShowOpenAction => LinkedWorkItem != null && LinkedWorkItem.Status == WorkItemStatus.WaitingApproval;

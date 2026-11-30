@@ -1,68 +1,62 @@
 using System;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
-using Nexora.Desktop.Models;
 
 namespace Nexora.Desktop.Converters;
 
 public class BoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
-    {
-        if (value is bool b)
-        {
-            return b ? Visibility.Visible : Visibility.Collapsed;
-        }
-        return Visibility.Collapsed;
-    }
+        => value is true ? Visibility.Visible : Visibility.Collapsed;
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        return value is Visibility v && v == Visibility.Visible;
-    }
+        => value is Visibility v && v == Visibility.Visible;
 }
 
 public class InverseBoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
-    {
-        if (value is bool b)
-        {
-            return b ? Visibility.Collapsed : Visibility.Visible;
-        }
-        return Visibility.Visible;
-    }
+        => value is true ? Visibility.Collapsed : Visibility.Visible;
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        return value is Visibility v && v != Visibility.Visible;
-    }
+        => value is Visibility v && v != Visibility.Visible;
 }
 
 public class NullToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
-    {
-        return value != null ? Visibility.Visible : Visibility.Collapsed;
-    }
+        => value != null ? Visibility.Visible : Visibility.Collapsed;
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        throw new NotImplementedException();
-    }
+        => throw new NotImplementedException();
 }
 
-public class StatusToBrushConverter : IValueConverter
+internal static class ResourceLookup
 {
-    private static SolidColorBrush GetBrush(string resourceKey, Windows.UI.Color fallback)
+    public static SolidColorBrush GetBrush(string resourceKey, Windows.UI.Color fallback)
     {
         try
         {
-            if (Application.Current?.Resources != null)
+            var resDict = Application.Current?.Resources;
+            if (resDict != null)
             {
-                if (Application.Current.Resources.TryGetValue(resourceKey, out var res) && res is SolidColorBrush brush)
+                var themeKey = (App.MainWindowInstance?.Content as FrameworkElement)?.ActualTheme == ElementTheme.Light
+                    ? "Light"
+                    : "Dark";
+
+                foreach (var merged in resDict.MergedDictionaries)
+                {
+                    if (merged.ThemeDictionaries.TryGetValue(themeKey, out var themeObj)
+                        && themeObj is ResourceDictionary themeDict
+                        && themeDict.TryGetValue(resourceKey, out var themedRes)
+                        && themedRes is SolidColorBrush themedBrush)
+                    {
+                        return themedBrush;
+                    }
+                }
+
+                if (resDict.TryGetValue(resourceKey, out var res) && res is SolidColorBrush brush)
                 {
                     return brush;
                 }
@@ -74,34 +68,34 @@ public class StatusToBrushConverter : IValueConverter
         }
         return new SolidColorBrush(fallback);
     }
+}
 
+public class StatusToBrushConverter : IValueConverter
+{
     public object Convert(object value, Type targetType, object parameter, string language)
     {
         if (value is bool b)
         {
             return b
-                ? GetBrush("StatusSuccessBrush", Windows.UI.Color.FromArgb(255, 126, 186, 138))      // Warm Success Green
-                : GetBrush("StatusDangerBrush", Windows.UI.Color.FromArgb(255, 240, 137, 127));     // Warm Danger Red
+                ? ResourceLookup.GetBrush("MintGreenBrush", Windows.UI.Color.FromArgb(255, 155, 203, 154))
+                : ResourceLookup.GetBrush("PaperCoralBrush", Windows.UI.Color.FromArgb(255, 255, 120, 102));
         }
 
         var statusStr = value?.ToString()?.ToUpperInvariant() ?? "";
 
         return statusStr switch
         {
-            "COMPLETED" or "HEALTHY" => GetBrush("StatusSuccessBrush", Windows.UI.Color.FromArgb(255, 126, 186, 138)),
-            "EXECUTING" or "RUNNING" or "PLANNING" or "ROUTING" => GetBrush("AccentCopperBrush", Windows.UI.Color.FromArgb(255, 201, 144, 93)), // Warm Copper
-            "WAITING_APPROVAL" => GetBrush("StatusWarningBrush", Windows.UI.Color.FromArgb(255, 228, 180, 95)),     // Warm Warning Amber
-            "BLOCKED" => GetBrush("StatusDangerBrush", Windows.UI.Color.FromArgb(255, 240, 137, 127)),
-            "FAILED" or "ERROR" => GetBrush("StatusDangerBrush", Windows.UI.Color.FromArgb(255, 240, 137, 127)),
-            "CANCELLED" => GetBrush("TextDisabledBrush", Windows.UI.Color.FromArgb(255, 141, 124, 109)),     // Clay Muted
-            _ => GetBrush("TextSecondaryBrush", Windows.UI.Color.FromArgb(255, 200, 184, 165)),
+            "COMPLETED" or "HEALTHY" => ResourceLookup.GetBrush("MintGreenBrush", Windows.UI.Color.FromArgb(255, 155, 203, 154)),
+            "EXECUTING" or "RUNNING" or "PLANNING" or "ROUTING" => ResourceLookup.GetBrush("AccentBlueBrush", Windows.UI.Color.FromArgb(255, 77, 117, 245)),
+            "WAITING_APPROVAL" => ResourceLookup.GetBrush("HighlightYellowBrush", Windows.UI.Color.FromArgb(255, 255, 206, 50)),
+            "BLOCKED" or "FAILED" or "ERROR" => ResourceLookup.GetBrush("PaperCoralBrush", Windows.UI.Color.FromArgb(255, 255, 120, 102)),
+            "CANCELLED" => ResourceLookup.GetBrush("MutedBlueGreyBrush", Windows.UI.Color.FromArgb(255, 199, 201, 216)),
+            _ => ResourceLookup.GetBrush("ScrapbookVintagePaperBrush", Windows.UI.Color.FromArgb(255, 230, 221, 168)),
         };
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        throw new NotImplementedException();
-    }
+        => throw new NotImplementedException();
 }
 
 public class StatusToGlyphConverter : IValueConverter
@@ -117,19 +111,70 @@ public class StatusToGlyphConverter : IValueConverter
 
         return statusStr switch
         {
-            "COMPLETED" or "HEALTHY" => "\uE73E",       // Checkmark
-            "EXECUTING" or "RUNNING" => "\uE768",      // Play / Sync
-            "PLANNING" or "ROUTING" => "\uE945",       // Brain / Gear
-            "WAITING_APPROVAL" => "\uE7BA",           // Warning / Shield
-            "BLOCKED" => "\uE71A",                    // Blocked Circle
-            "FAILED" or "ERROR" => "\uE711",           // Error X
-            "CANCELLED" => "\uE71A",                  // Blocked / Cancel
-            _ => "\uE823",                            // Clock / Pending
+            "COMPLETED" or "HEALTHY" => "\uE73E",
+            "EXECUTING" or "RUNNING" => "\uE768",
+            "PLANNING" or "ROUTING" => "\uE945",
+            "WAITING_APPROVAL" => "\uE7BA",
+            "BLOCKED" => "\uE71A",
+            "FAILED" or "ERROR" => "\uE711",
+            "CANCELLED" => "\uE71A",
+            _ => "\uE823",
         };
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        throw new NotImplementedException();
-    }
+        => throw new NotImplementedException();
+}
+
+public class BoolToActiveNavBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is true
+            ? ResourceLookup.GetBrush("HighlightYellowBrush", Windows.UI.Color.FromArgb(255, 255, 206, 50))
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotImplementedException();
+}
+
+public class BoolToActiveNavForegroundConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is true
+            ? ResourceLookup.GetBrush("HighlightYellowTextBrush", Windows.UI.Color.FromArgb(255, 23, 23, 23))
+            : ResourceLookup.GetBrush("TextPrimaryBrush", Windows.UI.Color.FromArgb(255, 23, 23, 23));
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotImplementedException();
+}
+
+public class BoolToSegmentedBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is true
+            ? ResourceLookup.GetBrush("HighlightYellowBrush", Windows.UI.Color.FromArgb(255, 255, 206, 50))
+            : ResourceLookup.GetBrush("SurfaceBrush", Windows.UI.Color.FromArgb(255, 255, 255, 255));
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotImplementedException();
+}
+
+public class BoolToEnabledLabelConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is true ? "ACTIVE" : "DISABLED";
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotImplementedException();
+}
+
+public class BoolToEnabledBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is true
+            ? ResourceLookup.GetBrush("MintGreenBrush", Windows.UI.Color.FromArgb(255, 155, 203, 154))
+            : ResourceLookup.GetBrush("MutedBlueGreyBrush", Windows.UI.Color.FromArgb(255, 199, 201, 216));
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotImplementedException();
 }

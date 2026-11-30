@@ -177,9 +177,22 @@ switch ($Mode) {
         }
 
         Write-Host "[2/3] Backend ready. Swagger UI: $BaseUrl/docs" -ForegroundColor Cyan
-        Write-Host "[3/3] Launching WinUI 3 Desktop App..." -ForegroundColor Yellow
+        Write-Host "[3/3] Building and launching WinUI 3 Desktop App..." -ForegroundColor Yellow
         try {
-            & $DotnetExe run --project (Join-Path $RepoRoot "desktop\Nexora.Desktop\Nexora.Desktop.csproj") -p:Platform=x64
+            $csproj = Join-Path $RepoRoot "desktop\Nexora.Desktop\Nexora.Desktop.csproj"
+            & $DotnetExe build $csproj -c Debug -p:Platform=x64
+            if ($LASTEXITCODE -ne 0) {
+                throw "Nexora.Desktop build failed with exit code $LASTEXITCODE."
+            }
+            $exePath = Join-Path $RepoRoot "desktop\Nexora.Desktop\bin\x64\Debug\net8.0-windows10.0.19041.0\Nexora.exe"
+            if (-not (Test-Path $exePath)) {
+                throw "Built executable not found at $exePath"
+            }
+            $dotnetCmd = Get-Command $DotnetExe -ErrorAction SilentlyContinue
+            if ($dotnetCmd -and -not $env:DOTNET_ROOT) {
+                $env:DOTNET_ROOT = Split-Path -Parent $dotnetCmd.Source
+            }
+            & $exePath
         } finally {
             if ($startedProc -and -not $startedProc.HasExited) {
                 Write-Host "Stopping dev backend (PID $($startedProc.Id))..." -ForegroundColor DarkGray

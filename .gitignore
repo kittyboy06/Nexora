@@ -16,17 +16,17 @@ ENV/
 htmlcov/
 
 # Logs & Runtime Data
-data/logs/*.log
-*.log
-data/tasks/*.json
-data/memory/*.db
-data/memory/*.db-*
-data/memory/backups/
-data/mcp/
-data/scheduler/
-data/skills/
+data/*
+!data/logs/
+data/logs/*
+!data/logs/.gitkeep
+!data/tasks/
+data/tasks/*
+!data/tasks/.gitkeep
+!data/workspace/
 data/workspace/*
 !data/workspace/.gitkeep
+*.log
 backups/
 diagnostics/
 

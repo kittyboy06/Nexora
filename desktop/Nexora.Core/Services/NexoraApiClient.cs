@@ -94,6 +94,14 @@ public class NexoraApiClient : INexoraApiClient
         return response.IsSuccessStatusCode;
     }
 
+    public async Task<AirLLMRegisterResponseDto> RegisterAirLlmModelAsync(string repoId, string compression = "none", int maxSeqLen = 2048, CancellationToken cancellationToken = default)
+    {
+        var request = new AirLLMRegisterRequestDto(repoId, compression, maxSeqLen);
+        var response = await _httpClient.PostAsJsonAsync("/api/models/airllm/register", request, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<AirLLMRegisterResponseDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default)
     {
         var response = await _httpClient.DeleteAsync($"/api/models/item?model={Uri.EscapeDataString(modelName)}", cancellationToken);

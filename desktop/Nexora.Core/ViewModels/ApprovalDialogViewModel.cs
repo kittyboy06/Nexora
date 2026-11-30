@@ -15,7 +15,10 @@ public partial class ApprovalDialogViewModel : ObservableObject
     private ActionApproval? _approval;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDecide))]
     private bool _isDeciding;
+
+    public bool CanDecide => !IsDeciding;
 
     [ObservableProperty]
     private string? _errorMessage;

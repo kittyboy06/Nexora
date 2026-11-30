@@ -15,7 +15,9 @@ from backend.app.permissions.manager import PermissionManager
 from backend.app.services.app_service import AppService
 from backend.app.services.filesystem_service import FilesystemService
 from backend.app.services.hf_downloader import HuggingFaceDownloader
+from backend.app.services.airllm_service import AirLLMService
 from backend.app.services.local_model_service import LocalModelService
+from backend.app.services.model_router_service import ModelRouterService
 from backend.app.services.model_registry import ModelProfileRegistry
 from backend.app.services.terminal_service import TerminalService
 from backend.app.tools.filesystem import register_filesystem_tools
@@ -76,6 +78,40 @@ def get_local_model_service(
         service = LocalModelService(settings=settings)
         request.app.state.local_model_service = service
     return service
+
+
+def get_airllm_service(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+) -> AirLLMService:
+    """Dependency provider for optional AirLLMService instance."""
+    service: AirLLMService = getattr(request.app.state, "airllm_service", None)
+    if service is None:
+        vault = getattr(request.app.state, "mcp_vault", None) or McpVaultService(settings.get_mcp_data_dir())
+        service = AirLLMService(
+            settings=settings,
+            token_provider=lambda: vault.get_secret("hf_token"),
+        )
+        request.app.state.airllm_service = service
+    return service
+
+
+def get_model_router_service(
+    request: Request,
+    settings: Settings = Depends(get_app_settings),
+    local_service: LocalModelService = Depends(get_local_model_service),
+    airllm_service: AirLLMService = Depends(get_airllm_service),
+) -> ModelRouterService:
+    """Dependency provider for unified ModelRouterService (GGUF + AirLLM)."""
+    router_service: ModelRouterService = getattr(request.app.state, "model_router_service", None)
+    if router_service is None:
+        router_service = ModelRouterService(
+            settings=settings,
+            local_service=local_service,
+            airllm_service=airllm_service,
+        )
+        request.app.state.model_router_service = router_service
+    return router_service
 
 
 def get_hf_downloader(
@@ -159,7 +195,7 @@ def get_model_profile_registry(
 
 
 def get_planner(
-    model_service: LocalModelService = Depends(get_local_model_service),
+    model_service: ModelRouterService = Depends(get_model_router_service),
     validator: PlanValidator = Depends(get_plan_validator),
     registry: ToolRegistry = Depends(get_tool_registry),
     settings: Settings = Depends(get_app_settings),
@@ -193,7 +229,7 @@ def get_executor(
 
 
 def get_result_evaluator(
-    model_service: LocalModelService = Depends(get_local_model_service),
+    model_service: ModelRouterService = Depends(get_model_router_service),
     registry: ToolRegistry = Depends(get_tool_registry),
     guard: InferenceGuard = Depends(get_inference_guard),
 ) -> ResultEvaluator:
@@ -247,7 +283,7 @@ from backend.app.services.conversation_service import ConversationService
 def get_conversation_service(
     request: Request,
     settings: Settings = Depends(get_app_settings),
-    model_service: LocalModelService = Depends(get_local_model_service),
+    model_service: ModelRouterService = Depends(get_model_router_service),
     guard: InferenceGuard = Depends(get_inference_guard),
 ) -> ConversationService:
     """Dependency provider for Phase 15 ConversationService."""

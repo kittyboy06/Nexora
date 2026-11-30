@@ -17,9 +17,18 @@ public partial class ChatViewModel : ObservableObject
     private CancellationTokenSource? _generationCts;
 
     public ObservableCollection<Conversation> Conversations { get; } = new();
+    public ObservableCollection<Conversation> FilteredConversations { get; } = new();
     public ObservableCollection<ConversationMessage> Messages { get; } = new();
     public ObservableCollection<ConversationWorkItem> WorkItems { get; } = new();
     public ObservableCollection<ChatTurnItem> Turns { get; } = new();
+
+    [ObservableProperty]
+    private string _conversationSearchQuery = string.Empty;
+
+    partial void OnConversationSearchQueryChanged(string value) => SyncFilteredConversations();
+
+    public bool HasTurns => Turns.Count > 0;
+    public bool IsEmptyStateVisible => Turns.Count == 0;
 
     [ObservableProperty]
     private Conversation? _currentConversation;
@@ -71,6 +80,35 @@ public partial class ChatViewModel : ObservableObject
     public ChatViewModel(INexoraApiClient apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        Conversations.CollectionChanged += (_, _) => SyncFilteredConversations();
+        Turns.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasTurns));
+            OnPropertyChanged(nameof(IsEmptyStateVisible));
+        };
+    }
+
+    [RelayCommand]
+    public void ApplySuggestion(string? promptText)
+    {
+        if (!string.IsNullOrWhiteSpace(promptText))
+        {
+            ComposerText = promptText;
+        }
+    }
+
+    private void SyncFilteredConversations()
+    {
+        var query = ConversationSearchQuery?.Trim() ?? string.Empty;
+        FilteredConversations.Clear();
+        foreach (var conv in Conversations)
+        {
+            if (string.IsNullOrEmpty(query)
+                || conv.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredConversations.Add(conv);
+            }
+        }
     }
 
     [RelayCommand]

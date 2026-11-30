@@ -21,6 +21,8 @@ public record LocalModelStatusResponse(
     [property: JsonPropertyName("accel_backend")] string AccelBackend = "cpu",
     [property: JsonPropertyName("installed_models")] List<string>? InstalledModels = null,
     [property: JsonPropertyName("error")] string? Error = null,
+    [property: JsonPropertyName("airllm_ready")] bool AirllmReady = false,
+    [property: JsonPropertyName("airllm_error")] string? AirllmError = null,
     [property: JsonPropertyName("checked_at")] DateTimeOffset? CheckedAt = null
 );
 
@@ -35,8 +37,13 @@ public record LocalModelItemDto(
     [property: JsonPropertyName("quantization")] string? Quantization = null,
     [property: JsonPropertyName("shard_count")] int ShardCount = 1,
     [property: JsonPropertyName("is_active")] bool IsActive = false,
-    [property: JsonPropertyName("is_loaded")] bool IsLoaded = false
-);
+    [property: JsonPropertyName("is_loaded")] bool IsLoaded = false,
+    [property: JsonPropertyName("runtime")] string Runtime = "gguf",
+    [property: JsonPropertyName("compression")] string? Compression = null
+)
+{
+    public string RuntimeBadge => string.Equals(Runtime, "airllm", StringComparison.OrdinalIgnoreCase) ? "AIRLLM" : "GGUF";
+}
 
 public record ModelListResponseDto(
     [property: JsonPropertyName("models")] List<LocalModelItemDto> Models,
@@ -77,7 +84,20 @@ public record SetActiveModelResponse(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("active_model")] string ActiveModel,
     [property: JsonPropertyName("loaded")] bool Loaded = false,
-    [property: JsonPropertyName("accel_backend")] string AccelBackend = "cpu"
+    [property: JsonPropertyName("accel_backend")] string AccelBackend = "cpu",
+    [property: JsonPropertyName("active_runtime")] string ActiveRuntime = "gguf"
+);
+
+public record AirLLMRegisterRequestDto(
+    [property: JsonPropertyName("repo_id")] string RepoId,
+    [property: JsonPropertyName("compression")] string Compression = "none",
+    [property: JsonPropertyName("max_seq_len")] int MaxSeqLen = 2048
+);
+
+public record AirLLMRegisterResponseDto(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("model")] LocalModelItemDto Model,
+    [property: JsonPropertyName("warning")] string? Warning = null
 );
 
 public record SetModelsDirectoryRequest(

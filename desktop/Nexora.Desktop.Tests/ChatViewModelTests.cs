@@ -25,6 +25,7 @@ public class ChatViewModelTests
         public Task<ModelListResponseDto> ListLocalModelsAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<string> GetActiveModelAsync(CancellationToken cancellationToken = default) => Task.FromResult("model-q4_k_m.gguf");
         public Task<bool> SetActiveModelAsync(string modelName, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<AirLLMRegisterResponseDto> RegisterAirLlmModelAsync(string repoId, string compression = "none", int maxSeqLen = 2048, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> DeleteLocalModelAsync(string modelName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<SetModelsDirectoryResponse> SetModelsDirectoryAsync(string modelsDir, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<HuggingFaceRepoFilesResponseDto> ListHuggingFaceFilesAsync(string repoId, string revision = "main", CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -297,5 +298,65 @@ public class ChatViewModelTests
         Assert.NotNull(received);
         Assert.Equal("wi_789", received.WorkItemId);
         Assert.Equal(WorkItemIntent.SkillImport, received.Intent);
+    }
+
+    [Fact]
+    public async Task ConversationSearchQuery_FiltersConversations()
+    {
+        var mock = new MockApiClient
+        {
+            ConversationsList = new List<Conversation>
+            {
+                new("c1", "Python Script Debug", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, new(), new()),
+                new("c2", "Local AI Setup", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, new(), new()),
+            },
+            FullConversation = new Conversation("c1", "Python Script Debug", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, new(), new())
+        };
+
+        var vm = new ChatViewModel(mock);
+        await vm.LoadConversationsAsync();
+
+        Assert.Equal(2, vm.FilteredConversations.Count);
+
+        vm.ConversationSearchQuery = "setup";
+        Assert.Single(vm.FilteredConversations);
+        Assert.Equal("c2", vm.FilteredConversations[0].ConversationId);
+
+        vm.ConversationSearchQuery = string.Empty;
+        Assert.Equal(2, vm.FilteredConversations.Count);
+    }
+
+    [Fact]
+    public void ApplySuggestion_PopulatesComposerText()
+    {
+        var vm = new ChatViewModel(new MockApiClient());
+        Assert.True(vm.IsEmptyStateVisible);
+        Assert.False(vm.HasTurns);
+
+        vm.ApplySuggestion("Organize files in my workspace.");
+        Assert.Equal("Organize files in my workspace.", vm.ComposerText);
+    }
+
+    [Fact]
+    public void ChatTurnItem_PreservesRawMarkdownContent()
+    {
+        var msg = new ConversationMessage(
+            MessageId: "m1",
+            ConversationId: "c1",
+            Role: "assistant",
+            Content: "### Heading\n\nUse `dotnet test` with **care**.",
+            Mode: ChatMode.Auto,
+            Model: "qwen",
+            Routing: null,
+            WorkItemIds: new List<string>(),
+            CreatedAt: DateTimeOffset.UtcNow
+        );
+
+        var turn = new ChatTurnItem(msg, null);
+        Assert.True(turn.IsAssistantTurn);
+        Assert.False(turn.IsUserTurn);
+        Assert.Contains("### Heading", turn.RawContent);
+        Assert.Contains("`dotnet test`", turn.RawContent);
+        Assert.Contains("**care**", turn.RawContent);
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -32,6 +33,14 @@ public partial class ModelsViewModel : ObservableObject
     private string _hfRevision = "main";
 
     [ObservableProperty]
+    private string _airLlmRepoId = string.Empty;
+
+    [ObservableProperty]
+    private string _airLlmCompression = "none";
+
+    public IReadOnlyList<string> AirLlmCompressionOptions { get; } = new[] { "none", "4bit", "8bit" };
+
+    [ObservableProperty]
     private bool _isBusy;
 
     [ObservableProperty]
@@ -56,11 +65,45 @@ public partial class ModelsViewModel : ObservableObject
             {
                 LocalModels.Add(item);
             }
-            StatusMessage = $"{LocalModels.Count} local GGUF model(s) in '{ModelsDir}'";
+            StatusMessage = $"{LocalModels.Count} model(s) configured (GGUF dir: '{ModelsDir}')";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Failed scanning local models: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task RegisterAirLlmModelAsync()
+    {
+        if (string.IsNullOrWhiteSpace(AirLlmRepoId) || IsBusy)
+        {
+            if (string.IsNullOrWhiteSpace(AirLlmRepoId))
+            {
+                StatusMessage = "Enter a Hugging Face repo ID (e.g. meta-llama/Meta-Llama-3-70B-Instruct).";
+            }
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            var resp = await _apiClient.RegisterAirLlmModelAsync(
+                AirLlmRepoId.Trim(),
+                string.IsNullOrWhiteSpace(AirLlmCompression) ? "none" : AirLlmCompression.Trim());
+            AirLlmRepoId = string.Empty;
+            await LoadLocalModelsAsync();
+            StatusMessage = string.IsNullOrWhiteSpace(resp.Warning)
+                ? $"Registered AirLLM model '{resp.Model.Name}'."
+                : $"Registered '{resp.Model.Name}' ({resp.Warning})";
+            InventoryChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Failed registering AirLLM model: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 

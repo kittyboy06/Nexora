@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- Hard offset shadow block -->
+  <rect x="20" y="20" width="84" height="84" rx="10" fill="#171717" />
+  <!-- Sticker Yellow base frame -->
+  <rect x="14" y="14" width="82" height="82" rx="10" fill="#FFCE32" stroke="#171717" stroke-width="5" />
+  <!-- Interlocking Electric Blue geometric fold -->
+  <polygon points="38,14 96,14 96,70 68,96 38,96" fill="#4D75F5" stroke="#171717" stroke-width="5" stroke-linejoin="round" />
+  <!-- Inner Ink Black structural core -->
+  <polygon points="48,32 78,32 78,62 60,80 48,80" fill="#171717" />
+  <!-- Crisp paper highlight square -->
+  <rect x="54" y="40" width="16" height="16" rx="2" fill="#F5EEDC" stroke="#171717" stroke-width="3" />
+</svg>

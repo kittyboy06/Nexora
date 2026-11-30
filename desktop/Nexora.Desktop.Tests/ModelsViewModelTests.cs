@@ -76,4 +76,35 @@ public class ModelsViewModelTests
         await vm.DeleteModelAsync(item);
         Assert.Empty(vm.LocalModels);
     }
+
+    [Fact]
+    public async Task RegisterAirLlmModel_AddsToInventoryAndClearsInput()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        var registered = new LocalModelItemDto(
+            "Qwen/Qwen2.5-72B-Instruct",
+            "Qwen2.5-72B-Instruct",
+            "Qwen/Qwen2.5-72B-Instruct",
+            RepoId: "Qwen/Qwen2.5-72B-Instruct",
+            Quantization: "AirLLM (4bit)",
+            Runtime: "airllm",
+            Compression: "4bit");
+
+        mockClient.Setup(c => c.RegisterAirLlmModelAsync("Qwen/Qwen2.5-72B-Instruct", "4bit", 2048, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AirLLMRegisterResponseDto("ok", registered, null));
+        mockClient.Setup(c => c.ListLocalModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelListResponseDto(new List<LocalModelItemDto> { registered }, 1, "C:\\models"));
+
+        var vm = new ModelsViewModel(mockClient.Object)
+        {
+            AirLlmRepoId = "Qwen/Qwen2.5-72B-Instruct",
+            AirLlmCompression = "4bit"
+        };
+
+        await vm.RegisterAirLlmModelCommand.ExecuteAsync(null);
+
+        Assert.Equal(string.Empty, vm.AirLlmRepoId);
+        Assert.Single(vm.LocalModels);
+        Assert.Equal("AIRLLM", vm.LocalModels[0].RuntimeBadge);
+    }
 }

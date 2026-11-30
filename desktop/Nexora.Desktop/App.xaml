@@ -16,6 +16,11 @@
             <converters:NullToVisibilityConverter x:Key="NullToVisibilityConverter" />
             <converters:StatusToBrushConverter x:Key="StatusToBrushConverter" />
             <converters:StatusToGlyphConverter x:Key="StatusToGlyphConverter" />
+            <converters:BoolToActiveNavBrushConverter x:Key="BoolToActiveNavBrushConverter" />
+            <converters:BoolToActiveNavForegroundConverter x:Key="BoolToActiveNavForegroundConverter" />
+            <converters:BoolToSegmentedBrushConverter x:Key="BoolToSegmentedBrushConverter" />
+            <converters:BoolToEnabledLabelConverter x:Key="BoolToEnabledLabelConverter" />
+            <converters:BoolToEnabledBrushConverter x:Key="BoolToEnabledBrushConverter" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>
