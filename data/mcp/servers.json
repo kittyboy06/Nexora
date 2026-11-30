@@ -95,8 +95,8 @@
     "status": "APPROVED",
     "fingerprint": "1373b9051f2f355a433f20ae65f36479ff9340ad080d7357b03ea025641346d7",
     "approved_fingerprint": "1373b9051f2f355a433f20ae65f36479ff9340ad080d7357b03ea025641346d7",
-    "approved_at": "2026-11-27T10:46:30.806552+00:00",
-    "approved_by": "test_operator",
+    "approved_at": "2026-11-29T16:35:42.330308+00:00",
+    "approved_by": "operator",
     "advertised_tools": [],
     "protocol_version": null,
     "last_connected_at": null,
@@ -196,7 +196,7 @@
       "is_approved": true,
       "is_enabled": true
     },
-    "status": "APPROVED",
+    "status": "ERROR",
     "fingerprint": "1373b9051f2f355a433f20ae65f36479ff9340ad080d7357b03ea025641346d7",
     "approved_fingerprint": "1373b9051f2f355a433f20ae65f36479ff9340ad080d7357b03ea025641346d7",
     "approved_at": "2026-11-27T11:56:48.763338+00:00",
@@ -204,7 +204,7 @@
     "advertised_tools": [],
     "protocol_version": null,
     "last_connected_at": null,
-    "last_error": null,
+    "last_error": "Failed to spawn MCP server process: ",
     "ping_latency_ms": null
   },
   "srv-fc659948": {

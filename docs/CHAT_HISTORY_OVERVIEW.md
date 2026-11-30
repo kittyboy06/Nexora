@@ -14,7 +14,7 @@ This document consolidates the complete history, architectural decisions, implem
 | 4 | 2026-11-27 – 2026-11-29 | AI Agent Task Testing Matrix (44 Tools, 60/60 Eval & UI Abstraction) | `c17c0252-5036-44de-9f1e-968715660fe7` | [04_tool_task_matrix_and_ui_abstraction.md](chats/04_tool_task_matrix_and_ui_abstraction.md) |
 | 5 | 2026-11-29 | Project Status & Remaining Tasks (Phase 15 Streaming, Dispatch & v1.2 Docs) | `b7dbd79a-a4f6-4842-8271-4365f8242e12` | [05_phase15_completion_and_remaining_tasks.md](chats/05_phase15_completion_and_remaining_tasks.md) |
 
-*(Note: In Chat #4, Turn 18 enabled Chat execution for `desktop_vision` and `schedule` intents and launched the 30-prompt tiered Chat benchmark in [eval_nexora_chat_tiered.py](../scripts/eval_nexora_chat_tiered.py); Turns 1–18 are captured in full detail.)*
+*(Note: In Chat #4, Turn 18 completed the 30-prompt tiered Chat benchmark in [eval_nexora_chat_tiered.py](../scripts/eval_nexora_chat_tiered.py) at **30/30 (100%)** across Easy/Medium/Hard tiers, and Turn 19 fixed the WinUI 3 startup XAML `DangerBrush` → `StatusDangerBrush` crash; all 19 turns are captured in full detail.)*
 
 ---
 
