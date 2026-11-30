@@ -203,3 +203,60 @@ def test_conversation_streaming_cancel_confirm_export_routes(isolated_conv_servi
         assert export_resp.status_code == 200
         assert export_resp.json()["format"] == "markdown"
         assert "Hello from GGUF stream!" in export_resp.json()["content"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_onboard_draft_extracts_command_and_handles_proceed_reply(tmp_path):
+    from backend.app.mcp.onboarding import McpOnboardingService
+    from backend.app.mcp.registry import McpServerRegistry
+    from backend.app.mcp.vault import McpVaultService
+
+    class _McpIntentModelService(_FakeStreamingModelService):
+        async def generate_chat(self, request):
+            return ChatResponse(
+                message=ChatMessage(
+                    role="assistant",
+                    content='{"intent":"mcp_onboard","confidence":0.95,"summary":"MCP server setup"}',
+                ),
+                model="test-gguf.gguf",
+                done=True,
+            )
+
+    settings = Settings(
+        CONVERSATION_DATA_DIR=str(tmp_path / "conversations"),
+        MCP_DATA_DIR=str(tmp_path / "mcp"),
+    )
+    guard = InferenceGuard(limit=1)
+    model_service = _McpIntentModelService()
+    classifier = IntentClassifier(model_service=model_service, guard=guard)
+    registry = McpServerRegistry(base_dir=settings.get_mcp_data_dir())
+    onboarding = McpOnboardingService(registry=registry, vault=McpVaultService(base_dir=settings.get_mcp_data_dir()))
+
+    conv_svc = ConversationService(
+        settings=settings,
+        model_service=model_service,
+        guard=guard,
+        intent_classifier=classifier,
+        mcp_onboarding=onboarding,
+    )
+    conv = await conv_svc.create_conversation("MCP Setup")
+
+    # Turn 1: User includes JSON / command config for an MCP server
+    reply1, wi1 = await conv_svc.process_user_turn(
+        conv.conversation_id,
+        'Setup this mcp: {"mcpServers":{"stitch":{"command":"npx","args":["-y","@stitch/mcp"]}}}',
+    )
+    assert wi1 is not None
+    assert wi1.intent == WorkItemIntent.MCP_ONBOARD
+    assert wi1.status == WorkItemStatus.DRAFT
+    assert "npx -y @stitch/mcp" in reply1.content
+    assert "Confirm" in reply1.content
+
+    # Turn 2: User types 'Proceed' instead of clicking Confirm
+    reply2, wi2 = await conv_svc.process_user_turn(conv.conversation_id, "Proceed")
+    assert wi2 is not None
+    assert wi2.work_item_id == wi1.work_item_id
+    assert wi2.target_id == "stitch"
+    assert wi2.status == WorkItemStatus.COMPLETED
+    assert "Registered MCP server" in reply2.content
+    assert registry.get_server("stitch") is not None

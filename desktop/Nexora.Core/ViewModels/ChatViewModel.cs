@@ -76,6 +76,8 @@ public partial class ChatViewModel : ObservableObject
     private string? _errorMessage;
 
     public event Action<ConversationWorkItem>? WorkItemNavigationRequested;
+    public event Action<ConversationWorkItem>? WorkItemConfirmed;
+    public event Action? TurnCompleted;
 
     public ChatViewModel(INexoraApiClient apiClient)
     {
@@ -297,9 +299,27 @@ public partial class ChatViewModel : ObservableObject
             }
             if (response.WorkItem != null)
             {
-                WorkItems.Add(response.WorkItem);
+                var replaced = false;
+                for (var i = 0; i < WorkItems.Count; i++)
+                {
+                    if (WorkItems[i].WorkItemId == response.WorkItem.WorkItemId)
+                    {
+                        WorkItems[i] = response.WorkItem;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced)
+                {
+                    WorkItems.Add(response.WorkItem);
+                }
                 SyncTurns();
                 StartWorkItemPollingIfNeeded();
+                if (replaced && response.WorkItem.Status != WorkItemStatus.Draft
+                    && response.WorkItem.Status != WorkItemStatus.Cancelled)
+                {
+                    WorkItemConfirmed?.Invoke(response.WorkItem);
+                }
             }
             else
             {
@@ -334,6 +354,7 @@ public partial class ChatViewModel : ObservableObject
                 }
                 Conversations.Insert(0, updatedConv);
             }
+            TurnCompleted?.Invoke();
         }
         catch (OperationCanceledException)
         {
@@ -422,6 +443,10 @@ public partial class ChatViewModel : ObservableObject
             }
             SyncTurns();
             StartWorkItemPollingIfNeeded();
+            if (approved)
+            {
+                WorkItemConfirmed?.Invoke(resp.WorkItem);
+            }
         }
         catch (Exception ex)
         {

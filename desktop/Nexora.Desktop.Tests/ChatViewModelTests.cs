@@ -359,4 +359,54 @@ public class ChatViewModelTests
         Assert.Contains("`dotnet test`", turn.RawContent);
         Assert.Contains("**care**", turn.RawContent);
     }
+
+    [Fact]
+    public void ChatTurnItem_DraftMcpWorkItem_ShowsInlineConfirmationCard()
+    {
+        var msg = new ConversationMessage(
+            MessageId: "m2",
+            ConversationId: "c1",
+            Role: "assistant",
+            Content: "Prepared MCP setup",
+            Mode: ChatMode.Auto,
+            Model: "qwen",
+            Routing: null,
+            WorkItemIds: new List<string> { "w_mcp" },
+            CreatedAt: DateTimeOffset.UtcNow
+        );
+        var draft = new ConversationWorkItem(
+            WorkItemId: "w_mcp",
+            ConversationId: "c1",
+            SourceMessageId: "m1",
+            Intent: WorkItemIntent.McpOnboard,
+            TargetModule: "mcp",
+            TargetId: null,
+            Status: WorkItemStatus.Draft,
+            Summary: "MCP setup: stitch",
+            Routing: null,
+            AuthorizationState: AuthorizationState.ConfirmationNeeded,
+            EvidenceRefs: new List<string>(),
+            CreatedAt: DateTimeOffset.UtcNow,
+            UpdatedAt: DateTimeOffset.UtcNow
+        );
+
+        var draftTurn = new ChatTurnItem(msg, draft);
+        Assert.True(draftTurn.ShowConfirmAction);
+        Assert.True(draftTurn.ShowInlineActionCard);
+        Assert.False(draftTurn.ShowInlineProgress);
+        Assert.Equal("MCP setup: stitch", draftTurn.InlineStatusLabel);
+
+        var registered = draft with
+        {
+            TargetId = "stitch",
+            Status = WorkItemStatus.Completed,
+            AuthorizationState = AuthorizationState.ApprovalPending,
+            ProgressLabel = "Registered in MCP (approve & connect)"
+        };
+        var registeredTurn = new ChatTurnItem(msg, registered);
+        Assert.False(registeredTurn.ShowConfirmAction);
+        Assert.True(registeredTurn.ShowOpenAction);
+        Assert.True(registeredTurn.ShowInlineActionCard);
+        Assert.Equal("Open MCP", registeredTurn.OpenActionButtonText);
+    }
 }

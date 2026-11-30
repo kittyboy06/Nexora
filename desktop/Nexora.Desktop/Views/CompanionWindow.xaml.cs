@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Nexora.Desktop.ViewModels;
@@ -21,6 +22,11 @@ public sealed partial class CompanionWindow : Window
         }
 
         Title = "NEXORA Companion";
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexora-logo.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
         ConfigurePresenterAndPosition();
 
         OpenDashboardButton.Click += (s, e) => OpenDashboard();

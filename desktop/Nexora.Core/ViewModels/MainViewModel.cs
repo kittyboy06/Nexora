@@ -67,6 +67,12 @@ public partial class MainViewModel : ObservableObject
     private bool _isModelsViewVisible;
 
     [ObservableProperty]
+    private bool _isModelsInstalledTab = true;
+
+    [ObservableProperty]
+    private bool _isModelsDownloadTab;
+
+    [ObservableProperty]
     private bool _isTasksViewVisible;
 
     [ObservableProperty]
@@ -217,6 +223,8 @@ public partial class MainViewModel : ObservableObject
         Composer.TaskCreated += OnTaskCreated;
         ApprovalDialog.DecisionCompleted += OnApprovalDecided;
         Chat.WorkItemNavigationRequested += OnWorkItemNavigationRequested;
+        Chat.WorkItemConfirmed += OnWorkItemConfirmed;
+        Chat.TurnCompleted += async () => await RefreshStatusAsync();
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.CurrentConversation))
@@ -346,6 +354,24 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsModelsViewVisible = true;
+        if (IsBackendOnline)
+        {
+            _ = RefreshStatusAsync();
+        }
+    }
+
+    [RelayCommand]
+    public void ShowModelsInstalledTab()
+    {
+        IsModelsInstalledTab = true;
+        IsModelsDownloadTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowModelsDownloadTab()
+    {
+        IsModelsInstalledTab = false;
+        IsModelsDownloadTab = true;
     }
 
     [RelayCommand]
@@ -603,6 +629,38 @@ public partial class MainViewModel : ObservableObject
         TaskDetail.LoadTask(task);
     }
 
+    private async void OnWorkItemConfirmed(ConversationWorkItem item)
+    {
+        if (item.Intent != WorkItemIntent.McpOnboard)
+        {
+            return;
+        }
+
+        try
+        {
+            await Mcp.RefreshAllAsync();
+        }
+        catch
+        {
+        }
+
+        if (string.IsNullOrEmpty(item.TargetId))
+        {
+            ShowMcpView();
+            ShowMcpAddTab();
+        }
+        else
+        {
+            var match = System.Linq.Enumerable.FirstOrDefault(
+                Mcp.Servers,
+                s => string.Equals(s.Config.Id, item.TargetId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                Mcp.SelectServer(match);
+            }
+        }
+    }
+
     private async void OnWorkItemNavigationRequested(ConversationWorkItem item)
     {
         switch (item.Intent)
@@ -640,6 +698,22 @@ public partial class MainViewModel : ObservableObject
                 break;
             case WorkItemIntent.McpOnboard:
                 ShowMcpView();
+                await Mcp.RefreshAllAsync();
+                if (!string.IsNullOrEmpty(item.TargetId))
+                {
+                    var match = System.Linq.Enumerable.FirstOrDefault(
+                        Mcp.Servers,
+                        s => string.Equals(s.Config.Id, item.TargetId, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        Mcp.SelectServer(match);
+                    }
+                    ShowMcpServersTab();
+                }
+                else
+                {
+                    ShowMcpAddTab();
+                }
                 break;
             case WorkItemIntent.DesktopVision:
                 ShowDesktopVisionView();

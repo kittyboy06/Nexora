@@ -137,4 +137,45 @@ public class ModelsViewModelTests
         Assert.Equal("46%", downloadingJob.ProgressDisplay);
         Assert.True(downloadingJob.CanCancel);
     }
+
+    [Fact]
+    public void LocalModelItemDto_ActiveUnloadedModel_OffersLoadAction()
+    {
+        var activeUnloaded = new LocalModelItemDto("qwen.gguf", "qwen.gguf", "D:\\models\\qwen.gguf", IsActive: true, IsLoaded: false);
+        Assert.True(activeUnloaded.CanActivateOrLoad);
+        Assert.Equal("Load", activeUnloaded.ActionButtonLabel);
+
+        var activeLoaded = activeUnloaded with { IsLoaded = true };
+        Assert.False(activeLoaded.CanActivateOrLoad);
+
+        var inactive = new LocalModelItemDto("other.gguf", "other.gguf", "D:\\models\\other.gguf", IsActive: false, IsLoaded: false);
+        Assert.True(inactive.CanActivateOrLoad);
+        Assert.Equal("Activate", inactive.ActionButtonLabel);
+    }
+
+    [Fact]
+    public async Task LoadLocalModelsAsync_UpdatesActiveModelItemLoadedStateDynamically()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        var unloaded = new LocalModelItemDto("qwen.gguf", "qwen.gguf", "D:\\models\\qwen.gguf", SizeBytes: 4_000_000_000, IsActive: true, IsLoaded: false);
+        var loaded = unloaded with { IsLoaded = true };
+
+        mockClient.SetupSequence(c => c.ListLocalModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelListResponseDto(new List<LocalModelItemDto> { unloaded }, 1, "D:\\models"))
+            .ReturnsAsync(new ModelListResponseDto(new List<LocalModelItemDto> { loaded }, 1, "D:\\models"));
+
+        var vm = new ModelsViewModel(mockClient.Object);
+        await vm.LoadLocalModelsAsync();
+
+        Assert.NotNull(vm.ActiveModelItem);
+        Assert.False(vm.ActiveModelItem!.IsLoaded);
+        Assert.Equal("Active · Not loaded yet", vm.ActiveModelItem.HeroStatusLabel);
+
+        await vm.LoadLocalModelsAsync();
+
+        Assert.NotNull(vm.ActiveModelItem);
+        Assert.True(vm.ActiveModelItem!.IsLoaded);
+        Assert.Equal("Loaded in runtime", vm.ActiveModelItem.HeroStatusLabel);
+        Assert.Equal("Reload", vm.ActiveModelItem.HeroActionLabel);
+    }
 }

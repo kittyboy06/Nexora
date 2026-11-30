@@ -57,33 +57,13 @@
                                    Foreground="{ThemeResource InkBlackBrush}" />
                     </StackPanel>
                 </Button>
-
-                <Button Command="{Binding ToggleChatHistoryCommand}"
-                        Style="{StaticResource NeoBrutalButtonStyle}"
-                        Width="32" Height="32"
-                        Padding="0"
-                        Visibility="{Binding IsChatViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                        ToolTipService.ToolTip="Toggle chat history"
-                        AutomationProperties.Name="Toggle chat history">
-                    <FontIcon Glyph="&#xE8A0;" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
-                </Button>
             </StackPanel>
 
-            <!-- Drag Region + Active Context Title -->
+            <!-- Drag Region -->
             <Grid x:Name="TitleBarDragRegion"
                   Grid.Column="2"
                   Background="Transparent"
-                  VerticalAlignment="Stretch"
-                  Padding="8,0">
-                <TextBlock Text="{Binding CurrentHeaderTitle}"
-                           FontFamily="{StaticResource FontFamilyDisplay}"
-                           FontWeight="SemiBold"
-                           FontSize="13"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           TextWrapping="NoWrap"
-                           Foreground="{ThemeResource TextPrimaryBrush}" />
-            </Grid>
+                  VerticalAlignment="Stretch" />
 
             <!-- Right Utility Controls (Model Status + Downloads + Theme Toggle) -->
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="4,0">

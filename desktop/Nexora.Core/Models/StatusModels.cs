@@ -43,6 +43,14 @@ public record LocalModelItemDto(
 )
 {
     public string RuntimeBadge => string.Equals(Runtime, "airllm", StringComparison.OrdinalIgnoreCase) ? "AIRLLM" : "GGUF";
+    public bool CanActivateOrLoad => !IsActive || !IsLoaded;
+    public string ActionButtonLabel => !IsActive ? "Activate" : "Load";
+    public string SizeDisplay => ByteFormat.FormatSize(SizeBytes) is { Length: > 0 } s ? s : "—";
+    public string QuantDisplay => !string.IsNullOrWhiteSpace(Quantization) ? Quantization! : (!string.IsNullOrWhiteSpace(Compression) ? Compression! : "—");
+    public string ShortDigest => string.IsNullOrWhiteSpace(Digest) ? "Not recorded" : (Digest.Length > 16 ? $"{Digest[..12]}..." : Digest);
+    public string HeroStatusLabel => IsLoaded ? "Loaded in runtime" : "Active · Not loaded yet";
+    public string HeroActionLabel => IsLoaded ? "Reload" : "Load";
+    public string StatusLabel => IsLoaded ? "Loaded" : (IsActive ? "Active" : "Standby");
 }
 
 public record ModelListResponseDto(

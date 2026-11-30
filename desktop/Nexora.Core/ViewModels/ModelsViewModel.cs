@@ -60,6 +60,26 @@ public partial class ModelsViewModel : ObservableObject
     private string _activeModel = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveModelItem))]
+    private LocalModelItemDto? _activeModelItem;
+
+    public bool HasActiveModelItem => ActiveModelItem != null;
+    public bool HasNoLocalModels => LocalModels.Count == 0;
+
+    public string TotalStorageDisplay
+    {
+        get
+        {
+            long total = LocalModels.Where(m => m.SizeBytes is > 0).Sum(m => m.SizeBytes!.Value);
+            return total > 0 ? ByteFormat.FormatSize(total) : "0 B";
+        }
+    }
+
+    public string ModelsCountPill => LocalModels.Count == 1
+        ? $"1 model · {TotalStorageDisplay}"
+        : $"{LocalModels.Count} models · {TotalStorageDisplay}";
+
+    [ObservableProperty]
     private string _accelBackend = "cpu";
 
     [ObservableProperty]
@@ -97,16 +117,45 @@ public partial class ModelsViewModel : ObservableObject
             var resp = await _apiClient.ListLocalModelsAsync();
             ModelsDir = resp.ModelsDir;
             LocalModels.Clear();
+            string? activeName = null;
+            LocalModelItemDto? activeItem = null;
             foreach (var item in resp.Models)
             {
                 LocalModels.Add(item);
+                if (item.IsLoaded)
+                {
+                    activeName = item.Name;
+                    activeItem = item;
+                }
+                else if (item.IsActive && activeItem == null)
+                {
+                    activeName = item.Name;
+                    activeItem = item;
+                }
             }
-            StatusMessage = $"{LocalModels.Count} model(s) configured (GGUF dir: '{ModelsDir}')";
+            ActiveModelItem = activeItem ?? LocalModels.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(activeName))
+            {
+                ActiveModel = activeName;
+            }
+            OnPropertyChanged(nameof(HasNoLocalModels));
+            OnPropertyChanged(nameof(TotalStorageDisplay));
+            OnPropertyChanged(nameof(ModelsCountPill));
+            StatusMessage = string.IsNullOrWhiteSpace(activeName)
+                ? $"{LocalModels.Count} model(s) configured (GGUF dir: '{ModelsDir}')"
+                : $"{LocalModels.Count} model(s) · Active: '{activeName}' (dir: '{ModelsDir}')";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Failed scanning local models: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    public async Task ScanModelsAsync()
+    {
+        await LoadLocalModelsAsync();
+        InventoryChanged?.Invoke();
     }
 
     [RelayCommand]
@@ -178,8 +227,8 @@ public partial class ModelsViewModel : ObservableObject
             {
                 ActiveModel = item.Name;
                 await LoadLocalModelsAsync();
-                StatusMessage = $"Active & loaded: '{item.Name}'";
                 InventoryChanged?.Invoke();
+                StatusMessage = $"Active & loaded: '{item.Name}'";
             }
         }
         catch (Exception ex)
@@ -201,7 +250,12 @@ public partial class ModelsViewModel : ObservableObject
             var deleted = await _apiClient.DeleteLocalModelAsync(item.Name);
             if (deleted)
             {
-                LocalModels.Remove(item);
+                var existing = LocalModels.FirstOrDefault(m => string.Equals(m.Name, item.Name, StringComparison.Ordinal)) ?? item;
+                LocalModels.Remove(existing);
+                ActiveModelItem = LocalModels.FirstOrDefault(m => m.IsLoaded) ?? LocalModels.FirstOrDefault(m => m.IsActive) ?? LocalModels.FirstOrDefault();
+                OnPropertyChanged(nameof(HasNoLocalModels));
+                OnPropertyChanged(nameof(TotalStorageDisplay));
+                OnPropertyChanged(nameof(ModelsCountPill));
                 StatusMessage = $"Deleted '{item.Name}'";
                 InventoryChanged?.Invoke();
             }

@@ -206,6 +206,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <TextBlock Grid.Column="0"
@@ -216,7 +217,18 @@
                                VerticalAlignment="Center"
                                Foreground="{ThemeResource TextPrimaryBrush}" />
 
-                    <Grid Grid.Column="1" Margin="0,0,4,4">
+                    <Button Grid.Column="1"
+                            Command="{Binding ToggleChatHistoryCommand}"
+                            Style="{StaticResource NeoBrutalButtonStyle}"
+                            Width="32" Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Hide chat history"
+                            AutomationProperties.Name="Hide chat history">
+                        <FontIcon Glyph="&#xE8A0;" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    </Button>
+
+                    <Grid Grid.Column="2" Margin="0,0,4,4">
                         <Border Background="{ThemeResource ShadowBrush}" CornerRadius="8">
                             <Border.RenderTransform>
                                 <TranslateTransform X="3" Y="3" />
@@ -245,7 +257,7 @@
                          Padding="12,8"
                          Text="{Binding Chat.ConversationSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding Chat.FilteredConversations}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -321,8 +333,23 @@
 
                     <!-- Center Content: Empty Welcome State OR Transcript -->
                     <Grid Grid.Row="0">
+                        <!-- Re-open History Toggle (only when history sidebar is hidden) -->
+                        <Button Command="{Binding ToggleChatHistoryCommand}"
+                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                Width="32" Height="32"
+                                Padding="0"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"
+                                Margin="16,12,0,0"
+                                Canvas.ZIndex="10"
+                                Visibility="{Binding IsChatHistoryOpen, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                ToolTipService.ToolTip="Show chat history"
+                                AutomationProperties.Name="Show chat history">
+                            <FontIcon Glyph="&#xE89F;" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        </Button>
+
                         <!-- EMPTY STATE -->
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Visibility="{Binding Chat.IsEmptyStateVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel MaxWidth="720"
                                         HorizontalAlignment="Center"
@@ -535,7 +562,7 @@
 
                         <!-- ACTIVE CONVERSATION TRANSCRIPT -->
                         <ScrollViewer x:Name="ChatTranscriptScrollViewer"
-                                      VerticalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Visibility="{Binding Chat.HasTurns, Converter={StaticResource BoolToVisibilityConverter}}">
                             <ItemsControl ItemsSource="{Binding Chat.Turns}"
                                           MaxWidth="800"
@@ -632,13 +659,13 @@
 
                                                     <controls:MarkdownMessageControl MarkdownText="{Binding RawContent}" />
 
-                                                    <!-- Inline WorkItem Execution Progress -->
+                                                    <!-- Inline WorkItem Execution & Confirmation Card -->
                                                     <Border Background="{ThemeResource SurfaceSecondaryBrush}"
                                                             BorderBrush="{ThemeResource BorderSubtleBrush}"
                                                             BorderThickness="2"
                                                             CornerRadius="8"
                                                             Padding="12"
-                                                            Visibility="{Binding ShowInlineProgress, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            Visibility="{Binding ShowInlineActionCard, Converter={StaticResource BoolToVisibilityConverter}}">
                                                         <StackPanel Spacing="8">
                                                             <Grid ColumnSpacing="8">
                                                                 <Grid.ColumnDefinitions>
@@ -646,10 +673,11 @@
                                                                     <ColumnDefinition Width="Auto" />
                                                                 </Grid.ColumnDefinitions>
                                                                 <TextBlock Grid.Column="0"
-                                                                           Text="{Binding LinkedWorkItem.ProgressLabel, TargetNullValue='Executing'}"
+                                                                           Text="{Binding InlineStatusLabel}"
                                                                            FontFamily="{StaticResource FontFamilyCode}"
                                                                            FontSize="11"
                                                                            FontWeight="SemiBold"
+                                                                           TextTrimming="CharacterEllipsis"
                                                                            VerticalAlignment="Center"
                                                                            Foreground="{ThemeResource TextPrimaryBrush}" />
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
@@ -672,7 +700,7 @@
                                                                             CommandParameter="{Binding LinkedWorkItem}"
                                                                             Style="{StaticResource NeoBrutalHighlightButtonStyle}"
                                                                             Padding="12,4">
-                                                                        <TextBlock Text="Review approval" FontSize="11" />
+                                                                        <TextBlock Text="{Binding OpenActionButtonText}" FontSize="11" />
                                                                     </Button>
                                                                 </StackPanel>
                                                             </Grid>
@@ -681,7 +709,8 @@
                                                                          Value="{Binding LinkedWorkItem.ProgressPercent}"
                                                                          Foreground="{ThemeResource AccentBlueBrush}"
                                                                          Height="4"
-                                                                         CornerRadius="2" />
+                                                                         CornerRadius="2"
+                                                                         Visibility="{Binding ShowInlineProgress, Converter={StaticResource BoolToVisibilityConverter}}" />
                                                         </StackPanel>
                                                     </Border>
                                                 </StackPanel>
@@ -843,7 +872,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: Composer + Queue -->
-                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="16" Margin="0,0,4,4">
                             <Grid>
                                 <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
@@ -1004,7 +1033,7 @@
                                 </StackPanel>
 
                                 <ScrollViewer Visibility="{Binding TaskDetail.HasCurrentTask, Converter={StaticResource BoolToVisibilityConverter}}"
-                                              VerticalScrollBarVisibility="Auto">
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel Spacing="16">
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
@@ -1414,7 +1443,7 @@
                                                Foreground="{ThemeResource TextSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                               Visibility="{Binding Mcp.HasSelectedServer, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <StackPanel Spacing="16">
                                         <Grid ColumnSpacing="12">
@@ -1595,7 +1624,7 @@
                             BorderThickness="2"
                             CornerRadius="12"
                             Padding="16">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="Onboard MCP server"
                                            FontFamily="{StaticResource FontFamilyDisplay}"
@@ -1701,7 +1730,7 @@
                             BorderThickness="2"
                             CornerRadius="12"
                             Padding="16">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="16">
                                 <TextBlock Text="Security &amp; handshake probe"
                                            FontFamily="{StaticResource FontFamilyDisplay}"
@@ -2115,7 +2144,7 @@
                         </Grid.ColumnDefinitions>
 
                         <!-- Responsive 3-Column Virtualized Card Grid -->
-                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,8,8">
+                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,8">
                             <ItemsRepeater ItemsSource="{Binding Skills.FilteredInstalledSkills}">
                                 <ItemsRepeater.Layout>
                                     <UniformGridLayout MinItemWidth="296"
@@ -2302,7 +2331,7 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                                         <TextBox Text="{Binding Skills.MarkdownPreview, Mode=OneWay}"
                                                  IsReadOnly="True"
                                                  AcceptsReturn="True"
@@ -2445,7 +2474,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                                 <TextBox Text="{Binding Skills.MarkdownPreview, Mode=OneWay}"
                                          IsReadOnly="True"
                                          AcceptsReturn="True"
@@ -2471,212 +2500,485 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
+                <!-- Top Header Bar (Matches Stitch models.png + Unslop) -->
                 <Grid Grid.Row="0" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+
                     <StackPanel Grid.Column="0" Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="Models"
                                        FontFamily="{StaticResource FontFamilyDisplay}"
                                        FontWeight="Bold"
                                        FontSize="24"
                                        Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <Border Background="{ThemeResource InkBlackBrush}"
+                                    CornerRadius="4"
+                                    Padding="8,3"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Models.ModelsCountPill}"
+                                           FontFamily="{StaticResource FontFamilyCode}"
+                                           FontWeight="SemiBold"
+                                           FontSize="10"
+                                           Foreground="#F5EEDC" />
+                            </Border>
                             <Border Background="{ThemeResource SurfaceSecondaryBrush}"
                                     BorderBrush="{ThemeResource BorderBrush}"
                                     BorderThickness="1.5"
-                                    CornerRadius="6"
-                                    Padding="8,2"
+                                    CornerRadius="4"
+                                    Padding="8,3"
                                     VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Models.AccelBackend}"
                                            FontFamily="{StaticResource FontFamilyCode}"
                                            FontWeight="SemiBold"
-                                           FontSize="11"
+                                           FontSize="10"
                                            Foreground="{ThemeResource TextPrimaryBrush}" />
                             </Border>
                         </StackPanel>
                         <TextBlock Text="{Binding Models.StatusMessage}"
-                                   FontFamily="{StaticResource FontFamilyUi}"
-                                   FontSize="13"
+                                   FontFamily="{StaticResource FontFamilyCode}"
+                                   FontSize="11"
+                                   TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextSecondaryBrush}" />
                     </StackPanel>
-                    <Button Grid.Column="1"
-                            Command="{Binding Models.LoadLocalModelsCommand}"
-                            Style="{StaticResource NeoBrutalButtonStyle}"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE72C;" FontSize="12" />
-                            <TextBlock Text="Scan models" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
 
-                <Grid Grid.Row="1" Tag="ResponsiveSplit" ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="0.44*" MinWidth="260" MaxWidth="500" />
-                        <ColumnDefinition Width="0.56*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: Installed Models -->
-                    <Grid Grid.Column="0" Margin="0,0,4,4">
-                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
-                            <Border.RenderTransform>
-                                <TranslateTransform X="4" Y="4" />
-                            </Border.RenderTransform>
-                        </Border>
-                        <Border Background="{ThemeResource SurfaceBrush}"
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Command="{Binding ShowModelsInstalledTabCommand}"
+                                Background="{ThemeResource SurfaceBrush}"
                                 BorderBrush="{ThemeResource BorderBrush}"
                                 BorderThickness="2"
-                                CornerRadius="12"
-                                Padding="16">
-                            <Grid RowSpacing="12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
+                                CornerRadius="8"
+                                Padding="0">
+                            <Grid>
+                                <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                        Visibility="{Binding IsModelsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="Installed" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource TextPrimaryBrush}"
+                                           Visibility="{Binding IsModelsInstalledTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="Installed" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource InkBlackBrush}"
+                                           Visibility="{Binding IsModelsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+                        <Button Command="{Binding ShowModelsDownloadTabCommand}"
+                                Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="8"
+                                Padding="0">
+                            <Grid>
+                                <Border Background="{ThemeResource HighlightYellowBrush}" CornerRadius="6"
+                                        Visibility="{Binding IsModelsDownloadTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <TextBlock Text="+ Download GGUF" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource TextPrimaryBrush}"
+                                           Visibility="{Binding IsModelsDownloadTab, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                <TextBlock Text="+ Download GGUF" Margin="12,8" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{ThemeResource InkBlackBrush}"
+                                           Visibility="{Binding IsModelsDownloadTab, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Button>
+                        <Button Command="{Binding Models.ScanModelsCommand}"
+                                Style="{StaticResource NeoBrutalButtonStyle}"
+                                Height="36"
+                                Padding="12,0"
+                                ToolTipService.ToolTip="Scan local models">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                <TextBlock Text="Scan" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="SemiBold" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
 
-                                <Border Grid.Row="0"
-                                        Background="{ThemeResource SurfaceSecondaryBrush}"
-                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                        BorderThickness="2"
-                                        CornerRadius="8"
-                                        Padding="12">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Models directory" FontFamily="{StaticResource FontFamilyDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0"
-                                                     Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                                     Text="{Binding Models.ModelsDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontFamily="{StaticResource FontFamilyCode}"
-                                                     FontSize="12"
-                                                     PlaceholderText="data/models" />
-                                            <Button Grid.Column="1"
-                                                    Width="36"
-                                                    Height="36"
-                                                    Padding="0"
-                                                    Style="{StaticResource NeoBrutalButtonStyle}"
-                                                    ToolTipService.ToolTip="Browse folder"
-                                                    Click="BrowseModelsDir_Click">
-                                                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
-                                            </Button>
-                                            <Button Grid.Column="2"
-                                                    Content="Apply"
-                                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
-                                                    Command="{Binding Models.ApplyModelsDirectoryCommand}" />
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
+                <!-- Tab 1: Installed Model Details (Hero Card + Full-Width Model Cards) -->
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Visibility="{Binding IsModelsInstalledTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel Spacing="16" Margin="0,0,4,12">
+                        <!-- Hero Active Model Card -->
+                        <Grid Margin="0,0,4,4"
+                              Visibility="{Binding Models.HasActiveModelItem, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                                <Border.RenderTransform>
+                                    <TranslateTransform X="4" Y="4" />
+                                </Border.RenderTransform>
+                            </Border>
+                            <Border Background="{ThemeResource SurfaceBrush}"
+                                    BorderBrush="{ThemeResource BorderBrush}"
+                                    BorderThickness="2"
+                                    CornerRadius="12"
+                                    Padding="20">
+                                <StackPanel Spacing="16">
+                                    <!-- Top Status Row -->
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Ellipse Width="10" Height="10"
+                                                     Fill="{Binding Models.ActiveModelItem.IsLoaded, Converter={StaticResource BoolToEnabledBrushConverter}}" />
+                                            <Border Background="{ThemeResource InkBlackBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="8,3">
+                                                <TextBlock Text="{Binding Models.ActiveModelItem.HeroStatusLabel}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="10"
+                                                           Foreground="#F5EEDC" />
+                                            </Border>
+                                            <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="4"
+                                                    Padding="8,3">
+                                                <TextBlock Text="{Binding Models.ActiveModelItem.RuntimeBadge}"
+                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="10"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Content="{Binding Models.ActiveModelItem.HeroActionLabel}"
+                                                Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                                Command="{Binding Models.ActivateModelCommand}"
+                                                CommandParameter="{Binding Models.ActiveModelItem}"
+                                                Padding="12,6"
+                                                FontSize="11" />
+                                    </Grid>
 
-                                <Border Grid.Row="1"
-                                        Background="{ThemeResource SurfaceSecondaryBrush}"
-                                        BorderBrush="{ThemeResource BorderSubtleBrush}"
-                                        BorderThickness="2"
-                                        CornerRadius="8"
-                                        Padding="12">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="AirLLM layer-wise model" FontFamily="{StaticResource FontFamilyDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="84" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0"
-                                                     Style="{StaticResource NeoBrutalTextBoxStyle}"
-                                                     Text="{Binding Models.AirLlmRepoId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     FontFamily="{StaticResource FontFamilyCode}"
-                                                     FontSize="11"
-                                                     PlaceholderText="owner/model" />
-                                            <ComboBox Grid.Column="1"
-                                                      ItemsSource="{Binding Models.AirLlmCompressionOptions}"
-                                                      SelectedItem="{Binding Models.AirLlmCompression, Mode=TwoWay}"
-                                                      BorderThickness="2"
-                                                      CornerRadius="8"
-                                                      FontSize="11"
-                                                      HorizontalAlignment="Stretch" />
-                                            <Button Grid.Column="2"
-                                                    Content="Add"
-                                                    Style="{StaticResource NeoBrutalHighlightButtonStyle}"
-                                                    Command="{Binding Models.RegisterAirLlmModelCommand}" />
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
+                                    <!-- Hero Split Content -->
+                                    <Grid Tag="ResponsiveSplit" ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="0.54*" />
+                                            <ColumnDefinition Width="0.46*" />
+                                        </Grid.ColumnDefinitions>
 
-                                <ListView Grid.Row="2" ItemsSource="{Binding Models.LocalModels}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,4"
-                                                    Padding="12"
-                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
+                                        <StackPanel Grid.Column="0" Spacing="12" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{Binding Models.ActiveModelItem.Name}"
+                                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                                           FontWeight="Bold"
+                                                           FontSize="18"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                <Border Background="{ThemeResource AccentBlueBrush}"
+                                                        BorderBrush="{ThemeResource InkBlackBrush}"
+                                                        BorderThickness="1.5"
+                                                        CornerRadius="4"
+                                                        Padding="8,3"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="ACTIVE"
+                                                               FontFamily="{StaticResource FontFamilyCode}"
+                                                               FontWeight="Bold"
+                                                               FontSize="10"
+                                                               Foreground="{ThemeResource AccentBlueTextBrush}" />
+                                                </Border>
+                                            </StackPanel>
+
+                                            <Border Background="{ThemeResource SurfaceSecondaryBrush}"
                                                     BorderBrush="{ThemeResource BorderSubtleBrush}"
                                                     BorderThickness="2"
-                                                    CornerRadius="8">
-                                                <StackPanel Spacing="8">
+                                                    CornerRadius="8"
+                                                    Padding="12">
+                                                <StackPanel Spacing="6">
                                                     <Grid ColumnSpacing="8">
                                                         <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="72" />
                                                             <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Spacing="4">
-                                                            <TextBlock Text="{Binding Name}"
-                                                                       FontFamily="{StaticResource FontFamilyCode}"
-                                                                       FontWeight="SemiBold"
-                                                                       FontSize="13"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Border Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource BorderSubtleBrush}" BorderThickness="1.5" CornerRadius="4" Padding="8,2">
-                                                                    <TextBlock Text="{Binding RuntimeBadge}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" FontWeight="SemiBold" />
-                                                                </Border>
-                                                                <Border Background="{ThemeResource HighlightYellowBrush}" BorderBrush="{ThemeResource InkBlackBrush}" BorderThickness="1.5" CornerRadius="4" Padding="8,2"
-                                                                        Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                                    <TextBlock Text="ACTIVE" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource InkBlackBrush}" />
-                                                                </Border>
-                                                                <Border Background="{ThemeResource MintGreenBrush}" BorderBrush="{ThemeResource InkBlackBrush}" BorderThickness="1.5" CornerRadius="4" Padding="8,2"
-                                                                        Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                                    <TextBlock Text="LOADED" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource InkBlackBrush}" />
-                                                                </Border>
-                                                                <TextBlock Text="{Binding Quantization}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                                            </StackPanel>
-                                                        </StackPanel>
-
-                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                            <Button Content="Activate"
-                                                                    Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
-                                                                    Command="{Binding DataContext.Models.ActivateModelCommand, ElementName=MainRootGrid}"
-                                                                    CommandParameter="{Binding}"
-                                                                    Visibility="{Binding IsActive, Converter={StaticResource InverseBoolToVisibilityConverter}}"
-                                                                    Padding="12,4" FontSize="11" />
-                                                            <Button Content="Delete"
-                                                                    Style="{StaticResource NeoBrutalDangerButtonStyle}"
-                                                                    Command="{Binding DataContext.Models.DeleteModelCommand, ElementName=MainRootGrid}"
-                                                                    CommandParameter="{Binding}"
-                                                                    Padding="8,4" FontSize="11" />
-                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="0" Text="File" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Models.ActiveModelItem.Filename}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
                                                     </Grid>
-                                                    <TextBlock Text="{Binding Path}"
-                                                               FontFamily="{StaticResource FontFamilyCode}"
-                                                               FontSize="11"
-                                                               Foreground="{ThemeResource TextSecondaryBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="72" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="SHA-256" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Models.ActiveModelItem.ShortDigest}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                                        </StackPanel>
+
+                                        <!-- 2x2 Real Spec Grid -->
+                                        <Grid Grid.Column="1" ColumnSpacing="8" RowSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <Border Grid.Row="0" Grid.Column="0"
+                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="8"
+                                                    Padding="12">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="Backend" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Models.AccelBackend}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Row="0" Grid.Column="1"
+                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="8"
+                                                    Padding="12">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="Format" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Models.ActiveModelItem.RuntimeBadge}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" Foreground="{ThemeResource AccentBlueBrush}" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Row="1" Grid.Column="0"
+                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="8"
+                                                    Padding="12">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="Disk size" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Models.ActiveModelItem.SizeDisplay}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Row="1" Grid.Column="1"
+                                                    Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1.5"
+                                                    CornerRadius="8"
+                                                    Padding="12">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="Quantization" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Models.ActiveModelItem.QuantDisplay}" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="14" Foreground="{ThemeResource AccentBlueBrush}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Models Directory Compact Bar -->
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                BorderThickness="2"
+                                CornerRadius="10"
+                                Padding="12">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Models folder"
+                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="4,0,4,0"
+                                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBox Grid.Column="1"
+                                         Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                         Text="{Binding Models.ModelsDir, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{StaticResource FontFamilyCode}"
+                                         FontSize="12"
+                                         PlaceholderText="data/models" />
+                                <Button Grid.Column="2"
+                                        Width="36" Height="36"
+                                        Padding="0"
+                                        Style="{StaticResource NeoBrutalButtonStyle}"
+                                        ToolTipService.ToolTip="Browse folder"
+                                        Click="BrowseModelsDir_Click">
+                                    <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                </Button>
+                                <Button Grid.Column="3"
+                                        Content="Apply"
+                                        Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                        Command="{Binding Models.ApplyModelsDirectoryCommand}" />
                             </Grid>
                         </Border>
-                    </Grid>
 
-                    <!-- Right: Hugging Face Downloader -->
-                    <Grid Grid.Column="1" Margin="0,0,4,4">
+                        <!-- Installed Models Section Header -->
+                        <TextBlock Text="Installed models"
+                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                   FontWeight="Bold"
+                                   FontSize="15"
+                                   Margin="0,4,0,0"
+                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+
+                        <!-- Empty State -->
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                BorderThickness="2"
+                                CornerRadius="12"
+                                Padding="24"
+                                Visibility="{Binding Models.HasNoLocalModels, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="No local models found"
+                                           FontFamily="{StaticResource FontFamilyDisplay}"
+                                           FontWeight="Bold"
+                                           FontSize="15" />
+                                <TextBlock Text="Choose a folder containing .gguf weights or switch to + Download GGUF to pull one from Hugging Face."
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <Button Content="+ Download GGUF"
+                                        Command="{Binding ShowModelsDownloadTabCommand}"
+                                        Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                        HorizontalAlignment="Left"
+                                        Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Installed Model Wide Cards -->
+                        <ItemsControl ItemsSource="{Binding Models.LocalModels}"
+                                      Visibility="{Binding Models.HasNoLocalModels, Converter={StaticResource InverseBoolToVisibilityConverter}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,4,12">
+                                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform X="4" Y="4" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                        <Border Background="{ThemeResource SurfaceBrush}"
+                                                BorderBrush="{ThemeResource BorderBrush}"
+                                                BorderThickness="2"
+                                                CornerRadius="12"
+                                                Padding="16">
+                                            <StackPanel Spacing="12">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="4">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="{Binding Name}"
+                                                                       FontFamily="{StaticResource FontFamilyDisplay}"
+                                                                       FontWeight="Bold"
+                                                                       FontSize="15"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                            <Border Background="{ThemeResource HighlightYellowBrush}"
+                                                                    BorderBrush="{ThemeResource InkBlackBrush}"
+                                                                    BorderThickness="1.5"
+                                                                    CornerRadius="4"
+                                                                    Padding="8,2"
+                                                                    Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                <TextBlock Text="{Binding StatusLabel}"
+                                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{ThemeResource InkBlackBrush}" />
+                                                            </Border>
+                                                            <Border Background="{ThemeResource MintGreenBrush}"
+                                                                    BorderBrush="{ThemeResource InkBlackBrush}"
+                                                                    BorderThickness="1.5"
+                                                                    CornerRadius="4"
+                                                                    Padding="8,2"
+                                                                    Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                <TextBlock Text="LOADED"
+                                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{ThemeResource InkBlackBrush}" />
+                                                            </Border>
+                                                            <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                                    BorderThickness="1.5"
+                                                                    CornerRadius="4"
+                                                                    Padding="8,2">
+                                                                <TextBlock Text="{Binding RuntimeBadge}"
+                                                                           FontFamily="{StaticResource FontFamilyCode}"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{ThemeResource TextPrimaryBrush}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding Filename}"
+                                                                   FontFamily="{StaticResource FontFamilyCode}"
+                                                                   FontSize="11"
+                                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    </StackPanel>
+
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                        <Button Content="{Binding ActionButtonLabel}"
+                                                                Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                                                Command="{Binding DataContext.Models.ActivateModelCommand, ElementName=MainRootGrid}"
+                                                                CommandParameter="{Binding}"
+                                                                Visibility="{Binding CanActivateOrLoad, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                Padding="12,6" FontSize="11" />
+                                                        <Button Content="Delete"
+                                                                Style="{StaticResource NeoBrutalDangerButtonStyle}"
+                                                                Command="{Binding DataContext.Models.DeleteModelCommand, ElementName=MainRootGrid}"
+                                                                CommandParameter="{Binding}"
+                                                                Padding="10,6" FontSize="11" />
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <Border Height="1" Background="{ThemeResource BorderSubtleBrush}" />
+
+                                                <Grid ColumnSpacing="16">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="2">
+                                                        <TextBlock Text="Size" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding SizeDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="2">
+                                                        <TextBlock Text="Quant" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding QuantDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" Foreground="{ThemeResource AccentBlueBrush}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" Spacing="2">
+                                                        <TextBlock Text="Shards" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding ShardCount}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="3" Spacing="2" HorizontalAlignment="Right">
+                                                        <TextBlock Text="Location" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Right" />
+                                                        <TextBlock Text="{Binding Path}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 2: Hugging Face GGUF Downloader & AirLLM Registration -->
+                <Grid Grid.Row="1"
+                      Tag="ResponsiveSplit"
+                      ColumnSpacing="16"
+                      Visibility="{Binding IsModelsDownloadTab, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="0.62*" />
+                        <ColumnDefinition Width="0.38*" MinWidth="260" MaxWidth="440" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Hugging Face GGUF Downloader -->
+                    <Grid Grid.Column="0" Margin="0,0,4,4">
                         <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
                             <Border.RenderTransform>
                                 <TranslateTransform X="4" Y="4" />
@@ -2723,7 +3025,13 @@
                                             Command="{Binding Models.BrowseHuggingFaceRepoCommand}" />
                                 </Grid>
 
-                                <ListView Grid.Row="2" ItemsSource="{Binding Models.HfFiles}">
+                                <ListView Grid.Row="2" SelectionMode="None" ItemsSource="{Binding Models.HfFiles}">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
                                             <Border Margin="0,4"
@@ -2738,7 +3046,7 @@
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" Spacing="4">
-                                                        <TextBlock Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" />
+                                                        <TextBlock Text="{Binding Filename}" FontFamily="{StaticResource FontFamilyCode}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" />
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <TextBlock Text="{Binding Quantization}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource AccentBlueBrush}" />
                                                             <TextBlock Text="{Binding SizeDisplay}" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -2776,6 +3084,12 @@
                                             <Button Grid.Column="1" Content="Refresh" Style="{StaticResource NeoBrutalButtonStyle}" Command="{Binding Models.RefreshDownloadsCommand}" Padding="8,4" FontSize="11" />
                                         </Grid>
                                         <ListView Grid.Row="1" SelectionMode="None" ItemsSource="{Binding Models.DownloadJobs}">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
                                             <ListView.ItemTemplate>
                                                 <DataTemplate>
                                                     <StackPanel Margin="0,4" Spacing="4">
@@ -2806,6 +3120,46 @@
                             </Grid>
                         </Border>
                     </Grid>
+
+                    <!-- Right: AirLLM Layer-Wise Registration -->
+                    <Grid Grid.Column="1" Margin="0,0,4,4">
+                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="4" Y="4" />
+                            </Border.RenderTransform>
+                        </Border>
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="12"
+                                Padding="16"
+                                VerticalAlignment="Top">
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="AirLLM layer-wise model" FontFamily="{StaticResource FontFamilyDisplay}" FontWeight="Bold" FontSize="16" />
+                                    <TextBlock Text="Stream large Hugging Face checkpoints layer-by-layer for low-VRAM GPUs"
+                                               FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <TextBox Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                         Header="Hugging Face repo ID"
+                                         Text="{Binding Models.AirLlmRepoId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         FontFamily="{StaticResource FontFamilyCode}"
+                                         FontSize="12"
+                                         PlaceholderText="owner/model" />
+                                <ComboBox Header="Compression"
+                                          ItemsSource="{Binding Models.AirLlmCompressionOptions}"
+                                          SelectedItem="{Binding Models.AirLlmCompression, Mode=TwoWay}"
+                                          BorderThickness="2"
+                                          CornerRadius="8"
+                                          FontSize="12"
+                                          HorizontalAlignment="Stretch" />
+                                <Button Content="Add AirLLM model"
+                                        Style="{StaticResource NeoBrutalHighlightButtonStyle}"
+                                        Command="{Binding Models.RegisterAirLlmModelCommand}"
+                                        HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </Grid>
             </Grid>
 
@@ -2813,7 +3167,7 @@
             <!-- 6. SETTINGS VIEW                                             -->
             <!-- ============================================================ -->
             <ScrollViewer Visibility="{Binding IsSettingsViewVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                          VerticalScrollBarVisibility="Auto">
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel MaxWidth="800"
                             HorizontalAlignment="Stretch"
                             Padding="24"

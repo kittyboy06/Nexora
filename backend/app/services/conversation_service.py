@@ -8,7 +8,10 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+import re
+import shlex
 from typing import Any
+from urllib.parse import urlparse
 from fastapi import BackgroundTasks
 
 from backend.app.agent.result_evaluator import format_tool_outputs_as_text
@@ -284,6 +287,223 @@ class ConversationService:
             logger.info("Deleted conversation %s", conversation_id)
             return True
 
+    _CONFIRM_PHRASES = frozenset(
+        {"proceed", "confirm", "yes", "y", "ok", "okay", "go ahead", "continue", "approve", "do it", "yes please", "run it"}
+    )
+    _REJECT_PHRASES = frozenset({"cancel", "dismiss", "no", "n", "stop", "abort", "reject", "never mind"})
+    _URL_PATTERN = re.compile(r"https?://[^\s<>()\"']+")
+    _CMD_PATTERN = re.compile(r"(?:^|\n|\`)\s*((?:npx|uvx|uv|python|node|docker)\s+[^\n`]+)", re.IGNORECASE)
+
+    @staticmethod
+    def _slugify_server_id(raw: str, fallback: str = "mcp_server") -> str:
+        slug = re.sub(r"[^a-z0-9\-_]+", "-", (raw or "").strip().lower()).strip("-_")
+        return slug[:64] if slug else fallback
+
+    @classmethod
+    def _parse_mcp_draft_from_text(
+        cls, text: str, source_url: str | None = None
+    ) -> dict[str, Any]:
+        """Extract runnable MCP stdio command/args/env from JSON blocks or CLI snippets."""
+        draft: dict[str, Any] = {
+            "id": "",
+            "name": "",
+            "description": f"Imported from {source_url}" if source_url else "",
+            "command": "",
+            "args": [],
+            "env": {},
+            "source_url": source_url or "",
+        }
+
+        for candidate in re.findall(r"\{[\s\S]{5,4000}\}", text or ""):
+            try:
+                parsed = json.loads(candidate)
+            except Exception:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+
+            servers_block = parsed.get("mcpServers") or parsed.get("servers")
+            if isinstance(servers_block, dict) and servers_block:
+                first_key, first_cfg = next(iter(servers_block.items()))
+                if isinstance(first_cfg, dict) and first_cfg.get("command"):
+                    draft["id"] = cls._slugify_server_id(str(first_key), "mcp_server")
+                    draft["name"] = str(first_key)
+                    draft["command"] = str(first_cfg["command"]).strip()
+                    draft["args"] = [str(a) for a in (first_cfg.get("args") or [])]
+                    env_raw = first_cfg.get("env")
+                    if isinstance(env_raw, dict):
+                        draft["env"] = {str(k): str(v) for k, v in env_raw.items()}
+                    return draft
+
+            if parsed.get("command"):
+                raw_id = str(parsed.get("id") or parsed.get("name") or "mcp_server")
+                draft["id"] = cls._slugify_server_id(raw_id, "mcp_server")
+                draft["name"] = str(parsed.get("name") or draft["id"])
+                draft["command"] = str(parsed["command"]).strip()
+                draft["args"] = [str(a) for a in (parsed.get("args") or [])]
+                env_raw = parsed.get("env")
+                if isinstance(env_raw, dict):
+                    draft["env"] = {str(k): str(v) for k, v in env_raw.items()}
+                return draft
+
+        cmd_match = cls._CMD_PATTERN.search(text or "")
+        if cmd_match:
+            cmdline = cmd_match.group(1).strip()
+            try:
+                parts = shlex.split(cmdline)
+            except ValueError:
+                parts = cmdline.split()
+            if parts:
+                draft["command"] = parts[0]
+                draft["args"] = parts[1:]
+                inferred_name = next((p for p in parts[1:] if not p.startswith("-")), parts[0])
+                inferred_name = inferred_name.split("/")[-1].lstrip("@")
+                draft["id"] = cls._slugify_server_id(inferred_name, "mcp_server")
+                draft["name"] = inferred_name
+
+        if not draft["id"] and source_url:
+            host = urlparse(source_url).netloc.split(":")[0]
+            host_label = host.split(".")[0] if host else "mcp"
+            draft["id"] = cls._slugify_server_id(f"{host_label}-mcp", "mcp_server")
+            draft["name"] = f"{host_label} MCP"
+
+        return draft
+
+    @staticmethod
+    async def _try_fetch_mcp_doc_text(url: str) -> tuple[str, str | None]:
+        """Attempt a bounded fetch of an MCP documentation URL without stalling chat."""
+        try:
+            from backend.app.research.engines.http import HttpFetchEngine
+            from backend.app.research.policy import validate_url_against_ssrf
+
+            validate_url_against_ssrf(url)
+            res = await asyncio.wait_for(HttpFetchEngine().fetch(url), timeout=8.0)
+            content = (res.content or "").strip()
+            title = (res.title or "").strip()
+            if len(content) >= 120:
+                return f"{title}\n{content}", None
+            return content, f"page '{title or url}' is client-rendered or returned no readable setup text"
+        except Exception as exc:
+            return "", f"could not fetch {url}: {exc}"
+
+    async def _prepare_mcp_onboard_draft(
+        self, prompt_text: str, summary: str
+    ) -> tuple[dict[str, Any], str]:
+        """Build a detailed MCP onboarding draft and human-readable review prompt."""
+        draft = self._parse_mcp_draft_from_text(prompt_text)
+        urls = self._URL_PATTERN.findall(prompt_text or "")
+        source_url = urls[0] if urls else None
+        fetch_note: str | None = None
+
+        if not draft["command"] and source_url:
+            fetched_text, fetch_note = await self._try_fetch_mcp_doc_text(source_url)
+            if fetched_text:
+                draft = self._parse_mcp_draft_from_text(fetched_text, source_url=source_url)
+            else:
+                draft = self._parse_mcp_draft_from_text("", source_url=source_url)
+        elif source_url:
+            draft["source_url"] = source_url
+            if not draft["description"]:
+                draft["description"] = f"Configured from {source_url}"
+
+        if fetch_note:
+            draft["fetch_note"] = fetch_note
+
+        if draft.get("command"):
+            args_str = " ".join(draft.get("args") or [])
+            invocation = f"{draft['command']} {args_str}".strip()
+            env_keys = ", ".join(draft["env"].keys()) if draft.get("env") else "None"
+            src_line = f"\n- **Source**: {draft['source_url']}" if draft.get("source_url") else ""
+            reply = (
+                f"Prepared **MCP server setup** for `{draft['name'] or draft['id']}` (`{draft['id']}`):\n"
+                f"- **Command**: `{invocation}`\n"
+                f"- **Environment keys**: `{env_keys}`{src_line}\n\n"
+                "Click **Confirm** below (or reply **Proceed**) to register and inspect this server in **MCP**, or **Dismiss** to cancel."
+            )
+            return draft, reply
+
+        reason = f" ({fetch_note})" if fetch_note else ""
+        src_hint = f" from {source_url}" if source_url else ""
+        reply = (
+            f"Prepared **MCP server setup** ({summary}), but no runnable MCP command (`npx`, `uvx`, or `mcpServers` JSON) "
+            f"could be extracted automatically{src_hint}{reason}.\n\n"
+            "To proceed:\n"
+            "- Paste the `mcpServers` JSON or launch command (`npx ...` / `uvx ...`) here, **or**\n"
+            "- Click **Confirm** below (or reply **Proceed**) to open **MCP → Add server** and configure it directly."
+        )
+        return draft, reply
+
+    async def _try_handle_pending_draft_reply(
+        self,
+        conv: Conversation,
+        user_msg: ConversationMessage,
+        scrubbed_content: str,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> tuple[ConversationMessage, ConversationWorkItem] | None:
+        """Resolve 'Proceed'/'Cancel' replies or pasted MCP config against a pending draft."""
+        pending = next(
+            (
+                w
+                for w in reversed(conv.work_items)
+                if w.status == WorkItemStatus.DRAFT
+                and w.authorization_state == AuthorizationState.CONFIRMATION_NEEDED
+            ),
+            None,
+        )
+        if pending is None:
+            return None
+
+        normalized = scrubbed_content.strip().lower().rstrip(".!")
+        if normalized in self._CONFIRM_PHRASES:
+            updated, status_msg = await self.confirm_work_item(
+                conv.conversation_id,
+                pending.work_item_id,
+                approved=True,
+                background_tasks=background_tasks,
+            )
+            return (status_msg or user_msg), updated
+
+        if normalized in self._REJECT_PHRASES:
+            updated, status_msg = await self.confirm_work_item(
+                conv.conversation_id,
+                pending.work_item_id,
+                approved=False,
+                background_tasks=background_tasks,
+            )
+            return (status_msg or user_msg), updated
+
+        if pending.intent == WorkItemIntent.MCP_ONBOARD:
+            existing_cmd = ((pending.routing or {}).get("mcp_draft") or {}).get("command")
+            if not existing_cmd:
+                source_url = ((pending.routing or {}).get("mcp_draft") or {}).get("source_url") or None
+                updated_draft = self._parse_mcp_draft_from_text(scrubbed_content, source_url=source_url)
+                if updated_draft.get("command"):
+                    pending.routing = {**(pending.routing or {}), "mcp_draft": updated_draft}
+                    pending.summary = f"MCP setup: {updated_draft['name'] or updated_draft['id']}"
+                    pending.updated_at = datetime.now(timezone.utc)
+                    args_str = " ".join(updated_draft.get("args") or [])
+                    invocation = f"{updated_draft['command']} {args_str}".strip()
+                    reply_text = (
+                        f"Updated **MCP server setup** for `{updated_draft['name'] or updated_draft['id']}` (`{updated_draft['id']}`):\n"
+                        f"- **Command**: `{invocation}`\n\n"
+                        "Click **Confirm** below (or reply **Proceed**) to register it in **MCP**, or **Dismiss** to cancel."
+                    )
+                    assistant_msg = ConversationMessage(
+                        conversation_id=conv.conversation_id,
+                        role="assistant",
+                        content=reply_text,
+                        mode=user_msg.mode,
+                        model=user_msg.model,
+                        work_item_ids=[pending.work_item_id],
+                    )
+                    async with self._lock:
+                        conv.messages.append(assistant_msg)
+                        conv.updated_at = assistant_msg.created_at
+                        self._persist_atomic(conv)
+                    return assistant_msg, pending
+
+        return None
+
     async def process_user_turn(
         self,
         conversation_id: str,
@@ -308,6 +528,13 @@ class ConversationService:
             conv.messages.append(user_msg)
             conv.updated_at = user_msg.created_at
             self._persist_atomic(conv)
+
+        # Resolve conversational confirmation ('Proceed'/'Cancel') or follow-up config against pending draft
+        handled_pending = await self._try_handle_pending_draft_reply(
+            conv, user_msg, scrubbed_content, background_tasks=background_tasks
+        )
+        if handled_pending is not None:
+            return handled_pending
 
         # 1. Classify Intent
         classification = await self.intent_classifier.classify(
@@ -429,6 +656,19 @@ class ConversationService:
                 WorkItemIntent.SCHEDULE: "scheduler",
             }
             target_module = module_map.get(classification.intent, "tasks")
+            routing_data: dict[str, Any] | None = None
+            if classification.intent == WorkItemIntent.MCP_ONBOARD:
+                mcp_draft, reply_text = await self._prepare_mcp_onboard_draft(
+                    scrubbed_content, classification.summary
+                )
+                routing_data = {"mcp_draft": mcp_draft}
+                if mcp_draft.get("command"):
+                    classification.summary = f"MCP setup: {mcp_draft.get('name') or mcp_draft.get('id')}"
+            else:
+                reply_text = (
+                    f"Prepared **{classification.summary}**.\n\n"
+                    "Click **Confirm** below (or reply **Proceed**) to continue, or **Dismiss** to cancel."
+                )
 
             created_work_item = ConversationWorkItem(
                 conversation_id=conversation_id,
@@ -436,14 +676,11 @@ class ConversationService:
                 intent=classification.intent,
                 target_module=target_module,
                 summary=classification.summary,
+                routing=routing_data,
                 status=WorkItemStatus.DRAFT,
                 authorization_state=AuthorizationState.CONFIRMATION_NEEDED,
             )
 
-            reply_text = (
-                f"Prepared **{classification.summary}**.\n\n"
-                "Review and confirm below to proceed."
-            )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,
                 role="assistant",
@@ -522,6 +759,21 @@ class ConversationService:
             conv.updated_at = user_msg.created_at
             self._persist_atomic(conv)
 
+        handled_pending = await self._try_handle_pending_draft_reply(
+            conv, user_msg, scrubbed_content, background_tasks=background_tasks
+        )
+        if handled_pending is not None:
+            pending_msg, pending_item = handled_pending
+            yield {"type": "work_item", "work_item": pending_item.model_dump(mode="json")}
+            yield {"type": "token", "delta": pending_msg.content}
+            yield {
+                "type": "done",
+                "message": pending_msg.model_dump(mode="json"),
+                "work_item": pending_item.model_dump(mode="json"),
+                "conversation_title": conv.title,
+            }
+            return
+
         classification = await self.intent_classifier.classify(
             scrubbed_content, mode=mode, model=model_override
         )
@@ -569,18 +821,29 @@ class ConversationService:
                     WorkItemIntent.DESKTOP_VISION: "vision",
                     WorkItemIntent.SCHEDULE: "scheduler",
                 }
+                routing_data = None
+                if classification.intent == WorkItemIntent.MCP_ONBOARD:
+                    mcp_draft, reply_text = await self._prepare_mcp_onboard_draft(
+                        scrubbed_content, classification.summary
+                    )
+                    routing_data = {"mcp_draft": mcp_draft}
+                    if mcp_draft.get("command"):
+                        classification.summary = f"MCP setup: {mcp_draft.get('name') or mcp_draft.get('id')}"
+                else:
+                    reply_text = (
+                        f"Prepared **{classification.summary}**.\n\n"
+                        "Click **Confirm** below (or reply **Proceed**) to continue, or **Dismiss** to cancel."
+                    )
+
                 created_work_item = ConversationWorkItem(
                     conversation_id=conversation_id,
                     source_message_id=user_msg.message_id,
                     intent=classification.intent,
                     target_module=module_map.get(classification.intent, "tasks"),
                     summary=classification.summary,
+                    routing=routing_data,
                     status=WorkItemStatus.DRAFT,
                     authorization_state=AuthorizationState.CONFIRMATION_NEEDED,
-                )
-                reply_text = (
-                    f"Prepared **{classification.summary}**.\n\n"
-                    "Review and confirm below to proceed."
                 )
 
             assistant_msg = ConversationMessage(
@@ -812,29 +1075,56 @@ class ConversationService:
                     )
 
             elif item.intent == WorkItemIntent.MCP_ONBOARD:
-                command = extra.get("command")
+                mcp_draft = (item.routing or {}).get("mcp_draft") if isinstance(item.routing, dict) else {}
+                if not isinstance(mcp_draft, dict):
+                    mcp_draft = {}
+                command = str(extra.get("command") or mcp_draft.get("command") or "").strip()
                 if self.mcp_onboarding and command:
-                    from backend.app.mcp.models import McpServerCreateRequest
-                    req = McpServerCreateRequest(
-                        server_id=str(extra.get("server_id") or f"mcp_{item.work_item_id[-6:]}"),
-                        name=str(extra.get("name") or item.summary[:40]),
-                        command=str(command),
-                        args=list(extra.get("args") or []),
+                    from backend.app.mcp.models import McpServerConfig
+
+                    raw_server_id = str(
+                        extra.get("server_id") or mcp_draft.get("id") or f"mcp_{item.work_item_id[-6:]}"
                     )
-                    report = self.mcp_onboarding.inspect_manifest(req)
-                    item.target_id = req.server_id
-                    item.status = WorkItemStatus.AWAITING_CONFIRMATION
+                    server_id = self._slugify_server_id(raw_server_id, f"mcp_{item.work_item_id[-6:]}")
+                    raw_args = extra.get("args") if extra.get("args") is not None else (mcp_draft.get("args") or [])
+                    raw_env = extra.get("env") if extra.get("env") is not None else (mcp_draft.get("env") or {})
+                    config = McpServerConfig(
+                        id=server_id,
+                        name=str(extra.get("name") or mcp_draft.get("name") or item.summary[:40]),
+                        description=str(extra.get("description") or mcp_draft.get("description") or ""),
+                        command=command,
+                        args=[str(a) for a in raw_args],
+                        env={str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {},
+                        working_dir=extra.get("working_dir") or mcp_draft.get("working_dir"),
+                    )
+                    report = self.mcp_onboarding.inspect_manifest(config)
+                    registry = getattr(self.mcp_onboarding, "registry", None)
+                    if registry is not None and callable(getattr(registry, "register_server", None)):
+                        registry.register_server(config)
+                    item.target_id = config.id
+                    item.status = WorkItemStatus.COMPLETED
                     item.authorization_state = AuthorizationState.APPROVAL_PENDING
-                    item.progress_label = "Manifest inspected (approval required)"
-                    item.result_summary = f"Inspected MCP draft '{req.server_id}' (fingerprint: {report.fingerprint[:12]})."
-                    reply_text = item.result_summary
+                    item.progress_percent = 100
+                    item.progress_label = "Registered in MCP (approve & connect)"
+                    fp_short = getattr(report, "fingerprint", "")[:12]
+                    invocation = f"{command} {' '.join(config.args)}".strip()
+                    item.result_summary = (
+                        f"Registered MCP server `{config.id}` (`{invocation}`). "
+                        f"Fingerprint: `{fp_short}`. Open **MCP → Servers** to approve and connect."
+                    )
+                    reply_text = (
+                        f"Registered MCP server `{config.id}` (`{invocation}`).\n"
+                        f"Fingerprint: `{fp_short}`. Open **MCP → Servers** to approve and connect."
+                    )
                 else:
                     item.status = WorkItemStatus.AWAITING_CONFIRMATION
                     item.authorization_state = AuthorizationState.APPROVED
-                    item.progress_label = "Ready in MCP workspace"
+                    item.progress_label = "Configure in MCP workspace"
+                    src_url = mcp_draft.get("source_url") or ""
+                    src_note = f" for {src_url}" if src_url else ""
                     reply_text = (
-                        f"Confirmed **{item.summary}**. Open the **MCP** workspace to inspect the server manifest, "
-                        "test connection, and approve its launch fingerprint."
+                        f"Open **MCP → Add server** to enter the command and arguments{src_note}, "
+                        "then click **Inspect** and **Approve & add**."
                     )
 
             elif item.intent == WorkItemIntent.DESKTOP_VISION:

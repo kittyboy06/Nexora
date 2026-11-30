@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 
@@ -57,6 +58,16 @@ public class TrayIconService : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadImage(IntPtr hInstance, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x00000010;
+    private const uint LR_DEFAULTSIZE = 0x00000040;
+
     [DllImport("user32.dll")]
     private static extern IntPtr CreatePopupMenu();
 
@@ -97,6 +108,7 @@ public class TrayIconService : IDisposable
     private readonly Action _onShowCompanion;
     private readonly Action _onExit;
     private IntPtr _hwnd;
+    private IntPtr _customIconHandle;
     private bool _isCreated;
     private bool _isSubclassed;
     private readonly SubclassProc _subclassProc;
@@ -114,6 +126,18 @@ public class TrayIconService : IDisposable
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_mainWindow);
         _isSubclassed = SetWindowSubclass(_hwnd, _subclassProc, (UIntPtr)1, UIntPtr.Zero);
 
+        var iconHandle = IntPtr.Zero;
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexora-logo.ico");
+        if (File.Exists(iconPath))
+        {
+            _customIconHandle = LoadImage(IntPtr.Zero, iconPath, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
+            iconHandle = _customIconHandle;
+        }
+        if (iconHandle == IntPtr.Zero)
+        {
+            iconHandle = LoadIcon(IntPtr.Zero, (IntPtr)32512); // IDI_APPLICATION
+        }
+
         var data = new NOTIFYICONDATA
         {
             cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
@@ -121,7 +145,7 @@ public class TrayIconService : IDisposable
             uID = 1,
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage = WM_TRAYICON,
-            hIcon = LoadIcon(IntPtr.Zero, (IntPtr)32512), // IDI_APPLICATION
+            hIcon = iconHandle,
             szTip = "NEXORA Desktop Control Plane"
         };
 
@@ -203,6 +227,11 @@ public class TrayIconService : IDisposable
             };
             Shell_NotifyIcon(NIM_DELETE, ref data);
             _isCreated = false;
+        }
+        if (_customIconHandle != IntPtr.Zero)
+        {
+            DestroyIcon(_customIconHandle);
+            _customIconHandle = IntPtr.Zero;
         }
         GC.SuppressFinalize(this);
     }

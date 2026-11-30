@@ -163,6 +163,9 @@ class ModelRouterService:
 
     async def set_models_directory(self, new_dir: str) -> tuple[Path, list[ModelItem]]:
         resolved_dir, _ = await self.local_service.set_models_directory(new_dir)
+        self._active_runtime = "gguf"
+        self._active_model = self.local_service._active_model
+        self._save_persisted_runtime()
         return resolved_dir, await self.list_models()
 
     async def get_status(self) -> LocalModelStatusResponse:

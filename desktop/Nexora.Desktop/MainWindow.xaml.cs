@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.IO;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Input;
@@ -60,6 +61,11 @@ public sealed partial class MainWindow : Window
         };
 
         Title = "NEXORA — Local Autonomous Intelligence";
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexora-logo.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
         AppWindow.Resize(new SizeInt32(1240, 820));
         this.SizeChanged += OnWindowSizeChanged;
         ApplyResponsiveLayout(1240);
@@ -235,7 +241,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyResponsiveLayout(double windowWidth)
     {
-        bool isCompact = windowWidth < 820;
+        bool isCompact = windowWidth < 920;
         if (_lastIsCompact == isCompact)
         {
             return;

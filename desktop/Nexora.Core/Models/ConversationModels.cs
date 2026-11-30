@@ -142,10 +142,31 @@ public record ChatTurnItem(
     public string DisplayContent => CleanPlainText(RawContent);
 
     public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
-    public bool ShowOpenAction => LinkedWorkItem != null && LinkedWorkItem.Status == WorkItemStatus.WaitingApproval;
     public bool ShowConfirmAction => LinkedWorkItem != null
         && LinkedWorkItem.Status == WorkItemStatus.Draft
         && LinkedWorkItem.AuthorizationState == AuthorizationState.ConfirmationNeeded;
+    public bool ShowOpenAction => LinkedWorkItem != null && (
+        LinkedWorkItem.Status == WorkItemStatus.WaitingApproval
+        || (LinkedWorkItem.Status == WorkItemStatus.AwaitingConfirmation && !ShowConfirmAction)
+        || (LinkedWorkItem.Intent == WorkItemIntent.McpOnboard
+            && LinkedWorkItem.AuthorizationState == AuthorizationState.ApprovalPending));
+    public bool ShowInlineActionCard => ShowInlineProgress || ShowConfirmAction || ShowOpenAction;
+
+    public string InlineStatusLabel => ShowConfirmAction
+        ? (string.IsNullOrWhiteSpace(LinkedWorkItem?.ProgressLabel)
+            ? (LinkedWorkItem?.Summary ?? "Review and confirm")
+            : LinkedWorkItem.ProgressLabel!)
+        : (ShowOpenAction
+            ? (LinkedWorkItem?.ProgressLabel ?? "Open workspace")
+            : (LinkedWorkItem?.ProgressLabel ?? "Executing"));
+
+    public string OpenActionButtonText => LinkedWorkItem?.Intent switch
+    {
+        WorkItemIntent.McpOnboard => "Open MCP",
+        WorkItemIntent.SkillImport => "Open Skills",
+        WorkItemIntent.Schedule => "Open Schedule",
+        _ => "Review approval"
+    };
 
     private static string CleanPlainText(string raw)
     {
