@@ -19,6 +19,8 @@ _CATEGORY_PREFIX_MAP: list[tuple[str, str]] = [
     ("github_", "07 Git & Repo"),
     ("db_", "08 Database & Data"),
     ("memory_", "09 Memory & Knowledge"),
+    ("rag_", "09 Memory & Knowledge"),
+    ("cache_", "09 Memory & Knowledge"),
     ("vision_", "10 Vision & Image"),
     ("audio_", "11 Audio & Video"),
     ("video_", "11 Audio & Video"),

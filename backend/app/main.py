@@ -12,7 +12,14 @@ from backend.app.api.routes.chat import router as chat_router
 from backend.app.api.routes.conversation import router as conversation_router
 from backend.app.api.routes.health import router as health_router
 from backend.app.api.routes.models import router as models_router
+from backend.app.cache.router import router as cache_router
+from backend.app.cache.store import CacheService
+from backend.app.cache.tools import register_cache_tools
 from backend.app.conversation.intent_classifier import IntentClassifier
+from backend.app.rag.database import RagDatabase
+from backend.app.rag.router import router as rag_router
+from backend.app.rag.service import RagService
+from backend.app.rag.tools import register_rag_tools
 from backend.app.services.airllm_service import AirLLMService
 from backend.app.services.conversation_service import ConversationService
 from backend.app.services.hf_downloader import HuggingFaceDownloader
@@ -117,6 +124,29 @@ async def lifespan(app: FastAPI):
     if recovered_count > 0:
         logger.warning("Startup recovery: %d unfinalized tasks marked INTERRUPTED.", recovered_count)
 
+    # Initialize Cache & Hybrid RAG Systems
+    cache_service = CacheService(
+        db_path=settings.get_cache_data_dir() / "nexora_cache.db",
+        l1_max_entries=settings.CACHE_L1_MAX_ENTRIES,
+        l1_max_bytes=settings.CACHE_L1_MAX_BYTES,
+        l2_max_bytes=settings.CACHE_L2_MAX_BYTES,
+    )
+    cache_service.prune_expired()
+    rag_db = RagDatabase(db_path=settings.get_rag_data_dir() / "nexora_rag.db")
+    rag_service = RagService(
+        database=rag_db,
+        cache_service=cache_service,
+        workspace_root=settings.get_workspace_dir(),
+        allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
+        chunk_size_chars=settings.RAG_CHUNK_SIZE_CHARS,
+        chunk_overlap_chars=settings.RAG_CHUNK_OVERLAP_CHARS,
+        auto_index_threshold_bytes=settings.RAG_AUTO_INDEX_THRESHOLD_BYTES,
+        embedding_model_path=settings.RAG_EMBEDDING_MODEL,
+    )
+    app.state.cache_service = cache_service
+    app.state.rag_db = rag_db
+    app.state.rag_service = rag_service
+
     # Initialize Phase 2 & 3 Agent Engine Components + Wave 1 Tool Ecosystem
     tools_root = settings.get_generated_tools_dir().parent
     tool_registry = ToolRegistry(overrides_file=tools_root / "tool_overrides.json")
@@ -126,8 +156,12 @@ async def lifespan(app: FastAPI):
         workspace_root=settings.get_workspace_dir(),
         max_file_size_bytes=settings.MAX_FILE_SIZE_BYTES,
         allow_unrestricted_paths=settings.ALLOW_UNRESTRICTED_FILESYSTEM,
+        cache_service=cache_service,
+        rag_service=rag_service,
     )
     register_filesystem_tools(tool_registry, fs_service)
+    register_cache_tools(tool_registry, cache_service)
+    register_rag_tools(tool_registry, rag_service)
     app_service = AppService(settings=settings)
     register_windows_tools(tool_registry, app_service)
     terminal_service = TerminalService(
@@ -154,13 +188,14 @@ async def lifespan(app: FastAPI):
     # Initialize Phase 11 Memory and Persistence Platform
     memory_db = MemoryDatabase(db_path=settings.get_memory_data_dir() / "nexora_memory.db")
     memory_store = DurableMemoryStore(database=memory_db)
-    memory_retrieval_engine = MemoryRetrievalEngine(store=memory_store, database=memory_db)
+    memory_retrieval_engine = MemoryRetrievalEngine(store=memory_store, database=memory_db, rag_service=rag_service)
     memory_backup_service = MemoryBackupService(database=memory_db, backup_dir=settings.get_memory_data_dir() / "backups")
     memory_service = MemoryService(
         store=memory_store,
         retrieval_engine=memory_retrieval_engine,
         backup_service=memory_backup_service,
         database=memory_db,
+        rag_service=rag_service,
     )
     register_memory_tools(tool_registry, memory_retrieval_engine, memory_store)
 
@@ -224,6 +259,8 @@ async def lifespan(app: FastAPI):
         memory_service=memory_service,
         skill_manager=skill_manager,
         skill_composer=skill_composer,
+        rag_service=rag_service,
+        cache_service=cache_service,
     )
     permission_manager = PermissionManager(settings=settings)
     executor = Executor(
@@ -268,6 +305,9 @@ async def lifespan(app: FastAPI):
         evidence_store=research_evidence_store,
         quarantine_mgr=quarantine_manager,
         vault=mcp_vault,
+        cache_service=cache_service,
+        rag_service=rag_service,
+        cache_ttl_seconds=settings.CACHE_WEB_TTL_SECONDS,
     )
     register_research_tools(tool_registry, research_service)
     _, interactive_browser_session = register_browser_tools(tool_registry)
@@ -310,6 +350,8 @@ async def lifespan(app: FastAPI):
         tool_registry=tool_registry,
         guard=guard,
         skill_composer=skill_composer,
+        rag_service=rag_service,
+        cache_service=cache_service,
     )
     app.state.fleet_coordinator = fleet_coordinator
     register_workflow_tools(
@@ -324,6 +366,7 @@ async def lifespan(app: FastAPI):
         evaluator=evaluator,
         settings=settings,
         fleet_coordinator=fleet_coordinator,
+        rag_service=rag_service,
     )
     task_manager = TaskManager(
         state_manager=state_manager,
@@ -353,7 +396,12 @@ async def lifespan(app: FastAPI):
     skill_importer = SkillImporterService(manager=skill_manager)
     mcp_onboarding = McpOnboardingService(registry=mcp_registry, vault=mcp_vault)
 
-    intent_classifier = IntentClassifier(model_service=model_router_service, guard=guard)
+    intent_classifier = IntentClassifier(
+        model_service=model_router_service,
+        guard=guard,
+        cache_service=cache_service,
+        cache_ttl_seconds=settings.CACHE_LLM_TTL_SECONDS,
+    )
     conversation_service = ConversationService(
         settings=settings,
         model_service=model_router_service,
@@ -365,8 +413,20 @@ async def lifespan(app: FastAPI):
         desktop_service=desktop_service,
         autonomy_controller=autonomy_controller,
         scheduler_service=scheduler_service,
+        memory_service=memory_service,
+        rag_service=rag_service,
+        cache_service=cache_service,
     )
     app.state.conversation_service = conversation_service
+
+    # Incrementally index existing conversations on startup (skips unchanged hashes)
+    try:
+        existing_convs = await conversation_service.list_conversations()
+        for existing_conv in existing_convs:
+            if existing_conv.messages:
+                rag_service.ingest_conversation(existing_conv)
+    except Exception as exc:
+        logger.debug("Startup conversation RAG sync skipped: %s", exc)
 
     logger.info("Phase 2, 3, 6, 7, 8, 14, and 15 components initialized.")
 
@@ -464,6 +524,8 @@ def create_app() -> FastAPI:
     app.include_router(research_router)
     app.include_router(sandbox_router)
     app.include_router(memory_router)
+    app.include_router(rag_router)
+    app.include_router(cache_router)
     app.include_router(desktop_router)
     app.include_router(scheduler_router)
 

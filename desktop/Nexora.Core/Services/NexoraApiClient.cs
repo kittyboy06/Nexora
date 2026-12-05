@@ -1037,4 +1037,89 @@ public class NexoraApiClient : INexoraApiClient
         var body = await response.Content.ReadFromJsonAsync<WorkItemActionResponse>(JsonOptions, cancellationToken);
         return body ?? throw new InvalidOperationException("Failed to deserialize work-item action response.");
     }
+
+    // Hybrid RAG & Multi-Tier Cache
+
+    public async Task<RagStatusDto> GetRagStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync("/api/rag/status", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagStatusDto>(JsonOptions, cancellationToken))
+            ?? new RagStatusDto();
+    }
+
+    public async Task<IReadOnlyList<RagDocumentDto>> ListRagDocumentsAsync(string? sourceType = null, string? query = null, int limit = 100, CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/rag/documents?limit={limit}";
+        if (!string.IsNullOrWhiteSpace(sourceType)) url += $"&source_type={Uri.EscapeDataString(sourceType)}";
+        if (!string.IsNullOrWhiteSpace(query)) url += $"&query={Uri.EscapeDataString(query)}";
+        var response = await _httpClient.GetAsync(url, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<List<RagDocumentDto>>(JsonOptions, cancellationToken))
+            ?? new List<RagDocumentDto>();
+    }
+
+    public async Task<RagIngestResultDto> IngestRagFileAsync(string path, bool force = false, CancellationToken cancellationToken = default)
+    {
+        var payload = new { path, force };
+        var response = await _httpClient.PostAsJsonAsync("/api/rag/ingest/file", payload, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagIngestResultDto>(JsonOptions, cancellationToken))
+            ?? new RagIngestResultDto();
+    }
+
+    public async Task<RagDirectoryIngestResultDto> IngestRagDirectoryAsync(string path, string fileGlob = "*", bool recursive = true, bool force = false, CancellationToken cancellationToken = default)
+    {
+        var payload = new { path, file_glob = fileGlob, recursive, force };
+        var response = await _httpClient.PostAsJsonAsync("/api/rag/ingest/directory", payload, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagDirectoryIngestResultDto>(JsonOptions, cancellationToken))
+            ?? new RagDirectoryIngestResultDto();
+    }
+
+    public async Task<RagQueryResponseDto> QueryRagAsync(string query, int topK = 6, string[]? sourceTypes = null, CancellationToken cancellationToken = default)
+    {
+        var payload = new { query, top_k = topK, source_types = sourceTypes };
+        var response = await _httpClient.PostAsJsonAsync("/api/rag/query", payload, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagQueryResponseDto>(JsonOptions, cancellationToken))
+            ?? new RagQueryResponseDto { Query = query };
+    }
+
+    public async Task<bool> DeleteRagDocumentAsync(string docId, CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.DeleteAsync($"/api/rag/documents/{Uri.EscapeDataString(docId)}", cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
+    public async Task<bool> ReindexConversationsRagAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.PostAsync("/api/rag/reindex/conversations", null, cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
+    public async Task<CacheStatsDto> GetCacheStatsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync("/api/cache/stats", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<CacheStatsDto>(JsonOptions, cancellationToken))
+            ?? new CacheStatsDto();
+    }
+
+    public async Task<CacheActionResponseDto> ClearCacheAsync(string? @namespace = null, CancellationToken cancellationToken = default)
+    {
+        var payload = new { @namespace };
+        var response = await _httpClient.PostAsJsonAsync("/api/cache/clear", payload, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<CacheActionResponseDto>(JsonOptions, cancellationToken))
+            ?? new CacheActionResponseDto();
+    }
+
+    public async Task<CacheActionResponseDto> PruneCacheAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.PostAsync("/api/cache/prune", null, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<CacheActionResponseDto>(JsonOptions, cancellationToken))
+            ?? new CacheActionResponseDto();
+    }
 }

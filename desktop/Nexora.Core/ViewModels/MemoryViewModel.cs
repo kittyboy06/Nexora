@@ -54,9 +54,30 @@ public partial class MemoryViewModel : ObservableObject
     [ObservableProperty]
     private string _exportResult = string.Empty;
 
+    // Hybrid RAG & Multi-Tier Cache Properties
+    [ObservableProperty]
+    private string _ragStatusSummary = "0 documents · 0 chunks";
+
+    [ObservableProperty]
+    private string _ragQueryText = string.Empty;
+
+    [ObservableProperty]
+    private string _ragIngestPath = string.Empty;
+
+    [ObservableProperty]
+    private string _ragStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _cacheStatsSummary = "0% hit rate · 0 L1 · 0 L2";
+
+    [ObservableProperty]
+    private CacheStatsDto? _cacheStats;
+
     public ObservableCollection<MemoryRecordDto> Memories { get; } = new();
     public ObservableCollection<MemoryAuditEntryDto> AuditEntries { get; } = new();
     public ObservableCollection<MemoryBackupInfoDto> Backups { get; } = new();
+    public ObservableCollection<RagDocumentDto> RagDocuments { get; } = new();
+    public ObservableCollection<RagSearchHitDto> RagHits { get; } = new();
 
     public MemoryViewModel(INexoraApiClient apiClient)
     {
@@ -326,6 +347,198 @@ public partial class MemoryViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusMessage = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task LoadKnowledgeAndCacheAsync()
+    {
+        try
+        {
+            var status = await _apiClient.GetRagStatusAsync();
+            RagStatusSummary = $"{status.DocumentCount} documents · {status.ChunkCount} chunks ({status.TotalChars:N0} chars)";
+
+            var docs = await _apiClient.ListRagDocumentsAsync(limit: 50);
+            RagDocuments.Clear();
+            foreach (var d in docs)
+            {
+                RagDocuments.Add(d);
+            }
+
+            var cstats = await _apiClient.GetCacheStatsAsync();
+            CacheStats = cstats;
+            var hitPct = Math.Round(cstats.HitRate * 100.0, 1);
+            var l2Kb = Math.Round(cstats.L2Bytes / 1024.0, 1);
+            CacheStatsSummary = $"{hitPct}% hit rate · L1 {cstats.L1Entries} entries · L2 {cstats.L2Entries} entries ({l2Kb} KB)";
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Knowledge/Cache status unavailable: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task IngestRagFileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RagIngestPath))
+        {
+            RagStatusMessage = "Enter a file path to index.";
+            return;
+        }
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.IngestRagFileAsync(RagIngestPath.Trim());
+            RagStatusMessage = res.SkippedUnchanged
+                ? $"'{res.Title}' is already up to date ({res.ChunkCount} chunks)."
+                : $"Indexed '{res.Title}' ({res.ChunkCount} chunks, {res.TotalChars:N0} chars).";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"File ingest failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task IngestRagDirectoryAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RagIngestPath))
+        {
+            RagStatusMessage = "Enter a directory path to index.";
+            return;
+        }
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.IngestRagDirectoryAsync(RagIngestPath.Trim());
+            RagStatusMessage = $"Scanned {res.FilesScanned} files: {res.FilesIndexed} indexed, {res.FilesSkippedUnchanged} unchanged ({res.TotalChunks} chunks).";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Directory ingest failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task QueryRagAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RagQueryText))
+        {
+            RagHits.Clear();
+            return;
+        }
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.QueryRagAsync(RagQueryText.Trim(), topK: 8);
+            RagHits.Clear();
+            foreach (var h in res.Hits)
+            {
+                RagHits.Add(h);
+            }
+            RagStatusMessage = $"Found {res.Count} matching chunk(s){(res.CacheHit ? " (cached)" : "")}.";
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"RAG query failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task DeleteRagDocumentAsync(RagDocumentDto? doc)
+    {
+        if (doc == null) return;
+        IsLoading = true;
+        try
+        {
+            var deleted = await _apiClient.DeleteRagDocumentAsync(doc.DocId);
+            if (deleted)
+            {
+                RagStatusMessage = $"Removed '{doc.Title}' from RAG index.";
+                await LoadKnowledgeAndCacheAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Failed to remove document: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ReindexConversationsAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            await _apiClient.ReindexConversationsRagAsync();
+            RagStatusMessage = "Synced persisted conversations into RAG index.";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Conversation sync failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ClearCacheAsync(string? ns = null)
+    {
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.ClearCacheAsync(ns);
+            RagStatusMessage = $"Cleared {res.ClearedEntries} cache entries.";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Clear cache failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task PruneCacheAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var res = await _apiClient.PruneCacheAsync();
+            RagStatusMessage = $"Pruned {res.PrunedExpired} expired and {res.PrunedEvicted} evicted cache entries.";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Prune cache failed: {ex.Message}";
         }
         finally
         {

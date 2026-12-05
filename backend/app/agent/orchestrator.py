@@ -141,6 +141,7 @@ class AgentOrchestrator:
         evaluator: ResultEvaluator,
         settings: Settings,
         fleet_coordinator: FleetCoordinator | None = None,
+        rag_service: Any | None = None,
     ):
         self.state_manager = state_manager
         self.planner = planner
@@ -148,6 +149,7 @@ class AgentOrchestrator:
         self.evaluator = evaluator
         self.settings = settings
         self.fleet_coordinator = fleet_coordinator
+        self.rag_service = rag_service
 
     async def run_task(self, task_id: str, pre_authorized_step_id: int | None = None) -> None:
         """Execute or resume an agent task through the complete lifecycle."""
@@ -500,6 +502,20 @@ class AgentOrchestrator:
                 await self.state_manager.set_result_summary(task_id, summary)
 
         await self.state_manager.transition_state(task_id, TaskStatus.COMPLETED)
+        if self.rag_service is not None:
+            try:
+                done_task = await self.state_manager.get_task(task_id)
+                summary_text = (done_task.result_summary or "").strip()
+                if summary_text:
+                    self.rag_service.ingest_text(
+                        source_type="task",
+                        source_id=task_id,
+                        title=(done_task.prompt or task_id)[:80],
+                        text=f"Task objective: {done_task.prompt}\n\nCompleted result:\n{summary_text}",
+                        metadata={"task_id": task_id},
+                    )
+            except Exception as exc:
+                logger.debug("Task->RAG indexing skipped for %s: %s", task_id, exc)
         logger.info("Task %s completed successfully (%d steps).", task_id, len(task.plan.steps))
 
 

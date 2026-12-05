@@ -23,11 +23,15 @@ class FilesystemService:
         workspace_root: Path,
         max_file_size_bytes: int = 5_000_000,
         allow_unrestricted_paths: bool = False,
+        cache_service: Any = None,
+        rag_service: Any = None,
     ):
         self.workspace_root = workspace_root.resolve()
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self.max_file_size_bytes = max_file_size_bytes
         self.allow_unrestricted_paths = allow_unrestricted_paths
+        self.cache_service = cache_service
+        self.rag_service = rag_service
 
     def format_display_path(self, target: Path) -> str:
         """Return workspace-relative path when inside workspace_root, otherwise full filesystem path."""
@@ -142,7 +146,7 @@ class FilesystemService:
         return {"pattern": pattern, "match_count": len(matches), "matches": matches[:100]}
 
     def read_file(self, path: str, max_bytes: int = 5_000_000) -> dict[str, Any]:
-        """Read content of a text file with size limits."""
+        """Read content of a text file with size limits, optional cache, and auto-RAG indexing."""
         target = self.resolve_path(path, must_exist=True)
         if not target.is_file():
             raise IsADirectoryError(f"Target '{path}' is a directory, not a file.")
@@ -151,12 +155,93 @@ class FilesystemService:
         effective_limit = min(max_bytes, self.max_file_size_bytes)
         if size > effective_limit:
             raise FileTooLargeException(
-                message=f"File size ({size} bytes) exceeds maximum limit ({effective_limit} bytes).",
+                message=f"File size ({size} bytes) exceeds maximum limit ({effective_limit} bytes). Use file_read_chunk or rag_ingest_file for large files.",
                 details={"file_size": size, "limit": effective_limit},
             )
 
-        content = target.read_text(encoding="utf-8", errors="replace")
-        return {"path": self.format_display_path(target), "size_bytes": size, "content": content}
+        if self.cache_service is not None:
+            content, from_cache = self.cache_service.get_file_cached(
+                target,
+                extra_key=("raw_text", effective_limit),
+                compute_fn=lambda: target.read_text(encoding="utf-8", errors="replace"),
+            )
+        else:
+            content = target.read_text(encoding="utf-8", errors="replace")
+            from_cache = False
+
+        rag_doc_id = None
+        if self.rag_service is not None and size >= getattr(self.rag_service, "auto_index_threshold_bytes", 16_384):
+            try:
+                ingest_res = self.rag_service.ingest_file(target)
+                rag_doc_id = ingest_res.doc_id
+            except Exception as exc:
+                logger.debug("Auto-RAG ingest skipped for %s: %s", target, exc)
+
+        result: dict[str, Any] = {
+            "path": self.format_display_path(target),
+            "size_bytes": size,
+            "content": content,
+        }
+        if from_cache:
+            result["from_cache"] = True
+        if rag_doc_id:
+            result["rag_doc_id"] = rag_doc_id
+            result["rag_indexed"] = True
+        return result
+
+    def read_file_chunk(
+        self,
+        path: str,
+        start_line: int = 1,
+        num_lines: int = 200,
+        index_in_rag: bool = True,
+    ) -> dict[str, Any]:
+        """Stream a specific line window from a file of any size without exceeding RAM/context limits."""
+        target = self.resolve_path(path, must_exist=True)
+        if not target.is_file():
+            raise IsADirectoryError(f"Target '{path}' is a directory, not a file.")
+
+        start_line = max(1, int(start_line))
+        num_lines = max(1, min(1000, int(num_lines)))
+        end_target = start_line + num_lines - 1
+
+        collected: list[str] = []
+        total_lines = 0
+        has_more = False
+        with target.open("r", encoding="utf-8", errors="replace") as fh:
+            for line_no, line in enumerate(fh, 1):
+                total_lines = line_no
+                if line_no < start_line:
+                    continue
+                if line_no <= end_target:
+                    collected.append(line.rstrip("\r\n"))
+                else:
+                    has_more = True
+                    # Count remaining lines cheaply if small, or stop once we know there are more
+                    if line_no > end_target + 50_000:
+                        break
+
+        rag_doc_id = None
+        if index_in_rag and self.rag_service is not None:
+            try:
+                rag_doc_id = self.rag_service.ingest_file(target).doc_id
+            except Exception as exc:
+                logger.debug("RAG ingest skipped during read_file_chunk for %s: %s", target, exc)
+
+        result: dict[str, Any] = {
+            "path": self.format_display_path(target),
+            "size_bytes": target.stat().st_size,
+            "start_line": start_line,
+            "end_line": start_line + len(collected) - 1 if collected else start_line - 1,
+            "line_count": len(collected),
+            "has_more": has_more,
+            "next_start_line": (start_line + len(collected)) if has_more else None,
+            "content": "\n".join(collected),
+        }
+        if rag_doc_id:
+            result["rag_doc_id"] = rag_doc_id
+            result["rag_indexed"] = True
+        return result
 
     def create_file(self, path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
         """Create a new file."""

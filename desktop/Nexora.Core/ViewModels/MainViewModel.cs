@@ -300,6 +300,7 @@ public partial class MainViewModel : ObservableObject
         HideAllViews();
         IsSettingsViewVisible = true;
         _ = LoadLogsAsync();
+        _ = Memory.LoadKnowledgeAndCacheAsync();
     }
 
     [RelayCommand]

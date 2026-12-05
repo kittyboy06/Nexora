@@ -4110,6 +4110,203 @@
                         </Border>
                     </Grid>
 
+                    <!-- Knowledge Base (RAG) & Cache -->
+                    <Grid Margin="0,0,4,4">
+                        <Border Background="{ThemeResource ShadowBrush}" CornerRadius="12">
+                            <Border.RenderTransform>
+                                <TranslateTransform X="4" Y="4" />
+                            </Border.RenderTransform>
+                        </Border>
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                BorderBrush="{ThemeResource BorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="12"
+                                Padding="16">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Knowledge base (RAG) &amp; cache"
+                                                   FontFamily="{StaticResource FontFamilyDisplay}"
+                                                   FontWeight="Bold"
+                                                   FontSize="15"
+                                                   Foreground="{ThemeResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Indexes chat history and large files for long-term recall, backed by L1/L2 caching"
+                                                   FontFamily="{StaticResource FontFamilyUi}"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Command="{Binding Memory.ReindexConversationsCommand}"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Content="Sync chats" />
+                                    <Button Grid.Column="2"
+                                            Command="{Binding Memory.LoadKnowledgeAndCacheCommand}"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Content="Refresh" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0"
+                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                            BorderThickness="2"
+                                            CornerRadius="8"
+                                            Padding="12">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="RAG knowledge index" FontFamily="{StaticResource FontFamilyUi}" FontSize="11" FontWeight="Medium" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Memory.RagStatusSummary}" FontFamily="{StaticResource FontFamilyCode}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Column="1"
+                                            Background="{ThemeResource SurfaceSecondaryBrush}"
+                                            BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                            BorderThickness="2"
+                                            CornerRadius="8"
+                                            Padding="12">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Multi-tier cache (L1 + SQLite L2)" FontFamily="{StaticResource FontFamilyUi}" FontSize="11" FontWeight="Medium" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Memory.CacheStatsSummary}" FontFamily="{StaticResource FontFamilyCode}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Ingest File or Folder -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             PlaceholderText="File or directory path to remember in RAG..."
+                                             FontFamily="{StaticResource FontFamilyCode}"
+                                             FontSize="12"
+                                             Text="{Binding Memory.RagIngestPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1"
+                                            Content="Ingest file"
+                                            Style="{StaticResource NeoBrutalPrimaryButtonStyle}"
+                                            Command="{Binding Memory.IngestRagFileCommand}" />
+                                    <Button Grid.Column="2"
+                                            Content="Ingest folder"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Command="{Binding Memory.IngestRagDirectoryCommand}" />
+                                </Grid>
+
+                                <!-- Search Indexed Knowledge + Cache Maintenance -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             PlaceholderText="Query RAG knowledge base (chats, files, tasks)..."
+                                             FontFamily="{StaticResource FontFamilyUi}"
+                                             FontSize="12"
+                                             Text="{Binding Memory.RagQueryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1"
+                                            Content="Search RAG"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Command="{Binding Memory.QueryRagCommand}" />
+                                    <Button Grid.Column="2"
+                                            Content="Prune cache"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Command="{Binding Memory.PruneCacheCommand}" />
+                                    <Button Grid.Column="3"
+                                            Content="Clear cache"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Command="{Binding Memory.ClearCacheCommand}" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding Memory.RagStatusMessage}"
+                                           FontFamily="{StaticResource FontFamilyCode}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding Memory.RagStatusMessage, Converter={StaticResource NullToVisibilityConverter}}" />
+
+                                <!-- Indexed RAG Documents List -->
+                                <ItemsControl ItemsSource="{Binding Memory.RagDocuments}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderSubtleBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="8"
+                                                    Margin="0,0,0,6">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="2">
+                                                        <TextBlock Text="{Binding Title}" FontFamily="{StaticResource FontFamilyCode}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding SourceId}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" FontFamily="{StaticResource FontFamilyCode}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}">
+                                                        <Run Text="{Binding SourceType}" />
+                                                        <Run Text=" · " />
+                                                        <Run Text="{Binding ChunkCount}" />
+                                                        <Run Text=" chunks" />
+                                                    </TextBlock>
+                                                    <Button Grid.Column="2"
+                                                            Content="Remove"
+                                                            Padding="8,4"
+                                                            FontSize="11"
+                                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                                            Command="{Binding ElementName=MainRootGrid, Path=DataContext.Memory.DeleteRagDocumentCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- RAG Search Hits -->
+                                <ItemsControl ItemsSource="{Binding Memory.RagHits}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{ThemeResource SurfaceSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource BorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="8"
+                                                    Margin="0,0,0,6">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock FontFamily="{StaticResource FontFamilyCode}" FontSize="11" FontWeight="SemiBold">
+                                                        <Run Text="[" />
+                                                        <Run Text="{Binding SourceType}" />
+                                                        <Run Text="] " />
+                                                        <Run Text="{Binding Title}" />
+                                                        <Run Text=" — " />
+                                                        <Run Text="{Binding SectionTitle}" />
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding Text}" FontFamily="{StaticResource FontFamilyUi}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" MaxLines="4" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
                     <!-- System Logs -->
                     <Grid>
                         <Border Background="{ThemeResource ShadowBrush}" CornerRadius="16">

@@ -30,12 +30,16 @@ class FleetCoordinator:
         guard: InferenceGuard | None = None,
         node_runner: Callable[[AgentRuntime, FleetNode], Awaitable[Any]] | None = None,
         skill_composer: Any | None = None,
+        rag_service: Any | None = None,
+        cache_service: Any | None = None,
     ) -> None:
         self.catalog = catalog or SpecialistCatalog()
         self.tool_registry = tool_registry or ToolRegistry()
         self.guard = guard
         self.node_runner = node_runner
         self.skill_composer = skill_composer
+        self.rag_service = rag_service
+        self.cache_service = cache_service
 
     async def execute_fleet(self, plan: FleetPlan) -> FleetResult:
         """Execute a fleet plan sequentially following topological order.
@@ -100,6 +104,20 @@ class FleetCoordinator:
             for explicit_art_id in node.input_artifact_refs:
                 if explicit_art_id in artifacts and artifacts[explicit_art_id] not in input_artifacts:
                     input_artifacts.append(artifacts[explicit_art_id])
+
+            if self.rag_service is not None and node.objective:
+                try:
+                    rag_ctx = self.rag_service.format_planner_context(node.objective, max_tokens=500)
+                    if rag_ctx:
+                        input_artifacts.append(
+                            Artifact.create(
+                                node_id="rag_context",
+                                producer_role="knowledge_base",
+                                content=rag_ctx,
+                            )
+                        )
+                except Exception as exc:
+                    logger.debug("Fleet node RAG context skipped for %s: %s", node_id, exc)
 
             # Instantiate isolated runtime
             runtime = AgentRuntimeFactory.create_runtime(

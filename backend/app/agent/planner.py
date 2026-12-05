@@ -132,6 +132,8 @@ class Planner:
         memory_service: Any | None = None,
         skill_manager: Any | None = None,
         skill_composer: Any | None = None,
+        rag_service: Any | None = None,
+        cache_service: Any | None = None,
     ):
         self.model_service = model_service
         self.validator = validator
@@ -143,6 +145,8 @@ class Planner:
         self.memory_service = memory_service
         self.skill_manager = skill_manager
         self.skill_composer = skill_composer
+        self.rag_service = rag_service
+        self.cache_service = cache_service
 
     def _select_skill_ids(self, prompt: str) -> list[str]:
         if not self.skill_manager:
@@ -273,6 +277,13 @@ class Planner:
             recalled_ctx = self.memory_service.format_planner_prompt_context(prompt)
             if recalled_ctx:
                 user_prompt_content += f"\n\n{recalled_ctx}"
+        if self.rag_service:
+            try:
+                rag_ctx = self.rag_service.format_planner_context(prompt, max_tokens=900)
+                if rag_ctx:
+                    user_prompt_content += f"\n\n{rag_ctx}"
+            except Exception as exc:
+                logger.debug("Planner RAG context skipped: %s", exc)
 
         messages = [
             ChatMessage(role="system", content=system_prompt),

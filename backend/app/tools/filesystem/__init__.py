@@ -10,6 +10,7 @@ from backend.app.tools.filesystem.file_extract_archive import FileExtractArchive
 from backend.app.tools.filesystem.file_list import FileListTool
 from backend.app.tools.filesystem.file_move import FileMoveTool
 from backend.app.tools.filesystem.file_read import FileReadTool
+from backend.app.tools.filesystem.file_read_chunk import FileReadChunkTool
 from backend.app.tools.filesystem.file_read_document import FileReadDocumentTool
 from backend.app.tools.filesystem.file_rename import FileRenameTool
 from backend.app.tools.filesystem.file_search import FileSearchTool
@@ -18,10 +19,11 @@ from backend.app.tools.registry import ToolRegistry
 
 
 def register_filesystem_tools(registry: ToolRegistry, fs_service: FilesystemService) -> None:
-    """Register all 13 real filesystem tools into the ToolRegistry."""
+    """Register all 14 real filesystem tools into the ToolRegistry."""
     registry.register(FileListTool(fs_service))
     registry.register(FileSearchTool(fs_service))
     registry.register(FileReadTool(fs_service))
+    registry.register(FileReadChunkTool(fs_service))
     registry.register(FileReadDocumentTool(fs_service))
     registry.register(FileWriteXlsxTool(fs_service))
     registry.register(FileCreateTool(fs_service))
@@ -38,6 +40,7 @@ __all__ = [
     "FileListTool",
     "FileSearchTool",
     "FileReadTool",
+    "FileReadChunkTool",
     "FileReadDocumentTool",
     "FileWriteXlsxTool",
     "FileCreateTool",

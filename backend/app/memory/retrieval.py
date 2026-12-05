@@ -3,7 +3,7 @@
 import logging
 import re
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from backend.app.memory.database import MemoryDatabase
 from backend.app.memory.models import MemoryCategory, MemoryRecord, MemoryStatus
@@ -16,11 +16,17 @@ PUNCTUATION_STRIP = re.compile(r"[^\w\s]")
 
 
 class MemoryRetrievalEngine:
-    """Queries memories using FTS5 lexical search and formats bounded context for LLM prompts."""
+    """Queries memories using FTS5 lexical search + optional RAG semantic fallback and formats bounded context."""
 
-    def __init__(self, store: DurableMemoryStore, database: MemoryDatabase) -> None:
+    def __init__(
+        self,
+        store: DurableMemoryStore,
+        database: MemoryDatabase,
+        rag_service: Any = None,
+    ) -> None:
         self.store = store
         self.db = database
+        self.rag_service = rag_service
 
     def search(
         self,
@@ -56,7 +62,27 @@ class MemoryRetrievalEngine:
             try:
                 cur = conn.execute(sql, params)
                 rows = cur.fetchall()
-                return [self.store._row_to_record(row) for row in rows]
+                fts_records = [self.store._row_to_record(row) for row in rows]
+                if len(fts_records) < limit and self.rag_service is not None:
+                    seen_ids = {r.id for r in fts_records}
+                    try:
+                        rag_resp = self.rag_service.query(
+                            query_text=query,
+                            top_k=limit,
+                            source_types=["memory"],
+                        )
+                        for hit in rag_resp.hits:
+                            if hit.source_id in seen_ids:
+                                continue
+                            rec = self.store.get_record(hit.source_id)
+                            if rec and rec.status == MemoryStatus.ACTIVE and (category is None or rec.category == category):
+                                fts_records.append(rec)
+                                seen_ids.add(rec.id)
+                                if len(fts_records) >= limit:
+                                    break
+                    except Exception as rag_exc:
+                        logger.debug("Memory RAG fallback skipped: %s", rag_exc)
+                return fts_records
             except Exception as e:
                 logger.warning("FTS5 match failed (%s), falling back to LIKE query: %s", e, query)
             finally:

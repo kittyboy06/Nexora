@@ -289,7 +289,12 @@ def get_conversation_service(
     """Dependency provider for Phase 15 ConversationService."""
     service: ConversationService = getattr(request.app.state, "conversation_service", None)
     if service is None:
-        classifier = IntentClassifier(model_service=model_service, guard=guard)
+        classifier = IntentClassifier(
+            model_service=model_service,
+            guard=guard,
+            cache_service=getattr(request.app.state, "cache_service", None),
+            cache_ttl_seconds=settings.CACHE_LLM_TTL_SECONDS,
+        )
         task_manager = getattr(request.app.state, "task_manager", None)
         skill_manager = getattr(request.app.state, "skill_manager", None)
         mcp_registry = getattr(request.app.state, "mcp_registry", None)
@@ -297,6 +302,9 @@ def get_conversation_service(
         desktop_service = getattr(request.app.state, "desktop_service", None)
         autonomy_controller = getattr(request.app.state, "autonomy_controller", None)
         scheduler_service = getattr(request.app.state, "scheduler_service", None)
+        memory_service = getattr(request.app.state, "memory_service", None)
+        rag_service = getattr(request.app.state, "rag_service", None)
+        cache_service = getattr(request.app.state, "cache_service", None)
 
         skill_importer = None
         if skill_manager is not None:
@@ -321,6 +329,9 @@ def get_conversation_service(
             desktop_service=desktop_service,
             autonomy_controller=autonomy_controller,
             scheduler_service=scheduler_service,
+            memory_service=memory_service,
+            rag_service=rag_service,
+            cache_service=cache_service,
         )
         request.app.state.conversation_service = service
     return service

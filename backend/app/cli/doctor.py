@@ -269,6 +269,43 @@ def check_storage_and_wal(base_dir: Optional[Path] = None) -> CheckResult:
         )
 
 
+def check_rag_and_cache_storage(base_dir: Optional[Path] = None) -> CheckResult:
+    """Verify RAG (FTS5 + vector DB) and Cache (SQLite WAL) storage readiness."""
+    try:
+        if not base_dir:
+            cwd = Path.cwd()
+            base_dir = cwd.parent if cwd.name == "backend" else cwd
+
+        settings = get_settings()
+        rag_dir = settings.get_rag_data_dir() if base_dir == Path.cwd() else (base_dir / "data" / "rag")
+        cache_dir = settings.get_cache_data_dir() if base_dir == Path.cwd() else (base_dir / "data" / "cache")
+        rag_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Verify SQLite FTS5 compile support + numpy availability
+        import numpy as np  # noqa: F401
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE VIRTUAL TABLE probe_fts USING fts5(content);")
+            conn.execute("INSERT INTO probe_fts(content) VALUES ('nexora rag check');")
+        finally:
+            conn.close()
+
+        return CheckResult(
+            name="RAG & Cache Engine",
+            status="PASS",
+            message="SQLite FTS5, NumPy embeddings, and RAG/Cache directories verified.",
+            details={"rag_dir": str(rag_dir), "cache_dir": str(cache_dir)},
+        )
+    except Exception as exc:
+        return CheckResult(
+            name="RAG & Cache Engine",
+            status="FAIL",
+            message=f"RAG/Cache pre-flight check failed: {exc}",
+            details={"error": str(exc)},
+        )
+
+
 def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Execute all pre-flight diagnostic checks and return structured results."""
     checks = [
@@ -277,6 +314,7 @@ def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
         check_local_model_runtime(),
         check_windows_capabilities(),
         check_storage_and_wal(base_dir),
+        check_rag_and_cache_storage(base_dir),
     ]
 
     has_fail = any(c.status == "FAIL" for c in checks)
@@ -382,6 +420,8 @@ def export_support_bundle(base_dir: Optional[Path] = None, output_zip: Optional[
         "tasks_dir_present": (data_dir / "tasks").exists(),
         "task_count": len(list((data_dir / "tasks").glob("*.json"))) if (data_dir / "tasks").exists() else 0,
         "memory_db_present": (data_dir / "memory" / "nexora_memory.db").exists(),
+        "rag_db_present": (data_dir / "rag" / "nexora_rag.db").exists(),
+        "cache_db_present": (data_dir / "cache" / "nexora_cache.db").exists(),
         "scheduler_db_present": (data_dir / "scheduler" / "nexora_scheduler.db").exists(),
         "skills_installed": len(list((data_dir / "skills").iterdir())) if (data_dir / "skills").exists() else 0,
         "mcp_servers_installed": len(list((data_dir / "mcp").glob("*.json"))) if (data_dir / "mcp").exists() else 0,

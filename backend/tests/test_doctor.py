@@ -63,4 +63,5 @@ def test_run_all_checks(tmp_path: Path):
     report = run_all_checks(base_dir=tmp_path)
     assert "overall_status" in report
     assert report["overall_status"] in ("PASS", "WARN", "FAIL")
-    assert len(report["checks"]) == 5
+    assert len(report["checks"]) == 6
+    assert any(c["name"] == "RAG & Cache Engine" and c["status"] == "PASS" for c in report["checks"])

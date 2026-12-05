@@ -62,6 +62,9 @@ class ConversationService:
         desktop_service: Any = None,
         autonomy_controller: Any = None,
         scheduler_service: Any = None,
+        memory_service: Any = None,
+        rag_service: Any = None,
+        cache_service: Any = None,
     ):
         self.settings = settings
         self.model_service = model_service
@@ -73,6 +76,9 @@ class ConversationService:
         self.desktop_service = desktop_service
         self.autonomy_controller = autonomy_controller
         self.scheduler_service = scheduler_service
+        self.memory_service = memory_service
+        self.rag_service = rag_service
+        self.cache_service = cache_service
         self.data_dir = settings.get_conversation_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._conversations: dict[str, Conversation] = {}
@@ -284,7 +290,31 @@ class ConversationService:
         if changed:
             conv.updated_at = datetime.now(timezone.utc)
             self._persist_atomic(conv)
+            self._index_conversation_safe(conv)
         return changed
+
+    def _index_conversation_safe(self, conv: Conversation) -> None:
+        """Incrementally index conversation turns and work-item results into RAG."""
+        if self.rag_service is None:
+            return
+        try:
+            self.rag_service.ingest_conversation(conv)
+        except Exception as exc:
+            logger.debug("RAG conversation index skipped for %s: %s", conv.conversation_id, exc)
+
+    def _delete_conversation_rag_safe(self, conversation_id: str) -> None:
+        """Purge deleted conversation chunks from RAG and conversation context cache."""
+        if self.rag_service is not None:
+            try:
+                self.rag_service.delete_by_source("conversation", conversation_id)
+            except Exception as exc:
+                logger.debug("RAG conversation delete skipped for %s: %s", conversation_id, exc)
+        if self.cache_service is not None:
+            try:
+                from backend.app.cache.models import CacheNamespace
+                self.cache_service.clear_namespace(CacheNamespace.CONVERSATION_CONTEXT)
+            except Exception:
+                pass
 
     async def get_conversation(self, conversation_id: str) -> Conversation:
         """Retrieve a conversation by ID."""
@@ -320,6 +350,7 @@ class ConversationService:
             conv_file = self.data_dir / f"{conversation_id}.json"
             if conv_file.exists():
                 conv_file.unlink(missing_ok=True)
+            self._delete_conversation_rag_safe(conversation_id)
             logger.info("Deleted conversation %s", conversation_id)
             return True
 
@@ -630,7 +661,12 @@ class ConversationService:
         # 2. Handle Intent
         if classification.intent == WorkItemIntent.ANSWER:
             # Conversational Response
-            messages_payload = self._build_answer_messages(conv, mode=mode, target_model=target_model)
+            messages_payload = self._build_answer_messages(
+                conv,
+                mode=mode,
+                target_model=target_model,
+                current_query=scrubbed_content,
+            )
 
             async with self.guard.acquire():
                 resp = await self.model_service.generate_chat(
@@ -769,6 +805,7 @@ class ConversationService:
             conv.messages.append(assistant_msg)
             conv.updated_at = assistant_msg.created_at
             self._persist_atomic(conv)
+            self._index_conversation_safe(conv)
 
         return assistant_msg, created_work_item
 
@@ -871,6 +908,15 @@ class ConversationService:
             ]
             lines.append("- Conversation work items: " + "; ".join(recent_wi))
 
+        if self.rag_service is not None:
+            try:
+                rag_st = self.rag_service.get_status()
+                lines.append(
+                    f"- RAG knowledge index: {rag_st.document_count} documents, {rag_st.chunk_count} searchable chunks"
+                )
+            except Exception:
+                pass
+
         return "\n".join(lines)
 
     def _build_answer_messages(
@@ -878,10 +924,38 @@ class ConversationService:
         conv: Conversation,
         mode: ChatMode = ChatMode.AUTO,
         target_model: str | None = None,
+        current_query: str = "",
     ) -> list[ChatMessage]:
-        """Build the system + live awareness + recent-turn context messages for an answer-only turn."""
+        """Build system + live awareness + RAG/memory recall + recent-turn context messages."""
         system_content = f"{DEFAULT_CHAT_SYSTEM_INSTRUCTION}\n\n{self._build_live_awareness_block(conv, mode=mode, target_model=target_model)}"
         messages_payload = [ChatMessage(role="system", content=system_content)]
+
+        query_text = current_query.strip()
+        if not query_text:
+            last_user = next((m for m in reversed(conv.messages) if m.role == "user"), None)
+            query_text = last_user.content if last_user else ""
+
+        if self.memory_service is not None and query_text:
+            try:
+                mem_ctx = self.memory_service.format_planner_prompt_context(query_text)
+                if mem_ctx:
+                    messages_payload.append(ChatMessage(role="system", content=mem_ctx))
+            except Exception as exc:
+                logger.debug("Memory recall skipped in chat context: %s", exc)
+
+        if self.rag_service is not None and (query_text or len(conv.messages) > 6):
+            try:
+                rag_ctx = self.rag_service.format_conversation_context(
+                    conv=conv,
+                    query_text=query_text,
+                    recent_window=6,
+                    max_tokens=1200,
+                )
+                if rag_ctx:
+                    messages_payload.append(ChatMessage(role="system", content=rag_ctx))
+            except Exception as exc:
+                logger.debug("RAG recall skipped in chat context: %s", exc)
+
         completed_summaries = [
             f"[Completed {w.intent.value}: {w.summary}]\n{w.result_summary[:1800]}"
             for w in conv.work_items[-3:]
@@ -1039,6 +1113,7 @@ class ConversationService:
                 conv.messages.append(assistant_msg)
                 conv.updated_at = assistant_msg.created_at
                 self._persist_atomic(conv)
+                self._index_conversation_safe(conv)
 
             yield {"type": "work_item", "work_item": created_work_item.model_dump(mode="json")}
             yield {"type": "token", "delta": reply_text}
@@ -1054,7 +1129,12 @@ class ConversationService:
         self._active_generations[conversation_id] = cancel_event
         chunks: list[str] = []
         try:
-            messages_payload = self._build_answer_messages(conv, mode=mode, target_model=target_model)
+            messages_payload = self._build_answer_messages(
+                conv,
+                mode=mode,
+                target_model=target_model,
+                current_query=scrubbed_content,
+            )
             chat_req = ChatRequest(model=target_model, temperature=0.7, messages=messages_payload)
             async with self.guard.acquire():
                 if hasattr(self.model_service, "stream_chat"):
@@ -1091,6 +1171,7 @@ class ConversationService:
                 conv.messages.append(assistant_msg)
                 conv.updated_at = assistant_msg.created_at
                 self._persist_atomic(conv)
+                self._index_conversation_safe(conv)
 
             yield {
                 "type": event_type,
@@ -1387,5 +1468,6 @@ class ConversationService:
             conv.messages.append(status_msg)
             conv.updated_at = now
             self._persist_atomic(conv)
+            self._index_conversation_safe(conv)
 
         return item, status_msg

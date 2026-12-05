@@ -4,7 +4,7 @@ import csv
 import io
 import json
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from backend.app.memory.backup import MemoryBackupService
 from backend.app.memory.database import MemoryDatabase
@@ -31,11 +31,38 @@ class MemoryService:
         retrieval_engine: MemoryRetrievalEngine,
         backup_service: MemoryBackupService,
         database: MemoryDatabase,
+        rag_service: Any = None,
     ) -> None:
         self.store = store
         self.retrieval_engine = retrieval_engine
         self.backup_service = backup_service
         self.db = database
+        self.rag_service = rag_service
+
+    def _sync_rag_record(self, rec: Optional[MemoryRecord]) -> None:
+        if self.rag_service is None or rec is None:
+            return
+        try:
+            if rec.status == MemoryStatus.ACTIVE:
+                self.rag_service.ingest_text(
+                    source_type="memory",
+                    source_id=rec.id,
+                    title=rec.key,
+                    text=f"[{rec.category.value}] {rec.key}: {rec.value}",
+                    metadata={"category": rec.category.value, "sensitivity": rec.sensitivity.value},
+                )
+            else:
+                self.rag_service.delete_by_source("memory", rec.id)
+        except Exception as exc:
+            logger.debug("Memory->RAG sync skipped for %s: %s", rec.id, exc)
+
+    def _delete_rag_record(self, memory_id: str) -> None:
+        if self.rag_service is None:
+            return
+        try:
+            self.rag_service.delete_by_source("memory", memory_id)
+        except Exception as exc:
+            logger.debug("Memory->RAG delete skipped for %s: %s", memory_id, exc)
 
     def propose_memory(
         self,
@@ -44,7 +71,9 @@ class MemoryService:
         actor: str = "agent",
     ) -> MemoryRecord:
         """Screen and create a new proposed memory record."""
-        return self.store.create_record(proposal, auto_approve=auto_approve, actor=actor)
+        rec = self.store.create_record(proposal, auto_approve=auto_approve, actor=actor)
+        self._sync_rag_record(rec)
+        return rec
 
     def get_memory(self, memory_id: str) -> Optional[MemoryRecord]:
         """Fetch memory record by ID."""
@@ -64,7 +93,9 @@ class MemoryService:
 
     def approve_memory(self, memory_id: str, reviewer: str = "operator") -> Optional[MemoryRecord]:
         """Promote a pending memory record to active status."""
-        return self.store.approve_proposal(memory_id, reviewer=reviewer)
+        rec = self.store.approve_proposal(memory_id, reviewer=reviewer)
+        self._sync_rag_record(rec)
+        return rec
 
     def update_memory(
         self,
@@ -73,15 +104,23 @@ class MemoryService:
         actor: str = "operator",
     ) -> Optional[MemoryRecord]:
         """Update an existing memory record."""
-        return self.store.update_record(memory_id, updates, actor=actor)
+        rec = self.store.update_record(memory_id, updates, actor=actor)
+        self._sync_rag_record(rec)
+        return rec
 
     def revoke_memory(self, memory_id: str, actor: str = "operator", reason: str = "") -> bool:
         """Revoke a memory record, removing it from active recall."""
-        return self.store.revoke_record(memory_id, actor=actor, reason=reason)
+        ok = self.store.revoke_record(memory_id, actor=actor, reason=reason)
+        if ok:
+            self._delete_rag_record(memory_id)
+        return ok
 
     def delete_memory(self, memory_id: str, actor: str = "operator") -> bool:
         """Permanently delete a memory record."""
-        return self.store.delete_record(memory_id, actor=actor)
+        ok = self.store.delete_record(memory_id, actor=actor)
+        if ok:
+            self._delete_rag_record(memory_id)
+        return ok
 
     def export_memories(self, format: str = "json") -> str:
         """Export all active memories formatted as JSON or CSV."""

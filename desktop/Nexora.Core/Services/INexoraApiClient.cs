@@ -160,4 +160,35 @@ public interface INexoraApiClient
 
     Task<IReadOnlyList<ToolExecutionEntryDto>> GetToolExecutionHistoryAsync(string? toolName = null, string? source = null, int limit = 100, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<ToolExecutionEntryDto>>(Array.Empty<ToolExecutionEntryDto>());
+
+    // Hybrid RAG & Multi-Tier Cache
+    Task<RagStatusDto> GetRagStatusAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagStatusDto());
+
+    Task<IReadOnlyList<RagDocumentDto>> ListRagDocumentsAsync(string? sourceType = null, string? query = null, int limit = 100, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<RagDocumentDto>>(Array.Empty<RagDocumentDto>());
+
+    Task<RagIngestResultDto> IngestRagFileAsync(string path, bool force = false, CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagIngestResultDto());
+
+    Task<RagDirectoryIngestResultDto> IngestRagDirectoryAsync(string path, string fileGlob = "*", bool recursive = true, bool force = false, CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagDirectoryIngestResultDto());
+
+    Task<RagQueryResponseDto> QueryRagAsync(string query, int topK = 6, string[]? sourceTypes = null, CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagQueryResponseDto { Query = query });
+
+    Task<bool> DeleteRagDocumentAsync(string docId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    Task<bool> ReindexConversationsRagAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    Task<CacheStatsDto> GetCacheStatsAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(new CacheStatsDto());
+
+    Task<CacheActionResponseDto> ClearCacheAsync(string? @namespace = null, CancellationToken cancellationToken = default)
+        => Task.FromResult(new CacheActionResponseDto());
+
+    Task<CacheActionResponseDto> PruneCacheAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(new CacheActionResponseDto());
 }

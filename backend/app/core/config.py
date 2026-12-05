@@ -72,6 +72,19 @@ class Settings(BaseSettings):
     # Phase 15 Chat-First Experience
     CONVERSATION_DATA_DIR: str = "data/conversations"
 
+    # Hybrid RAG & Multi-Tier Cache Configuration
+    RAG_DATA_DIR: str = "data/rag"
+    CACHE_DATA_DIR: str = "data/cache"
+    RAG_CHUNK_SIZE_CHARS: int = 1200
+    RAG_CHUNK_OVERLAP_CHARS: int = 180
+    RAG_AUTO_INDEX_THRESHOLD_BYTES: int = 16_384
+    RAG_EMBEDDING_MODEL: str = ""
+    CACHE_L1_MAX_ENTRIES: int = 512
+    CACHE_L1_MAX_BYTES: int = 33_554_432
+    CACHE_L2_MAX_BYTES: int = 268_435_456
+    CACHE_LLM_TTL_SECONDS: float = 1800.0
+    CACHE_WEB_TTL_SECONDS: float = 900.0
+
     # Phase 3 Real-World Tool Limits
     WORKSPACE_DIR: str = "data/workspace"
     ALLOW_UNRESTRICTED_FILESYSTEM: bool = True
@@ -236,6 +249,28 @@ class Settings(BaseSettings):
     def get_conversation_data_dir(self) -> Path:
         """Resolve data/conversations directory relative to workspace or absolute."""
         p = Path(self.CONVERSATION_DATA_DIR)
+        if p.is_absolute():
+            return p
+        if Path.cwd().name == "backend":
+            candidate = Path.cwd().parent / p
+        else:
+            candidate = Path.cwd() / p
+        return candidate.resolve()
+
+    def get_rag_data_dir(self) -> Path:
+        """Resolve data/rag directory relative to workspace or absolute."""
+        p = Path(self.RAG_DATA_DIR)
+        if p.is_absolute():
+            return p
+        if Path.cwd().name == "backend":
+            candidate = Path.cwd().parent / p
+        else:
+            candidate = Path.cwd() / p
+        return candidate.resolve()
+
+    def get_cache_data_dir(self) -> Path:
+        """Resolve data/cache directory relative to workspace or absolute."""
+        p = Path(self.CACHE_DATA_DIR)
         if p.is_absolute():
             return p
         if Path.cwd().name == "backend":
