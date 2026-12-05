@@ -53,6 +53,15 @@ def get_github_discovery(request: Request) -> GitHubDiscoveryService:
     return service
 
 
+def _sync_skills_rag(request: Request, manager: SkillManager) -> None:
+    rag = getattr(request.app.state, "rag_service", None)
+    if rag is not None and hasattr(rag, "sync_skills"):
+        try:
+            rag.sync_skills(manager)
+        except Exception as exc:
+            logger.debug("Skills->RAG sync skipped: %s", exc)
+
+
 @router.get("", response_model=list[SkillSummary])
 async def list_skills(
     enabled_only: bool = Query(False, description="Filter for enabled skills only"),
@@ -111,6 +120,7 @@ async def preview_github_skill(
 @router.post("/install", response_model=SkillBundle)
 async def install_skill(
     req: InstallSkillRequest,
+    request: Request,
     manager: SkillManager = Depends(get_skill_manager),
     discovery: GitHubDiscoveryService = Depends(get_github_discovery),
 ) -> SkillBundle:
@@ -154,12 +164,14 @@ async def install_skill(
             source_url=source_url,
             skill_sha256="",
         )
-        return manager.install_bundle(
+        installed = manager.install_bundle(
             manifest=manifest,
             instructions=instructions,
             provenance=provenance,
             set_active=True,
         )
+        _sync_skills_rag(request, manager)
+        return installed
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -170,14 +182,17 @@ async def install_skill(
 @router.post("/import/folder", response_model=SkillBundle)
 async def import_skill_folder(
     req: SkillImportFolderRequest,
+    request: Request,
     importer: SkillImporterService = Depends(get_skill_importer),
 ) -> SkillBundle:
     """Import a skill bundle from a local directory, disabled by default for review."""
     try:
-        return importer.import_from_folder(
+        bundle = importer.import_from_folder(
             folder_path=req.folder_path,
             enable_immediately=req.enable_immediately,
         )
+        _sync_skills_rag(request, importer.manager)
+        return bundle
     except SkillImportError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -188,16 +203,19 @@ async def import_skill_folder(
 @router.post("/import/paste", response_model=SkillBundle)
 async def import_skill_paste(
     req: SkillImportPasteRequest,
+    request: Request,
     importer: SkillImporterService = Depends(get_skill_importer),
 ) -> SkillBundle:
     """Import a skill bundle directly from YAML/JSON manifest and markdown instructions."""
     try:
-        return importer.import_from_paste(
+        bundle = importer.import_from_paste(
             manifest_yaml=req.manifest_yaml,
             instructions=req.instructions,
             enable_immediately=req.enable_immediately,
             source_note=req.source_note or "pasted",
         )
+        _sync_skills_rag(request, importer.manager)
+        return bundle
     except SkillImportError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -241,6 +259,7 @@ async def get_skill(
 async def patch_skill(
     skill_id: str,
     patch: SkillPatchRequest,
+    request: Request,
     manager: SkillManager = Depends(get_skill_manager),
 ) -> SkillBundle:
     """Toggle skill enabled status or switch active version."""
@@ -248,6 +267,7 @@ async def patch_skill(
         bundle = manager.patch_skill(skill_id=skill_id, patch=patch)
         if not bundle:
             raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found.")
+        _sync_skills_rag(request, manager)
         return bundle
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -256,6 +276,7 @@ async def patch_skill(
 @router.delete("/{skill_id}")
 async def delete_skill(
     skill_id: str,
+    request: Request,
     version: Optional[str] = Query(None, description="Specific version to delete or entire skill"),
     manager: SkillManager = Depends(get_skill_manager),
 ) -> dict:
@@ -263,4 +284,5 @@ async def delete_skill(
     deleted = manager.delete_skill(skill_id=skill_id, version=version)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found.")
+    _sync_skills_rag(request, manager)
     return {"status": "deleted", "id": skill_id, "version": version}

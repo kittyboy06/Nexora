@@ -953,6 +953,12 @@ class ConversationService:
                 )
                 if rag_ctx:
                     messages_payload.append(ChatMessage(role="system", content=rag_ctx))
+                if query_text and hasattr(self.rag_service, "format_capability_guidance"):
+                    cap_ctx = self.rag_service.format_capability_guidance(
+                        query_text, max_tools=5, max_mcp=2, max_tokens=400
+                    )
+                    if cap_ctx:
+                        messages_payload.append(ChatMessage(role="system", content=cap_ctx))
             except Exception as exc:
                 logger.debug("RAG recall skipped in chat context: %s", exc)
 

@@ -70,6 +70,15 @@ def get_tool_registry(request: Request) -> ToolRegistry:
     return tool_registry
 
 
+def _sync_mcp_rag(request: Request, registry: McpServerRegistry) -> None:
+    rag = getattr(request.app.state, "rag_service", None)
+    if rag is not None and hasattr(rag, "sync_mcp_servers"):
+        try:
+            rag.sync_mcp_servers(registry)
+        except Exception as exc:
+            logger.debug("MCP->RAG sync skipped: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Vault Secret Endpoints
 # ---------------------------------------------------------------------------
@@ -131,12 +140,14 @@ async def test_mcp_connection(
 @router.post("/onboard/approve", response_model=McpServerRecord)
 async def approve_mcp_manifest(
     req: McpOnboardApproveRequest,
+    request: Request,
     onboarding: McpOnboardingService = Depends(get_mcp_onboarding),
 ) -> McpServerRecord:
     """Approve MCP server manifest and bind immutable fingerprint."""
     record = onboarding.approve_manifest(req.server_id, operator=req.operator)
     if not record:
         raise HTTPException(status_code=404, detail=f"Server '{req.server_id}' not found.")
+    _sync_mcp_rag(request, onboarding.registry)
     return record
 
 
@@ -156,6 +167,7 @@ async def list_servers(
 @router.post("/servers", response_model=McpServerRecord)
 async def register_server(
     req: McpServerCreateRequest,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
 ) -> McpServerRecord:
     """Register a new MCP server configuration. Requires approval before launch."""
@@ -176,7 +188,9 @@ async def register_server(
         headers=req.headers,
         is_approved=False,
     )
-    return registry.register_server(cfg)
+    created = registry.register_server(cfg)
+    _sync_mcp_rag(request, registry)
+    return created
 
 
 @router.get("/servers/{server_id}", response_model=McpServerRecord)
@@ -195,6 +209,7 @@ async def get_server(
 async def update_server(
     server_id: str,
     update: McpServerUpdateRequest,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
     pool: McpSessionPool = Depends(get_mcp_session_pool),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
@@ -207,12 +222,14 @@ async def update_server(
     updated = registry.update_server(server_id, update)
     if not updated:
         raise HTTPException(status_code=404, detail=f"Server '{server_id}' not found.")
+    _sync_mcp_rag(request, registry)
     return updated
 
 
 @router.delete("/servers/{server_id}")
 async def delete_server(
     server_id: str,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
     pool: McpSessionPool = Depends(get_mcp_session_pool),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
@@ -224,24 +241,28 @@ async def delete_server(
     deleted = registry.delete_server(server_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Server '{server_id}' not found.")
+    _sync_mcp_rag(request, registry)
     return {"status": "deleted", "id": server_id}
 
 
 @router.post("/servers/{server_id}/approve", response_model=McpServerRecord)
 async def approve_server(
     server_id: str,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
 ) -> McpServerRecord:
     """Explicit operator approval for server launch configuration."""
     approved = registry.approve_server(server_id)
     if not approved:
         raise HTTPException(status_code=404, detail=f"Server '{server_id}' not found.")
+    _sync_mcp_rag(request, registry)
     return approved
 
 
 @router.post("/servers/{server_id}/connect", response_model=McpServerRecord)
 async def connect_server(
     server_id: str,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
     pool: McpSessionPool = Depends(get_mcp_session_pool),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
@@ -275,6 +296,7 @@ async def connect_server(
             advertised_tools=session.record.advertised_tools,
             protocol_version=session.record.protocol_version,
         )
+        _sync_mcp_rag(request, registry)
         return updated or session.record
     except McpSecurityError as e:
         raise HTTPException(status_code=403, detail=str(e))
@@ -286,6 +308,7 @@ async def connect_server(
 @router.post("/servers/{server_id}/disconnect")
 async def disconnect_server(
     server_id: str,
+    request: Request,
     registry: McpServerRegistry = Depends(get_mcp_registry),
     pool: McpSessionPool = Depends(get_mcp_session_pool),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
@@ -297,6 +320,7 @@ async def disconnect_server(
 
     await pool.disconnect_server(server_id)
     McpCapabilityBridge.unregister_server_tools(server_id, tool_registry)
+    _sync_mcp_rag(request, registry)
     return {"status": "disconnected", "id": server_id}
 
 

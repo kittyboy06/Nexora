@@ -274,6 +274,7 @@ async def lifespan(app: FastAPI):
         model_service=model_router_service,
         registry=tool_registry,
         guard=guard,
+        rag_service=rag_service,
     )
 
     # Initialize Phase 8 Universal MCP Platform
@@ -419,14 +420,18 @@ async def lifespan(app: FastAPI):
     )
     app.state.conversation_service = conversation_service
 
-    # Incrementally index existing conversations on startup (skips unchanged hashes)
+    # Incrementally index existing conversations and capabilities (tools, MCP, skills) on startup
     try:
+        tool_registry.attach_rag_service(rag_service)
+        rag_service.sync_tools(tool_registry)
+        rag_service.sync_mcp_servers(mcp_registry)
+        rag_service.sync_skills(skill_manager)
         existing_convs = await conversation_service.list_conversations()
         for existing_conv in existing_convs:
             if existing_conv.messages:
                 rag_service.ingest_conversation(existing_conv)
     except Exception as exc:
-        logger.debug("Startup conversation RAG sync skipped: %s", exc)
+        logger.debug("Startup RAG capability/conversation sync skipped: %s", exc)
 
     logger.info("Phase 2, 3, 6, 7, 8, 14, and 15 components initialized.")
 

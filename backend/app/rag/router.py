@@ -125,3 +125,16 @@ async def reindex_conversations(request: Request) -> dict[str, Any]:
         else:
             indexed += 1
     return {"total_conversations": len(convs), "indexed": indexed, "skipped_unchanged": skipped}
+
+
+@router.post("/reindex/capabilities", summary="Sync registered tools, MCP servers, and enabled skills into RAG")
+async def reindex_capabilities(request: Request) -> dict[str, Any]:
+    rag = _get_rag_service(request)
+    tool_reg = getattr(request.app.state, "tool_registry", None)
+    mcp_reg = getattr(request.app.state, "mcp_registry", None)
+    skill_mgr = getattr(request.app.state, "skill_manager", None)
+    return {
+        "tools": rag.sync_tools(tool_reg),
+        "mcp_servers": rag.sync_mcp_servers(mcp_reg),
+        "skills": rag.sync_skills(skill_mgr),
+    }

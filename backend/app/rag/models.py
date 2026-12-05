@@ -16,6 +16,9 @@ class RagSourceType(str, Enum):
     TASK = "task"
     RESEARCH = "research"
     NOTE = "note"
+    TOOL = "tool"
+    MCP = "mcp"
+    SKILL = "skill"
 
 
 class RagDocumentRecord(BaseModel):

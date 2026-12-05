@@ -44,8 +44,25 @@ class ToolRegistry:
         self._tools: dict[str, BaseTool] = {}
         self._overrides_file = overrides_file
         self._overrides: dict[str, dict[str, Any]] = {}
+        self._rag_service: Any = None
         if self._overrides_file:
             self._load_overrides()
+
+    def attach_rag_service(self, rag_service: Any) -> None:
+        """Attach a RagService for automatic live tool indexing on registry changes."""
+        self._rag_service = rag_service
+
+    def _sync_tool_rag(self, name: str) -> None:
+        if self._rag_service is None:
+            return
+        try:
+            tool = self._tools.get(name)
+            if tool is not None:
+                self._rag_service.sync_single_tool(tool, self)
+            else:
+                self._rag_service.delete_by_source("tool", name)
+        except Exception as exc:
+            logger.debug("Tool->RAG live sync skipped for %s: %s", name, exc)
 
     def _load_overrides(self) -> None:
         if not self._overrides_file or not self._overrides_file.exists():
@@ -97,12 +114,14 @@ class ToolRegistry:
             logger.warning("Overwriting existing tool registration: %s", tool.name)
         self._tools[tool.name] = tool
         logger.debug("Registered tool: %s (risk=%s)", tool.name, tool.risk_level.value)
+        self._sync_tool_rag(tool.name)
 
     def unregister(self, name: str) -> bool:
         """Unregister a tool by name."""
         if name in self._tools:
             del self._tools[name]
             logger.debug("Unregistered tool: %s", name)
+            self._sync_tool_rag(name)
             return True
         return False
 
@@ -121,6 +140,7 @@ class ToolRegistry:
         entry["enabled"] = bool(enabled)
         self._overrides[name] = entry
         self._save_overrides()
+        self._sync_tool_rag(name)
         return True
 
     def get_effective_risk(self, tool: BaseTool) -> RiskLevel:
@@ -140,6 +160,7 @@ class ToolRegistry:
         entry["risk_level"] = risk_level.value
         self._overrides[name] = entry
         self._save_overrides()
+        self._sync_tool_rag(name)
         return True
 
     def list_tools(self) -> list[BaseTool]:

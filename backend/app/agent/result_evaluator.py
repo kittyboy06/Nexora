@@ -194,10 +194,12 @@ class ResultEvaluator:
         model_service: ModelProvider,
         registry: ToolRegistry,
         guard: InferenceGuard,
+        rag_service: Any | None = None,
     ):
         self.model_service = model_service
         self.registry = registry
         self.guard = guard
+        self.rag_service = rag_service
 
     async def evaluate_failure(
         self,
@@ -211,6 +213,15 @@ class ResultEvaluator:
             for r in (task.execution_trace or [])
             if r.status == StepStatus.SUCCEEDED and r.output not in (None, "")
         ]
+        specs = self.registry.get_specs()
+        if self.rag_service is not None and hasattr(self.rag_service, "recommend_tools"):
+            try:
+                rec_query = f"{task.prompt} {step.description} {result.error or ''}"
+                hits = self.rag_service.recommend_tools(rec_query, top_k=10)
+                rank_map = {h.source_id: idx for idx, h in enumerate(hits)}
+                specs = sorted(specs, key=lambda s: (0, rank_map[s["name"]]) if s.get("name") in rank_map else (1, 0))
+            except Exception:
+                pass
         prompt = EVALUATOR_PROMPT.format(
             goal=task.plan.goal if task.plan else task.prompt,
             prior_succeeded="; ".join(prior_succeeded) if prior_succeeded else "None",
@@ -218,7 +229,7 @@ class ResultEvaluator:
             tool_name=step.tool_call.tool_name,
             arguments=json.dumps(step.tool_call.arguments),
             error_message=result.error or "Unknown failure",
-            tools_spec=compact_tool_specs(self.registry.get_specs()),
+            tools_spec=compact_tool_specs(specs),
         )
 
         messages = [

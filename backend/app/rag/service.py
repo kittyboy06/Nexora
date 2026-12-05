@@ -913,3 +913,287 @@ class RagService:
             + "\n".join(blocks)
             + "\n</recalled_rag_context>"
         )
+
+    # ------------------------------------------------------------------
+    # Capability RAG: Tools Collection, MCP Servers, and Skills
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _format_tool_doc(tool: Any, registry: Any) -> tuple[str, dict[str, Any]]:
+        """Render a Tool instance into rich searchable text + metadata for RAG."""
+        source, source_id = (
+            registry.infer_source(tool) if hasattr(registry, "infer_source") else ("native", None)
+        )
+        category = registry.infer_category(tool) if hasattr(registry, "infer_category") else ""
+        risk = (
+            registry.get_effective_risk(tool).value
+            if hasattr(registry, "get_effective_risk")
+            else tool.risk_level.value
+        )
+        spec = tool.get_spec() if hasattr(tool, "get_spec") else {}
+        params = spec.get("parameters") or {}
+        props = params.get("properties") or {}
+        required = set(params.get("required") or [])
+
+        param_lines: list[str] = []
+        for pname, pspec in props.items():
+            ptype = pspec.get("type")
+            if not ptype and "anyOf" in pspec:
+                types = [o.get("type") for o in pspec["anyOf"] if o.get("type") and o.get("type") != "null"]
+                ptype = types[0] if types else "any"
+            ptype = ptype or "any"
+            req_tag = "required" if pname in required else "optional"
+            pdesc = (pspec.get("description") or "").strip()
+            param_lines.append(f"- {pname} ({ptype}, {req_tag}): {pdesc}" if pdesc else f"- {pname} ({ptype}, {req_tag})")
+
+        readable_name = tool.name.replace("_", " ")
+        lines = [
+            f"Tool: {tool.name} ({readable_name})",
+            f"Category: {category}",
+            f"Source: {source}" + (f" ({source_id})" if source_id else ""),
+            f"Risk Level: {risk}",
+            f"Description: {(tool.description or '').strip()}",
+        ]
+        if param_lines:
+            lines.append("Parameters:")
+            lines.extend(param_lines)
+
+        meta = {
+            "tool_name": tool.name,
+            "category": category,
+            "source": source,
+            "source_id": source_id,
+            "risk_level": risk,
+            "parameters": list(props.keys()),
+        }
+        return "\n".join(lines), meta
+
+    def sync_single_tool(self, tool: Any, registry: Any) -> None:
+        """Index or remove a single tool in RAG when registered/updated/disabled."""
+        if tool is None or not getattr(tool, "name", None):
+            return
+        if hasattr(registry, "is_enabled") and not registry.is_enabled(tool.name):
+            self.delete_by_source(RagSourceType.TOOL, tool.name)
+            return
+        doc_text, meta = self._format_tool_doc(tool, registry)
+        self.ingest_text(
+            source_type=RagSourceType.TOOL,
+            source_id=tool.name,
+            title=tool.name,
+            text=doc_text,
+            metadata=meta,
+        )
+
+    def sync_tools(self, registry: Any) -> dict[str, int]:
+        """Synchronize all enabled tools from ToolRegistry into the RAG index."""
+        if registry is None:
+            return {"indexed": 0, "skipped": 0, "removed": 0}
+        tools = registry.list_tools() if hasattr(registry, "list_tools") else []
+        enabled_names: set[str] = set()
+        indexed = 0
+        skipped = 0
+
+        for tool in tools:
+            if hasattr(registry, "is_enabled") and not registry.is_enabled(tool.name):
+                continue
+            enabled_names.add(tool.name)
+            doc_text, meta = self._format_tool_doc(tool, registry)
+            res = self.ingest_text(
+                source_type=RagSourceType.TOOL,
+                source_id=tool.name,
+                title=tool.name,
+                text=doc_text,
+                metadata=meta,
+            )
+            if res.skipped_unchanged:
+                skipped += 1
+            else:
+                indexed += 1
+
+        removed = 0
+        for existing in self.list_documents(source_type=RagSourceType.TOOL.value, limit=500):
+            if existing.source_id not in enabled_names:
+                if self.delete_document(existing.doc_id):
+                    removed += 1
+        return {"indexed": indexed, "skipped": skipped, "removed": removed}
+
+    def sync_mcp_servers(self, mcp_registry: Any) -> dict[str, int]:
+        """Synchronize registered MCP servers and their advertised tools into RAG."""
+        if mcp_registry is None or not hasattr(mcp_registry, "list_servers"):
+            return {"indexed": 0, "skipped": 0, "removed": 0}
+
+        active_ids: set[str] = set()
+        indexed = 0
+        skipped = 0
+
+        for rec in mcp_registry.list_servers():
+            cfg = rec.config
+            if not getattr(cfg, "is_enabled", True):
+                continue
+            active_ids.add(cfg.id)
+            tool_lines = [
+                f"- mcp__{cfg.id}__{t.name}: {t.description or 'MCP tool'}"
+                for t in (rec.advertised_tools or [])
+            ]
+            status_val = getattr(rec.status, "value", str(rec.status))
+            lines = [
+                f"MCP Server: {cfg.name} (id={cfg.id})",
+                f"Transport: {cfg.transport}, Status: {status_val}, Approved: {cfg.is_approved}",
+                f"Description: {(cfg.description or '').strip()}",
+            ]
+            if cfg.url:
+                lines.append(f"URL: {cfg.url}")
+            if tool_lines:
+                lines.append(f"Advertised Tools ({len(tool_lines)}):")
+                lines.extend(tool_lines)
+
+            res = self.ingest_text(
+                source_type=RagSourceType.MCP,
+                source_id=cfg.id,
+                title=f"MCP: {cfg.name} ({cfg.id})",
+                text="\n".join(lines),
+                metadata={
+                    "server_id": cfg.id,
+                    "status": status_val,
+                    "transport": cfg.transport,
+                    "tool_count": len(tool_lines),
+                },
+            )
+            if res.skipped_unchanged:
+                skipped += 1
+            else:
+                indexed += 1
+
+        removed = 0
+        for existing in self.list_documents(source_type=RagSourceType.MCP.value, limit=500):
+            if existing.source_id not in active_ids:
+                if self.delete_document(existing.doc_id):
+                    removed += 1
+        return {"indexed": indexed, "skipped": skipped, "removed": removed}
+
+    def sync_skills(self, skill_manager: Any) -> dict[str, int]:
+        """Synchronize enabled valid skills (manifest + SKILL.md instructions) into RAG."""
+        if skill_manager is None or not hasattr(skill_manager, "list_skills"):
+            return {"indexed": 0, "skipped": 0, "removed": 0}
+
+        active_ids: set[str] = set()
+        indexed = 0
+        skipped = 0
+
+        for summary in skill_manager.list_skills(enabled_only=True):
+            bundle = skill_manager.get_skill(summary.id)
+            if not bundle or not bundle.is_valid or not bundle.is_enabled:
+                continue
+            m = bundle.manifest
+            active_ids.add(m.id)
+            tags_str = ", ".join(m.tags or [])
+            req_tools = ", ".join(m.required_tools or [])
+            roles_str = ", ".join(m.target_roles or [])
+            text = (
+                f"Skill: {m.name} (id={m.id}, v{m.version})\n"
+                f"Description: {m.description}\n"
+                f"Tags: {tags_str}\n"
+                f"Target Roles: {roles_str}\n"
+                f"Required Tools: {req_tools}\n\n"
+                f"{bundle.instructions}"
+            )
+            res = self.ingest_text(
+                source_type=RagSourceType.SKILL,
+                source_id=m.id,
+                title=f"Skill: {m.name}",
+                text=text,
+                metadata={
+                    "skill_id": m.id,
+                    "tags": list(m.tags or []),
+                    "required_tools": list(m.required_tools or []),
+                },
+            )
+            if res.skipped_unchanged:
+                skipped += 1
+            else:
+                indexed += 1
+
+        removed = 0
+        for existing in self.list_documents(source_type=RagSourceType.SKILL.value, limit=500):
+            if existing.source_id not in active_ids:
+                if self.delete_document(existing.doc_id):
+                    removed += 1
+        return {"indexed": indexed, "skipped": skipped, "removed": removed}
+
+    def recommend_tools(self, query_text: str, top_k: int = 12) -> list[RagSearchHit]:
+        """Return top RAG-matched tools for a task/chat prompt."""
+        if not query_text or not query_text.strip():
+            return []
+        resp = self.query(
+            query_text=query_text,
+            top_k=top_k,
+            source_types=[RagSourceType.TOOL.value],
+            max_tokens=2400,
+        )
+        return resp.hits
+
+    def recommend_skills(self, query_text: str, top_k: int = 4) -> list[str]:
+        """Return top RAG-matched enabled skill IDs for a prompt."""
+        if not query_text or not query_text.strip():
+            return []
+        resp = self.query(
+            query_text=query_text,
+            top_k=top_k,
+            source_types=[RagSourceType.SKILL.value],
+            max_tokens=1200,
+        )
+        seen: list[str] = []
+        for h in resp.hits:
+            if h.source_id and h.source_id not in seen:
+                seen.append(h.source_id)
+        return seen
+
+    def format_capability_guidance(
+        self,
+        query_text: str,
+        max_tools: int = 10,
+        max_mcp: int = 3,
+        max_tokens: int = 900,
+    ) -> str:
+        """Build a focused capability recommendation block (full tool specs + MCP servers) for prompts."""
+        if not query_text or not query_text.strip():
+            return ""
+        tool_hits = self.recommend_tools(query_text, top_k=max_tools)
+        mcp_resp = self.query(
+            query_text=query_text,
+            top_k=max_mcp,
+            source_types=[RagSourceType.MCP.value],
+            max_tokens=500,
+        )
+        if not tool_hits and not mcp_resp.hits:
+            return ""
+
+        char_budget = max_tokens * 4
+        used = 0
+        lines: list[str] = []
+        seen_tools: set[str] = set()
+
+        for h in tool_hits:
+            if h.source_id in seen_tools:
+                continue
+            seen_tools.add(h.source_id)
+            snippet = h.text.strip()[:700]
+            if used + len(snippet) > char_budget and lines:
+                break
+            lines.append(snippet)
+            used += len(snippet)
+
+        for mh in mcp_resp.hits:
+            snippet = mh.text.strip()[:500]
+            if used + len(snippet) > char_budget and lines:
+                break
+            lines.append(snippet)
+            used += len(snippet)
+
+        if not lines:
+            return ""
+        return (
+            "[RAG-MATCHED TOOLS & MCP CAPABILITIES]\n"
+            "Most relevant tools and MCP servers retrieved for this request (with full parameter details):\n\n"
+            + "\n\n---\n\n".join(lines)
+        )

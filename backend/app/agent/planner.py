@@ -159,18 +159,39 @@ class Planner:
             return []
         lowered = prompt.casefold()
         selected: list[str] = []
+        valid_ids: set[str] = set()
         for summary in summaries:
             bundle = self.skill_manager.get_skill(summary.id)
             if not bundle or not bundle.is_valid:
                 continue
+            valid_ids.add(summary.id)
             tags = [t.lower() for t in (bundle.manifest.tags or [])]
             if "always" in tags or any(tag in lowered for tag in tags):
                 selected.append(summary.id)
+
+        if self.rag_service is not None and hasattr(self.rag_service, "recommend_skills"):
+            try:
+                for sid in self.rag_service.recommend_skills(prompt, top_k=4):
+                    if sid in valid_ids and sid not in selected:
+                        selected.append(sid)
+            except Exception as exc:
+                logger.debug("Skill RAG recommendation skipped: %s", exc)
+
         return selected[:4]
 
     def _scoped_specs_for(self, task_kind: TaskKind | None, prompt: str) -> list[dict[str, Any]]:
-        # Decision D1: Always inject all enabled registered tools (Native + MCP + Generated).
-        return self.registry.get_specs()
+        # Decision D1: Always inject all enabled registered tools (Native + MCP + Generated),
+        # ordered so RAG-matched tools appear first for reliable small-model pickup.
+        specs = self.registry.get_specs()
+        if not prompt or self.rag_service is None or not hasattr(self.rag_service, "recommend_tools"):
+            return specs
+        try:
+            hits = self.rag_service.recommend_tools(prompt, top_k=15)
+            rank_map = {h.source_id: idx for idx, h in enumerate(hits)}
+            return sorted(specs, key=lambda s: (0, rank_map[s["name"]]) if s.get("name") in rank_map else (1, 0))
+        except Exception as exc:
+            logger.debug("Tool RAG prioritization skipped: %s", exc)
+            return specs
 
     def _build_system_prompt(
         self,
@@ -192,6 +213,15 @@ class Planner:
         )
         if profile_instruction:
             base_prompt += f"\n\nSpecialist instructions:\n{profile_instruction}"
+        if self.rag_service is not None and prompt.strip() and hasattr(self.rag_service, "format_capability_guidance"):
+            try:
+                cap_guidance = self.rag_service.format_capability_guidance(
+                    prompt, max_tools=10, max_mcp=3, max_tokens=900
+                )
+                if cap_guidance:
+                    base_prompt += f"\n\n{cap_guidance}"
+            except Exception as exc:
+                logger.debug("Planner capability RAG guidance skipped: %s", exc)
         if self.skill_composer and self.skill_manager:
             skill_ids = self._select_skill_ids(prompt)
             if skill_ids:

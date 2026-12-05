@@ -67,18 +67,18 @@ class RagIngestDirectoryTool(BaseTool):
 
 
 class RagQueryArgs(BaseModel):
-    query: str = Field(..., min_length=1, description="Question or keywords to search across indexed files, chat history, tasks, and research")
+    query: str = Field(..., min_length=1, description="Question or keywords to search across indexed files, chat history, tasks, tools, MCP servers, and skills")
     top_k: int = Field(default=6, ge=1, le=20)
     source_types: Optional[list[str]] = Field(
         default=None,
-        description="Optional source type filter: file, conversation, memory, task, research",
+        description="Optional source type filter: file, conversation, memory, task, research, tool, mcp, skill",
     )
     max_tokens: int = Field(default=1600, ge=200, le=6000)
 
 
 class RagQueryTool(BaseTool):
     name = "rag_query"
-    description = "Hybrid semantic + keyword search across remembered large files, past chats, completed tasks, and web research."
+    description = "Hybrid semantic + keyword search across remembered large files, past chats, tools, MCP servers, skills, tasks, and web research."
     risk_level = RiskLevel.SAFE
     category = "09 Memory & Knowledge"
     args_schema = RagQueryArgs
