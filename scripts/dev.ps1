@@ -67,7 +67,7 @@ function Start-DevBackendProcess {
     param([string]$PythonExe, [int]$ListenPort)
     $env:PYTHONPATH = $RepoRoot
     $proc = Start-Process -FilePath $PythonExe `
-        -ArgumentList @("-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", "$ListenPort", "--reload") `
+        -ArgumentList @("-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", "$ListenPort", "--reload", "--no-use-colors", "--no-access-log", "--log-level", "warning") `
         -WorkingDirectory $RepoRoot `
         -PassThru `
         -WindowStyle Minimized
@@ -108,7 +108,7 @@ switch ($Mode) {
     "backend" {
         Write-Host "Starting NEXORA Backend at $BaseUrl (Docs: $BaseUrl/docs)..." -ForegroundColor Cyan
         $env:PYTHONPATH = $RepoRoot
-        & $PythonExe -m uvicorn backend.app.main:app --host 127.0.0.1 --port $Port --reload
+        & $PythonExe -m uvicorn backend.app.main:app --host 127.0.0.1 --port $Port --reload --no-use-colors --no-access-log --log-level warning
         exit $LASTEXITCODE
     }
 

@@ -124,7 +124,7 @@ echo Press Ctrl+C to terminate the server.
 echo ======================================================================
 echo.
 
-%RUN_CMD% --host %HOST% --port %PORT% %RELOAD%
+%RUN_CMD% --host %HOST% --port %PORT% %RELOAD% --no-use-colors --no-access-log --log-level warning
 
 if %ERRORLEVEL% neq 0 (
     echo.

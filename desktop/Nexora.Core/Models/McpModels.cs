@@ -29,6 +29,12 @@ public class McpServerConfigDto
     [JsonPropertyName("working_dir")]
     public string? WorkingDir { get; set; }
 
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string> Headers { get; set; } = new();
+
     [JsonPropertyName("is_approved")]
     public bool IsApproved { get; set; }
 
@@ -125,6 +131,9 @@ public class McpServerCreateRequestDto
     [JsonPropertyName("description")]
     public string Description { get; set; } = string.Empty;
 
+    [JsonPropertyName("transport")]
+    public string Transport { get; set; } = "stdio";
+
     [JsonPropertyName("command")]
     public string Command { get; set; } = string.Empty;
 
@@ -136,6 +145,12 @@ public class McpServerCreateRequestDto
 
     [JsonPropertyName("working_dir")]
     public string? WorkingDir { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string> Headers { get; set; } = new();
 }
 
 public class McpServerUpdateRequestDto
@@ -145,6 +160,9 @@ public class McpServerUpdateRequestDto
 
     [JsonPropertyName("description")]
     public string? Description { get; set; }
+
+    [JsonPropertyName("transport")]
+    public string? Transport { get; set; }
 
     [JsonPropertyName("command")]
     public string? Command { get; set; }
@@ -157,6 +175,12 @@ public class McpServerUpdateRequestDto
 
     [JsonPropertyName("working_dir")]
     public string? WorkingDir { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string>? Headers { get; set; }
 
     [JsonPropertyName("is_enabled")]
     public bool? IsEnabled { get; set; }

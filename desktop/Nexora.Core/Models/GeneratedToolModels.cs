@@ -173,3 +173,104 @@ public class ToolUpdateRequestDto
     [JsonPropertyName("target_version")]
     public string? TargetVersion { get; set; }
 }
+
+public class CentralToolItemDto
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "native";
+
+    [JsonPropertyName("source_id")]
+    public string? SourceId { get; set; }
+
+    [JsonPropertyName("category")]
+    public string Category { get; set; } = "15 Workflow & Skills";
+
+    [JsonPropertyName("risk_level")]
+    public string RiskLevel { get; set; } = "SAFE";
+
+    [JsonPropertyName("default_risk_level")]
+    public string DefaultRiskLevel { get; set; } = "SAFE";
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("parameters")]
+    public List<string> Parameters { get; set; } = new();
+
+    public string ToggleButtonLabel => Enabled ? "Disable" : "Enable";
+    public string SourceBadge => Source.ToUpperInvariant();
+}
+
+public class ToolListResponseDto
+{
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("tools")]
+    public List<CentralToolItemDto> Tools { get; set; } = new();
+}
+
+public class CentralToolPatchRequestDto
+{
+    [JsonPropertyName("enabled")]
+    public bool? Enabled { get; set; }
+
+    [JsonPropertyName("risk_level")]
+    public string? RiskLevel { get; set; }
+}
+
+public class CentralToolPatchResponseDto
+{
+    [JsonPropertyName("tool")]
+    public CentralToolItemDto? Tool { get; set; }
+}
+
+public class ToolExecutionEntryDto
+{
+    [JsonPropertyName("execution_id")]
+    public string ExecutionId { get; set; } = string.Empty;
+
+    [JsonPropertyName("task_id")]
+    public string TaskId { get; set; } = string.Empty;
+
+    [JsonPropertyName("tool_name")]
+    public string ToolName { get; set; } = string.Empty;
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "native";
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("risk_level")]
+    public string RiskLevel { get; set; } = "SAFE";
+
+    [JsonPropertyName("duration_ms")]
+    public double DurationMs { get; set; }
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("created_at")]
+    public string CreatedAt { get; set; } = string.Empty;
+
+    public string DurationLabel => $"{DurationMs:0.#} ms";
+}
+
+public class ToolHistoryResponseDto
+{
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("entries")]
+    public List<ToolExecutionEntryDto> Entries { get; set; } = new();
+}

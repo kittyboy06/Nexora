@@ -1,8 +1,10 @@
 """Headless Playwright Browser Engine with Ephemeral Task Contexts and Route Filtering."""
 
+import asyncio
 import hashlib
 import logging
 import re
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -47,6 +49,42 @@ class PlaywrightBrowserEngine(FetchEngine):
 
         pol = policy or DomainPolicy()
         validated_url = validate_url_against_ssrf(url, pol)
+
+        if sys.platform == "win32" and isinstance(asyncio.get_running_loop(), asyncio.SelectorEventLoop):
+            return await asyncio.to_thread(self._run_in_proactor_loop, validated_url, pol, take_screenshot)
+
+        try:
+            return await self._fetch_async(validated_url, pol, take_screenshot)
+        except NotImplementedError:
+            if sys.platform == "win32":
+                return await asyncio.to_thread(self._run_in_proactor_loop, validated_url, pol, take_screenshot)
+            raise
+
+    def _run_in_proactor_loop(
+        self,
+        validated_url: str,
+        pol: DomainPolicy,
+        take_screenshot: bool,
+    ) -> FetchResult:
+        """Run Playwright on a dedicated Windows ProactorEventLoop when main loop is SelectorEventLoop."""
+        loop = asyncio.ProactorEventLoop()  # type: ignore[attr-defined]
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(self._fetch_async(validated_url, pol, take_screenshot))
+        finally:
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            asyncio.set_event_loop(None)
+            loop.close()
+
+    async def _fetch_async(
+        self,
+        validated_url: str,
+        pol: DomainPolicy,
+        take_screenshot: bool,
+    ) -> FetchResult:
 
         browser: Optional[Browser] = None
         context: Optional[BrowserContext] = None

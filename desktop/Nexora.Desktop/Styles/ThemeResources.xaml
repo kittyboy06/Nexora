@@ -97,6 +97,14 @@
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717" />
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#4D75F5" />
             <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#F5EEDC" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="#303030" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="#383838" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="#262626" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="#E6DFCE" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPointerOver" Color="#FFCE32" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPressed" Color="#4D75F5" />
+            <SolidColorBrush x:Key="ExpanderContentBackground" Color="#303030" />
+            <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="#E6DFCE" />
         </ResourceDictionary>
 
         <!-- DARK THEME -->
@@ -187,6 +195,14 @@
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717" />
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#4D75F5" />
             <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#F5EEDC" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="#303030" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="#383838" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="#262626" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="#E6DFCE" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPointerOver" Color="#FFCE32" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPressed" Color="#4D75F5" />
+            <SolidColorBrush x:Key="ExpanderContentBackground" Color="#303030" />
+            <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="#E6DFCE" />
         </ResourceDictionary>
 
         <!-- LIGHT THEME (Paper Cream & Ink Black) -->
@@ -277,6 +293,14 @@
             <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF" />
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#4D75F5" />
             <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#171717" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="#EFE7D5" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="#E6DDA8" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="#DCD3BE" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="#171717" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPointerOver" Color="#4D75F5" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPressed" Color="#4D75F5" />
+            <SolidColorBrush x:Key="ExpanderContentBackground" Color="#EFE7D5" />
+            <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="#171717" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="HighContrast">

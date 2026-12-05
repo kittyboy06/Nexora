@@ -102,3 +102,30 @@ async def test_task_manager_recovers_if_lock_held_for_terminal_task(manager_setu
         await asyncio.wait_for(runner_task, timeout=0.6)
     except (asyncio.CancelledError, Exception):
         pass
+
+
+@pytest.mark.asyncio
+async def test_task_manager_queues_and_auto_dispatches_next_task(manager_setup):
+    task_manager, state_manager = manager_setup
+    bg = BackgroundTasks()
+
+    task1 = await task_manager.create_and_start_task("Goal 1", bg, queue_if_busy=True)
+    runner_task = asyncio.create_task(bg())
+    await asyncio.sleep(0.05)
+    assert task_manager.is_busy
+
+    # Second task submitted with queue_if_busy=True is queued at position #1
+    task2 = await task_manager.create_and_start_task("Goal 2", BackgroundTasks(), queue_if_busy=True)
+    assert task_manager.get_queue_position(task2.task_id) == 1
+    assert task2.live_thinking.startswith("Queued at position #1")
+
+    # Wait for task1 AND auto-dispatched task2 to finish
+    await runner_task
+    for _ in range(30):
+        if task_manager.get_queue_position(task2.task_id) == 0 and not task_manager.is_busy:
+            break
+        await asyncio.sleep(0.05)
+
+    assert task_manager.get_queue_position(task2.task_id) == 0
+    assert not task_manager.is_busy
+    task_manager.orchestrator.run_task.assert_any_call(task2.task_id, pre_authorized_step_id=None)

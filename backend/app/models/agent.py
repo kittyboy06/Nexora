@@ -95,6 +95,7 @@ class AgentTask(BaseModel):
     execution_trace: list[StepResult] = Field(default_factory=list, description="Ordered step execution results")
     pending_approval: ActionApproval | None = Field(default=None, description="Pending approval token if paused")
     result_summary: str | None = Field(default=None, description="Synthesized final answer or summary grounded in tool outputs")
+    live_thinking: str = Field(default="", description="Live model reasoning captured during planning/synthesis")
     iterations_used: int = Field(default=0, le=15, description="Count of tool executions attempted")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

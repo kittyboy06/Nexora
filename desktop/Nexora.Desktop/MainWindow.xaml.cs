@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void ChatComposerBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    private void ChatComposerBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter)
         {
@@ -137,7 +137,7 @@ public sealed partial class MainWindow : Window
         }
 
         var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        if ((shiftState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down)
+        if (shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         {
             return;
         }

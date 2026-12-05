@@ -4,10 +4,12 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
 from typing import Optional
+import yaml
 
 from backend.app.core.config import get_settings
 from backend.app.skills.models import (
@@ -27,11 +29,25 @@ VERSION_REGEX = re.compile(r"^\d+\.\d+\.\d+$")
 class SkillManager:
     """Manages versioned skill bundles, local registry persistence, and cryptographic verification."""
 
-    def __init__(self, base_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        base_dir: Optional[Path] = None,
+        extra_dirs: Optional[list[Path]] = None,
+    ):
         self.base_dir = base_dir or get_settings().get_skills_data_dir()
+        if extra_dirs is not None:
+            self.extra_dirs = list(extra_dirs)
+        elif base_dir is None:
+            local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            appdata_skills = Path(local_app_data) / "Nexora" / "skills"
+            self.extra_dirs = [appdata_skills] if appdata_skills.resolve() != self.base_dir.resolve() else []
+        else:
+            self.extra_dirs = []
         self.registry_file = self.base_dir / "registry.json"
         # In-memory storage: [skill_id][version] -> SkillBundle
         self._bundles: dict[str, dict[str, SkillBundle]] = {}
+        self._skill_md_paths: dict[tuple[str, str], Path] = {}
+        self._skill_dirs: dict[str, Path] = {}
         self._registry_state: dict[str, dict] = {}
         self._ensure_storage()
         self.reload()
@@ -63,37 +79,122 @@ class SkillManager:
             logger.error("Failed to write registry.json: %s", e)
 
     def reload(self) -> None:
-        """Scan base_dir and reload all skill bundles into memory."""
+        """Scan base_dir and extra_dirs and reload all skill bundles into memory."""
         self._bundles.clear()
+        self._skill_md_paths.clear()
+        self._skill_dirs.clear()
         self._registry_state = self._load_registry_state()
 
-        if not self.base_dir.exists():
-            return
-
-        for skill_dir in self.base_dir.iterdir():
-            if not skill_dir.is_dir() or skill_dir.name.startswith("."):
+        scan_roots = [self.base_dir, *self.extra_dirs]
+        for root_dir in scan_roots:
+            if not root_dir.exists():
                 continue
 
-            skill_id = skill_dir.name
-            if not ID_REGEX.match(skill_id):
-                continue
-
-            self._bundles[skill_id] = {}
-
-            for version_dir in skill_dir.iterdir():
-                if not version_dir.is_dir() or version_dir.name.startswith("."):
+            for skill_dir in root_dir.iterdir():
+                if not skill_dir.is_dir() or skill_dir.name.startswith("."):
                     continue
 
-                version = version_dir.name
-                if not VERSION_REGEX.match(version):
+                skill_id = skill_dir.name
+                if not ID_REGEX.match(skill_id):
                     continue
 
-                bundle = self._load_bundle_from_disk(skill_id, version, version_dir)
-                if bundle:
-                    self._bundles[skill_id][version] = bundle
+                version_bundles: dict[str, SkillBundle] = self._bundles.get(skill_id, {})
+
+                for version_dir in skill_dir.iterdir():
+                    if not version_dir.is_dir() or version_dir.name.startswith("."):
+                        continue
+
+                    version = version_dir.name
+                    if not VERSION_REGEX.match(version):
+                        continue
+
+                    bundle = self._load_bundle_from_disk(skill_id, version, version_dir)
+                    if bundle and version not in version_bundles:
+                        version_bundles[version] = bundle
+                        self._skill_md_paths[(skill_id, version)] = version_dir / "SKILL.md"
+                        self._skill_dirs.setdefault(skill_id, skill_dir)
+
+                # Fallback: flat <skill_id>/SKILL.md layout (e.g. AppData/Local/Nexora/skills)
+                flat_skill_md = skill_dir / "SKILL.md"
+                if not version_bundles and flat_skill_md.is_file():
+                    bundle = self._load_flat_skill_from_dir(skill_id, skill_dir, flat_skill_md)
+                    if bundle:
+                        ver = bundle.manifest.version
+                        version_bundles[ver] = bundle
+                        self._skill_md_paths[(skill_id, ver)] = flat_skill_md
+                        self._skill_dirs.setdefault(skill_id, skill_dir)
+
+                if version_bundles:
+                    self._bundles[skill_id] = version_bundles
+                elif skill_id in self._bundles and not self._bundles[skill_id]:
+                    self._bundles.pop(skill_id, None)
 
         # Reconcile registry state
         self._reconcile_registry()
+
+    def _load_flat_skill_from_dir(
+        self, skill_id: str, skill_dir: Path, skill_md_path: Path
+    ) -> Optional[SkillBundle]:
+        """Load a flat <skill_id>/SKILL.md folder (YAML frontmatter + Markdown) as a SkillBundle."""
+        try:
+            instructions = skill_md_path.read_text(encoding="utf-8")
+        except Exception as e:
+            logger.warning("Failed to read flat SKILL.md in %s: %s", skill_dir, e)
+            return None
+
+        frontmatter: dict = {}
+        lines = instructions.splitlines(keepends=True)
+        if len(lines) >= 3 and lines[0].strip() == "---":
+            fm_lines = []
+            for i in range(1, len(lines)):
+                if lines[i].strip() == "---":
+                    try:
+                        parsed = yaml.safe_load("".join(fm_lines))
+                        if isinstance(parsed, dict):
+                            frontmatter = parsed
+                    except Exception:
+                        pass
+                    break
+                fm_lines.append(lines[i])
+
+        raw_ver = str(frontmatter.get("version") or "1.0.0").strip()
+        version = raw_ver if VERSION_REGEX.match(raw_ver) else "1.0.0"
+        name = str(frontmatter.get("name") or skill_id).strip()[:100] or skill_id
+        description = str(frontmatter.get("description") or "").strip()[:500]
+        if not description:
+            for line in instructions.splitlines():
+                stripped = line.strip().lstrip("#").strip()
+                if stripped and stripped != "---":
+                    description = stripped[:500]
+                    break
+
+        tags_raw = frontmatter.get("tags") or []
+        tags = [str(t).strip() for t in tags_raw if str(t).strip()] if isinstance(tags_raw, list) else []
+        actual_hash = hashlib.sha256(instructions.encode("utf-8")).hexdigest()
+
+        manifest = SkillManifest(
+            id=skill_id,
+            name=name,
+            version=version,
+            description=description,
+            tags=tags,
+            author=str(frontmatter.get("author") or "").strip()[:100],
+            license=str(frontmatter.get("license") or "MIT").strip()[:50] or "MIT",
+            category=str(frontmatter.get("category") or "general").strip()[:50] or "general",
+        )
+        provenance = SkillProvenance(
+            source_url=str(skill_dir),
+            skill_sha256=actual_hash,
+        )
+        return SkillBundle(
+            manifest=manifest,
+            provenance=provenance,
+            instructions=instructions,
+            is_enabled=True,
+            is_active_version=True,
+            is_valid=True,
+            validation_error=None,
+        )
 
     def _load_bundle_from_disk(
         self, skill_id: str, version: str, version_dir: Path
@@ -409,7 +510,10 @@ class SkillManager:
         if not bundle:
             return False, f"Skill {skill_id} not found"
 
-        skill_md_path = self.base_dir / bundle.manifest.id / bundle.manifest.version / "SKILL.md"
+        skill_md_path = self._skill_md_paths.get(
+            (bundle.manifest.id, bundle.manifest.version),
+            self.base_dir / bundle.manifest.id / bundle.manifest.version / "SKILL.md",
+        )
         if not skill_md_path.exists():
             return False, "SKILL.md missing on disk"
 

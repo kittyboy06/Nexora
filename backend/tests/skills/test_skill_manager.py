@@ -271,3 +271,27 @@ def test_role_filtering(manager: SkillManager):
     assert "coder-skill" in coder_ids
     assert "general-skill" in coder_ids
     assert "researcher-skill" not in coder_ids
+
+
+def test_detects_flat_skill_md_from_extra_dirs(tmp_path: Path):
+    """Verify SkillManager detects flat <skill_id>/SKILL.md folders in extra_dirs."""
+    base_dir = tmp_path / "base_skills"
+    extra_dir = tmp_path / "appdata_skills"
+    skill_folder = extra_dir / "brainstorming"
+    skill_folder.mkdir(parents=True)
+    (skill_folder / "SKILL.md").write_text(
+        "---\nname: brainstorming\ndescription: Structured idea refinement.\n---\n# Brainstorming\nSteps here.\n",
+        encoding="utf-8",
+    )
+
+    mgr = SkillManager(base_dir=base_dir, extra_dirs=[extra_dir])
+    skills = mgr.list_skills()
+    assert len(skills) == 1
+    assert skills[0].id == "brainstorming"
+    assert skills[0].name == "brainstorming"
+    assert skills[0].description == "Structured idea refinement."
+    assert skills[0].is_valid is True
+
+    ok, err = mgr.verify_integrity("brainstorming")
+    assert ok is True
+    assert err is None

@@ -40,6 +40,18 @@ public partial class McpViewModel : ObservableObject
     private string _newServerDescription = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRemoteTransport))]
+    [NotifyPropertyChangedFor(nameof(IsStdioTransport))]
+    private string _newServerTransport = "stdio";
+
+    public IReadOnlyList<string> TransportOptions { get; } = new[] { "stdio", "http", "sse" };
+
+    public bool IsRemoteTransport => string.Equals(NewServerTransport, "http", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(NewServerTransport, "sse", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsStdioTransport => !IsRemoteTransport;
+
+    [ObservableProperty]
     private string _newServerCommand = string.Empty;
 
     [ObservableProperty]
@@ -50,6 +62,12 @@ public partial class McpViewModel : ObservableObject
 
     [ObservableProperty]
     private string _newServerWorkingDir = string.Empty;
+
+    [ObservableProperty]
+    private string _newServerUrl = string.Empty;
+
+    [ObservableProperty]
+    private string _newServerHeaders = string.Empty;
 
     // Safe Onboarding Wizard (Phase 15)
     [ObservableProperty]
@@ -350,24 +368,51 @@ public partial class McpViewModel : ObservableObject
             }
         }
 
+        var headers = new Dictionary<string, string>();
+        if (!string.IsNullOrWhiteSpace(NewServerHeaders))
+        {
+            var lines = NewServerHeaders.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var line in lines)
+            {
+                var colonIdx = line.IndexOf(':');
+                var eqIdx = line.IndexOf('=');
+                var idx = colonIdx > 0 && (eqIdx < 0 || colonIdx < eqIdx) ? colonIdx : eqIdx;
+                if (idx > 0)
+                {
+                    var k = line.Substring(0, idx).Trim();
+                    var v = line.Substring(idx + 1).Trim();
+                    headers[k] = v;
+                }
+            }
+        }
+
+        var transport = string.IsNullOrWhiteSpace(NewServerTransport) ? "stdio" : NewServerTransport.Trim().ToLowerInvariant();
         return new McpServerCreateRequestDto
         {
             Id = NewServerId.Trim().ToLowerInvariant(),
             Name = string.IsNullOrWhiteSpace(NewServerName) ? NewServerId.Trim() : NewServerName.Trim(),
             Description = NewServerDescription.Trim(),
-            Command = NewServerCommand.Trim(),
-            Args = args,
-            Env = env,
-            WorkingDir = string.IsNullOrWhiteSpace(NewServerWorkingDir) ? null : NewServerWorkingDir.Trim(),
+            Transport = transport,
+            Command = IsRemoteTransport ? string.Empty : NewServerCommand.Trim(),
+            Args = IsRemoteTransport ? new List<string>() : args,
+            Env = IsRemoteTransport ? new Dictionary<string, string>() : env,
+            WorkingDir = IsRemoteTransport || string.IsNullOrWhiteSpace(NewServerWorkingDir) ? null : NewServerWorkingDir.Trim(),
+            Url = IsRemoteTransport ? NewServerUrl.Trim() : null,
+            Headers = IsRemoteTransport ? headers : new Dictionary<string, string>(),
         };
     }
+
+    private bool HasValidTarget()
+        => IsRemoteTransport ? !string.IsNullOrWhiteSpace(NewServerUrl) : !string.IsNullOrWhiteSpace(NewServerCommand);
 
     [RelayCommand]
     public async Task InspectNewServerAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewServerCommand))
+        if (!HasValidTarget())
         {
-            StatusMessage = "Please specify an executable command to inspect.";
+            StatusMessage = IsRemoteTransport
+                ? "Please specify a remote MCP URL to inspect."
+                : "Please specify an executable command to inspect.";
             return;
         }
 
@@ -394,9 +439,11 @@ public partial class McpViewModel : ObservableObject
     [RelayCommand]
     public async Task TestNewServerConnectionAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewServerCommand))
+        if (!HasValidTarget())
         {
-            StatusMessage = "Please specify an executable command to test.";
+            StatusMessage = IsRemoteTransport
+                ? "Please specify a remote MCP URL to test."
+                : "Please specify an executable command to test.";
             return;
         }
 
@@ -423,9 +470,11 @@ public partial class McpViewModel : ObservableObject
     [RelayCommand]
     public async Task ApproveAndRegisterAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewServerId) || string.IsNullOrWhiteSpace(NewServerCommand))
+        if (string.IsNullOrWhiteSpace(NewServerId) || !HasValidTarget())
         {
-            StatusMessage = "Server ID and Command are required.";
+            StatusMessage = IsRemoteTransport
+                ? "Server ID and URL are required."
+                : "Server ID and Command are required.";
             return;
         }
 
@@ -456,9 +505,11 @@ public partial class McpViewModel : ObservableObject
     [RelayCommand]
     public async Task RegisterServerAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewServerId) || string.IsNullOrWhiteSpace(NewServerCommand))
+        if (string.IsNullOrWhiteSpace(NewServerId) || !HasValidTarget())
         {
-            StatusMessage = "Server ID and Command are required.";
+            StatusMessage = IsRemoteTransport
+                ? "Server ID and URL are required."
+                : "Server ID and Command are required.";
             return;
         }
 
@@ -489,10 +540,13 @@ public partial class McpViewModel : ObservableObject
         NewServerId = string.Empty;
         NewServerName = string.Empty;
         NewServerDescription = string.Empty;
+        NewServerTransport = "stdio";
         NewServerCommand = string.Empty;
         NewServerArgs = string.Empty;
         NewServerEnv = string.Empty;
         NewServerWorkingDir = string.Empty;
+        NewServerUrl = string.Empty;
+        NewServerHeaders = string.Empty;
         InspectionReport = null;
         TestResult = null;
     }

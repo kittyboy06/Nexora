@@ -409,4 +409,109 @@ public class ChatViewModelTests
         Assert.True(registeredTurn.ShowInlineActionCard);
         Assert.Equal("Open MCP", registeredTurn.OpenActionButtonText);
     }
+
+    [Fact]
+    public void ChatTurnItem_ExtractsLiveAndCompletedThinking_ForChatAndWork()
+    {
+        var streamingMsg = new ConversationMessage(
+            "m1", "c1", "assistant", "<think>Checking workspace files",
+            ChatMode.AnswerOnly, "qwen", null, new(), DateTimeOffset.UtcNow);
+        var streamingTurn = new ChatTurnItem(streamingMsg, null);
+        Assert.True(streamingTurn.HasThinking);
+        Assert.True(streamingTurn.IsThinkingActive);
+        Assert.Equal("Checking workspace files", streamingTurn.ThinkingContent);
+        Assert.False(streamingTurn.HasAnswerContent);
+        Assert.Equal("Thinking...", streamingTurn.ThinkingHeader);
+
+        var prefilledMsg = new ConversationMessage(
+            "m2", "c1", "assistant", "Plan first.</think>\nFinal answer.",
+            ChatMode.AnswerOnly, "qwen", null, new(), DateTimeOffset.UtcNow);
+        var prefilledTurn = new ChatTurnItem(prefilledMsg, null);
+        Assert.True(prefilledTurn.HasThinking);
+        Assert.False(prefilledTurn.IsThinkingActive);
+        Assert.Equal("Plan first.", prefilledTurn.ThinkingContent);
+        Assert.Equal("Final answer.", prefilledTurn.AnswerContent);
+        Assert.Equal("Thought process", prefilledTurn.ThinkingHeader);
+
+        var workItem = new ConversationWorkItem(
+            "wi_1", "c1", "m0", WorkItemIntent.Task, "tasks", "task_1",
+            WorkItemStatus.Running, "Inspect repo",
+            new Dictionary<string, object> { ["thinking_log"] = new List<string> { "Queued...", "Planning steps..." } },
+            AuthorizationState.None, new(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            ProgressPercent: 22, ProgressLabel: "Planning steps...");
+        var workTurn = new ChatTurnItem(
+            new ConversationMessage("m3", "c1", "assistant", "Working on Inspect repo...",
+                ChatMode.Task, "qwen", null, new() { "wi_1" }, DateTimeOffset.UtcNow),
+            workItem);
+        Assert.True(workTurn.HasThinking);
+        Assert.True(workTurn.IsThinkingActive);
+        Assert.Contains("Planning steps...", workTurn.ThinkingContent);
+        Assert.Equal("Thinking · Planning steps...", workTurn.ThinkingHeader);
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_AllowsConcurrentStreamsAcrossMultipleConversations()
+    {
+        var mock = new ConcurrentMockApiClient();
+        var vm = new ChatViewModel(mock);
+        vm.Conversations.Add(new Conversation("c1", "Conv 1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, new(), new()));
+        vm.Conversations.Add(new Conversation("c2", "Conv 2", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, new(), new()));
+
+        await vm.SelectConversationAsync(vm.Conversations[0]);
+        vm.ComposerText = "Hello C1";
+        var task1 = vm.SendMessageAsync();
+        await mock.C1Started.Task;
+        Assert.True(vm.IsSending);
+
+        // Switch to Conv 2 while Conv 1 is still streaming
+        await vm.SelectConversationAsync(vm.Conversations[1]);
+        Assert.False(vm.IsSending);
+
+        vm.ComposerText = "Hello C2";
+        var task2 = vm.SendMessageAsync();
+        await mock.C2Started.Task;
+        Assert.True(vm.IsSending);
+
+        // Release both streams simultaneously
+        mock.ReleaseAll();
+        await Task.WhenAll(task1, task2);
+
+        Assert.False(vm.IsSending);
+        Assert.True(mock.SawConcurrentExecution);
+    }
+
+    private sealed class ConcurrentMockApiClient : MockApiClient, INexoraApiClient
+    {
+        private int _inFlight;
+        public bool SawConcurrentExecution { get; private set; }
+        public TaskCompletionSource<bool> C1Started { get; } = new();
+        public TaskCompletionSource<bool> C2Started { get; } = new();
+        private readonly TaskCompletionSource<bool> _gate = new();
+
+        public void ReleaseAll() => _gate.TrySetResult(true);
+
+        public async Task<ConversationMessageResponse> StreamChatMessageAsync(
+            string conversationId,
+            string content,
+            Action<string> onToken,
+            ChatMode mode = ChatMode.Auto,
+            string? modelOverride = null,
+            CancellationToken cancellationToken = default)
+        {
+            var count = Interlocked.Increment(ref _inFlight);
+            if (count >= 2) SawConcurrentExecution = true;
+            if (conversationId == "c1") C1Started.TrySetResult(true);
+            if (conversationId == "c2") C2Started.TrySetResult(true);
+
+            await _gate.Task.WaitAsync(cancellationToken);
+            Interlocked.Decrement(ref _inFlight);
+
+            onToken("ok");
+            return new ConversationMessageResponse(
+                new ConversationMessage($"m_{conversationId}", conversationId, "assistant", "ok", mode, "qwen", null, new(), DateTimeOffset.UtcNow),
+                null,
+                conversationId
+            );
+        }
+    }
 }

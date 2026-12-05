@@ -37,11 +37,18 @@ public partial class TaskDetailViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasTaskError))]
     [NotifyPropertyChangedFor(nameof(CurrentTaskResultSummary))]
     [NotifyPropertyChangedFor(nameof(HasResultSummary))]
+    [NotifyPropertyChangedFor(nameof(HasPendingApproval))]
+    [NotifyPropertyChangedFor(nameof(PendingApprovalToolName))]
+    [NotifyPropertyChangedFor(nameof(PendingApprovalSummary))]
     private AgentTask? _currentTask;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCancel))]
     private bool _isCancelling;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDecideApproval))]
+    private bool _isDecidingApproval;
 
     [ObservableProperty]
     private string? _errorMessage;
@@ -79,6 +86,12 @@ public partial class TaskDetailViewModel : ObservableObject
     public bool HasTaskError => !string.IsNullOrWhiteSpace(CurrentTaskError);
     public string? CurrentTaskResultSummary => CurrentTask?.ResultSummary;
     public bool HasResultSummary => !string.IsNullOrWhiteSpace(CurrentTaskResultSummary);
+    public bool HasPendingApproval => CurrentTask?.Status == TaskStatus.WAITING_APPROVAL && CurrentTask?.PendingApproval != null;
+    public string PendingApprovalToolName => CurrentTask?.PendingApproval?.ToolName ?? string.Empty;
+    public string PendingApprovalSummary => CurrentTask?.PendingApproval != null
+        ? $"Step {CurrentTask.PendingApproval.StepId} requires operator approval to run '{CurrentTask.PendingApproval.ToolName}'."
+        : string.Empty;
+    public bool CanDecideApproval => HasPendingApproval && !IsDecidingApproval;
 
     public event Action<ActionApproval>? ApprovalRequested;
 
@@ -94,7 +107,7 @@ public partial class TaskDetailViewModel : ObservableObject
     public void LoadTask(AgentTask task)
     {
         CurrentTask = task;
-        if (task.Status is TaskStatus.SUBMITTED or TaskStatus.PARSING or TaskStatus.PLANNING or TaskStatus.EXECUTING)
+        if (task.Status is TaskStatus.SUBMITTED or TaskStatus.PARSING or TaskStatus.PLANNING or TaskStatus.APPROVED or TaskStatus.EXECUTING)
         {
             _taskPoller.StartPolling(task.TaskId);
         }
@@ -260,6 +273,46 @@ public partial class TaskDetailViewModel : ObservableObject
         if (task.PendingApproval != null)
         {
             ApprovalRequested?.Invoke(task.PendingApproval);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ApprovePendingAsync()
+    {
+        await DecidePendingAsync(approved: true);
+    }
+
+    [RelayCommand]
+    private async Task RejectPendingAsync()
+    {
+        await DecidePendingAsync(approved: false);
+    }
+
+    private async Task DecidePendingAsync(bool approved)
+    {
+        if (CurrentTask?.PendingApproval == null || IsDecidingApproval)
+        {
+            return;
+        }
+
+        IsDecidingApproval = true;
+        ErrorMessage = null;
+        try
+        {
+            var updated = await _apiClient.DecideApprovalAsync(
+                CurrentTask.TaskId,
+                CurrentTask.PendingApproval.ApprovalId,
+                approved
+            );
+            LoadTask(updated);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Approval decision failed: {ex.Message}";
+        }
+        finally
+        {
+            IsDecidingApproval = false;
         }
     }
 

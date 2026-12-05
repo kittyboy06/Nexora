@@ -36,6 +36,8 @@ class LocalModelService:
         self._active_model: str | None = settings.ACTIVE_MODEL.strip() or None
         self._loaded_model_id: str | None = None
         self._llama: Any = None
+        self._instance_pool: list[tuple[Any, asyncio.Lock]] = []
+        self._loaded_model_path: str | None = None
         self._accel_backend: str = "cpu"
         self._load_lock = asyncio.Lock()
         self._load_persisted_overrides()
@@ -186,6 +188,16 @@ class LocalModelService:
         return self._models_dir, models
 
     def _unload_locked(self) -> None:
+        for inst, _lock in self._instance_pool:
+            if inst is not None and inst is not self._llama:
+                close_fn = getattr(inst, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+        self._instance_pool.clear()
+        self._loaded_model_path = None
         if self._llama is not None:
             close_fn = getattr(self._llama, "close", None)
             if callable(close_fn):
@@ -405,15 +417,51 @@ class LocalModelService:
 
         async with self._load_lock:
             if self._llama is not None and self._loaded_model_id == resolved.name:
+                if not self._instance_pool:
+                    self._instance_pool.append((self._llama, asyncio.Lock()))
+                self._loaded_model_path = resolved.path
                 return resolved.name, self._llama
 
             self._unload_locked()
             logger.info("Loading local GGUF model '%s' from %s", resolved.name, resolved.path)
             instance, backend = await asyncio.to_thread(self._instantiate_llama_sync, resolved.path)
             self._llama = instance
+            self._instance_pool = [(instance, asyncio.Lock())]
             self._loaded_model_id = resolved.name
+            self._loaded_model_path = resolved.path
             self._accel_backend = backend
             return resolved.name, self._llama
+
+    async def _acquire_llama_slot(self, model_name: str | None) -> tuple[str, Any, asyncio.Lock]:
+        """Return an idle Llama instance (spawning an extra slot if needed up to concurrency limit)."""
+        resolved_name, primary = await self._ensure_model_loaded(model_name)
+        async with self._load_lock:
+            for inst, lock in self._instance_pool:
+                if not lock.locked():
+                    return resolved_name, inst, lock
+
+            max_slots = max(1, int(self.settings.INFERENCE_CONCURRENCY_LIMIT))
+            if self._loaded_model_path and len(self._instance_pool) < max_slots:
+                try:
+                    extra_inst, _ = await asyncio.to_thread(
+                        self._instantiate_llama_sync, self._loaded_model_path
+                    )
+                    extra_lock = asyncio.Lock()
+                    self._instance_pool.append((extra_inst, extra_lock))
+                    logger.info(
+                        "Spawned concurrent GGUF slot %d/%d for '%s'",
+                        len(self._instance_pool),
+                        max_slots,
+                        resolved_name,
+                    )
+                    return resolved_name, extra_inst, extra_lock
+                except Exception as exc:
+                    logger.warning("Could not spawn extra GGUF slot for '%s' (%s); sharing existing slot.", resolved_name, exc)
+
+            if self._instance_pool:
+                inst, lock = self._instance_pool[0]
+                return resolved_name, inst, lock
+            return resolved_name, primary, asyncio.Lock()
 
     def _run_chat_sync(self, llama_instance: Any, request: ChatRequest) -> dict[str, Any]:
         messages = [{"role": m.role, "content": m.content} for m in request.messages]
@@ -425,13 +473,14 @@ class LocalModelService:
     async def generate_chat(self, request: ChatRequest) -> ChatResponse:
         """Execute local chat completion against the active or requested GGUF model."""
         start_time = time.perf_counter()
-        resolved_name, llama_instance = await self._ensure_model_loaded(request.model)
+        resolved_name, llama_instance, slot_lock = await self._acquire_llama_slot(request.model)
 
         try:
-            raw = await asyncio.wait_for(
-                asyncio.to_thread(self._run_chat_sync, llama_instance, request),
-                timeout=self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS,
-            )
+            async with slot_lock:
+                raw = await asyncio.wait_for(
+                    asyncio.to_thread(self._run_chat_sync, llama_instance, request),
+                    timeout=self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS,
+                )
         except TimeoutError as exc:
             raise InferenceTimeoutException(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS) from exc
         except Exception as exc:
@@ -464,48 +513,61 @@ class LocalModelService:
         cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[str]:
         """Stream local chat completion tokens from the active or requested GGUF model."""
-        resolved_name, llama_instance = await self._ensure_model_loaded(request.model)
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        resolved_name, llama_instance, slot_lock = await self._acquire_llama_slot(request.model)
+        async with slot_lock:
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
-        def _worker() -> None:
-            try:
-                messages = [{"role": m.role, "content": m.content} for m in request.messages]
-                kwargs: dict[str, Any] = {"messages": messages, "stream": True}
-                if request.temperature is not None:
-                    kwargs["temperature"] = request.temperature
+            def _worker() -> None:
+                try:
+                    messages = [{"role": m.role, "content": m.content} for m in request.messages]
+                    kwargs: dict[str, Any] = {"messages": messages, "stream": True}
+                    if request.temperature is not None:
+                        kwargs["temperature"] = request.temperature
 
-                for chunk in llama_instance.create_chat_completion(**kwargs):
-                    if cancel_event is not None and cancel_event.is_set():
-                        break
-                    choices = chunk.get("choices") or []
-                    if not choices or not isinstance(choices[0], dict):
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    token = delta.get("content")
-                    if token:
-                        loop.call_soon_threadsafe(queue.put_nowait, ("token", str(token)))
-                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
-            except Exception as exc:
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+                    in_reasoning = False
+                    for chunk in llama_instance.create_chat_completion(**kwargs):
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        choices = chunk.get("choices") or []
+                        if not choices or not isinstance(choices[0], dict):
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        reasoning = delta.get("reasoning_content")
+                        if reasoning:
+                            if not in_reasoning:
+                                in_reasoning = True
+                                loop.call_soon_threadsafe(queue.put_nowait, ("token", "<think>"))
+                            loop.call_soon_threadsafe(queue.put_nowait, ("token", str(reasoning)))
+                        token = delta.get("content")
+                        if token:
+                            if in_reasoning:
+                                in_reasoning = False
+                                loop.call_soon_threadsafe(queue.put_nowait, ("token", "</think>\n"))
+                            loop.call_soon_threadsafe(queue.put_nowait, ("token", str(token)))
+                    if in_reasoning:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("token", "</think>\n"))
+                    loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+                except Exception as exc:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
 
-        worker = threading.Thread(target=_worker, daemon=True, name="nexora-gguf-stream")
-        worker.start()
+            worker = threading.Thread(target=_worker, daemon=True, name="nexora-gguf-stream")
+            worker.start()
 
-        timeout = float(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS)
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                break
-            try:
-                kind, payload = await asyncio.wait_for(queue.get(), timeout=timeout)
-            except TimeoutError as exc:
-                raise InferenceTimeoutException(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS) from exc
-            if kind == "token":
-                yield payload
-            elif kind == "done":
-                break
-            elif kind == "error":
-                raise ModelLoadException(
-                    f"Streaming inference failed for model '{resolved_name}': {payload}",
-                    details={"model": resolved_name},
-                ) from payload
+            timeout = float(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS)
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                try:
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=timeout)
+                except TimeoutError as exc:
+                    raise InferenceTimeoutException(self.settings.MODEL_INFERENCE_TIMEOUT_SECONDS) from exc
+                if kind == "token":
+                    yield payload
+                elif kind == "done":
+                    break
+                elif kind == "error":
+                    raise ModelLoadException(
+                        f"Streaming inference failed for model '{resolved_name}': {payload}",
+                        details={"model": resolved_name},
+                    ) from payload

@@ -37,11 +37,13 @@ from backend.app.services.model_provider import ModelProvider
 logger = logging.getLogger("nexora.conversation.service")
 
 DEFAULT_CHAT_SYSTEM_INSTRUCTION = (
-    "You are NEXORA, a privacy-first local AI assistant and autonomous Windows control plane. "
-    "Your capabilities include: local GGUF chat, multi-step file/terminal/app agent tasks with human approvals, "
-    "Markdown Skills, Universal MCP tool integration, web research, isolated Python code sandboxing, "
+    "You are NEXORA, a local-first AI assistant and autonomous Windows control plane running directly on the user's machine. "
+    "You have real local capabilities: file & directory operations, terminal command execution, Windows app control, "
+    "Markdown Skills, Universal MCP tool servers (stdio and remote HTTP/SSE), web research, isolated Python code sandboxing, "
     "persistent memory, Desktop Vision UI automation, and background scheduling. "
-    "Answer questions directly and conversationally. Do not invent tool calls or task plans unless asked."
+    "Never claim you are 'simulating' or 'lack file/system access'. You are grounded in your live runtime state below. "
+    "In Chat mode, answer directly and conversationally using your live state; if the user wants you to execute local actions right now, "
+    "let them know they can switch the chat mode dropdown to Auto or Work (or confirm the prepared action)."
 )
 
 
@@ -197,7 +199,13 @@ class ConversationService:
                 next_status = WorkItemStatus.RUNNING
                 next_auth = item.authorization_state
                 if task.status == TaskStatus.SUBMITTED:
-                    next_pct, next_label = 5, "Queued..."
+                    q_pos = (
+                        self.task_manager.get_queue_position(task.task_id)
+                        if hasattr(self.task_manager, "get_queue_position")
+                        else 0
+                    )
+                    next_pct = 5
+                    next_label = f"Queued (#{q_pos} in queue)..." if q_pos > 0 else "Queued..."
                 elif task.status == TaskStatus.PARSING:
                     next_pct, next_label = 12, "Parsing request..."
                 elif task.status == TaskStatus.PLANNING:
@@ -219,13 +227,41 @@ class ConversationService:
                 else:
                     next_pct, next_label = 30, "Working..."
 
+            live_thought = (getattr(task, "live_thinking", None) or "").strip()
+            step_lines: list[str] = []
+            if task.plan and task.plan.steps:
+                for st in task.plan.steps:
+                    st_desc = (getattr(st, "description", "") or "").strip()
+                    st_tool = getattr(getattr(st, "tool_call", None), "tool_name", "") or ""
+                    marker = "✓" if st.status == StepStatus.SUCCEEDED else ("→" if st.status == StepStatus.RUNNING else ("✗" if st.status == StepStatus.FAILED else "•"))
+                    label_part = st_desc or st_tool or f"Step {st.step_id}"
+                    step_lines.append(f"{marker} {label_part}")
+
+            existing_routing = dict(item.routing or {})
+            routing_changed = (
+                (live_thought and existing_routing.get("live_thinking") != live_thought)
+                or (step_lines and existing_routing.get("thinking_log") != step_lines)
+            )
+
             if (
                 item.status != next_status
                 or item.authorization_state != next_auth
                 or item.progress_percent != next_pct
                 or item.progress_label != next_label
                 or item.result_summary != next_result
+                or routing_changed
             ):
+                routing = dict(item.routing or {})
+                if live_thought:
+                    routing["live_thinking"] = live_thought
+                if step_lines:
+                    routing["thinking_log"] = step_lines[-25:]
+                elif next_label:
+                    log = list(routing.get("thinking_log") or [])
+                    if not log or log[-1] != next_label:
+                        log.append(next_label)
+                        routing["thinking_log"] = log[-25:]
+                item.routing = routing
                 item.status = next_status
                 item.authorization_state = next_auth
                 item.progress_percent = next_pct
@@ -308,11 +344,30 @@ class ConversationService:
             "id": "",
             "name": "",
             "description": f"Imported from {source_url}" if source_url else "",
+            "transport": "stdio",
             "command": "",
             "args": [],
             "env": {},
+            "url": "",
+            "headers": {},
             "source_url": source_url or "",
         }
+
+        def _populate_remote(cfg: dict[str, Any], default_key: str) -> bool:
+            raw_url = str(cfg.get("url") or cfg.get("serverUrl") or "").strip()
+            if not raw_url:
+                return False
+            raw_type = str(cfg.get("transport") or cfg.get("type") or "http").strip().lower()
+            transport = raw_type if raw_type in ("http", "sse") else "http"
+            raw_id = str(cfg.get("id") or cfg.get("name") or default_key or "mcp_server")
+            draft["id"] = cls._slugify_server_id(raw_id, "mcp_server")
+            draft["name"] = str(cfg.get("name") or default_key or draft["id"])
+            draft["transport"] = transport
+            draft["url"] = raw_url
+            headers_raw = cfg.get("headers")
+            if isinstance(headers_raw, dict):
+                draft["headers"] = {str(k): str(v) for k, v in headers_raw.items()}
+            return True
 
         for candidate in re.findall(r"\{[\s\S]{5,4000}\}", text or ""):
             try:
@@ -325,15 +380,18 @@ class ConversationService:
             servers_block = parsed.get("mcpServers") or parsed.get("servers")
             if isinstance(servers_block, dict) and servers_block:
                 first_key, first_cfg = next(iter(servers_block.items()))
-                if isinstance(first_cfg, dict) and first_cfg.get("command"):
-                    draft["id"] = cls._slugify_server_id(str(first_key), "mcp_server")
-                    draft["name"] = str(first_key)
-                    draft["command"] = str(first_cfg["command"]).strip()
-                    draft["args"] = [str(a) for a in (first_cfg.get("args") or [])]
-                    env_raw = first_cfg.get("env")
-                    if isinstance(env_raw, dict):
-                        draft["env"] = {str(k): str(v) for k, v in env_raw.items()}
-                    return draft
+                if isinstance(first_cfg, dict):
+                    if first_cfg.get("command"):
+                        draft["id"] = cls._slugify_server_id(str(first_key), "mcp_server")
+                        draft["name"] = str(first_key)
+                        draft["command"] = str(first_cfg["command"]).strip()
+                        draft["args"] = [str(a) for a in (first_cfg.get("args") or [])]
+                        env_raw = first_cfg.get("env")
+                        if isinstance(env_raw, dict):
+                            draft["env"] = {str(k): str(v) for k, v in env_raw.items()}
+                        return draft
+                    if _populate_remote(first_cfg, str(first_key)):
+                        return draft
 
             if parsed.get("command"):
                 raw_id = str(parsed.get("id") or parsed.get("name") or "mcp_server")
@@ -344,6 +402,9 @@ class ConversationService:
                 env_raw = parsed.get("env")
                 if isinstance(env_raw, dict):
                     draft["env"] = {str(k): str(v) for k, v in env_raw.items()}
+                return draft
+
+            if _populate_remote(parsed, str(parsed.get("name") or "mcp_server")):
                 return draft
 
         cmd_match = cls._CMD_PATTERN.search(text or "")
@@ -395,7 +456,7 @@ class ConversationService:
         source_url = urls[0] if urls else None
         fetch_note: str | None = None
 
-        if not draft["command"] and source_url:
+        if not draft["command"] and not draft["url"] and source_url:
             fetched_text, fetch_note = await self._try_fetch_mcp_doc_text(source_url)
             if fetched_text:
                 draft = self._parse_mcp_draft_from_text(fetched_text, source_url=source_url)
@@ -418,6 +479,17 @@ class ConversationService:
                 f"Prepared **MCP server setup** for `{draft['name'] or draft['id']}` (`{draft['id']}`):\n"
                 f"- **Command**: `{invocation}`\n"
                 f"- **Environment keys**: `{env_keys}`{src_line}\n\n"
+                "Click **Confirm** below (or reply **Proceed**) to register and inspect this server in **MCP**, or **Dismiss** to cancel."
+            )
+            return draft, reply
+
+        if draft.get("url"):
+            header_keys = ", ".join(draft["headers"].keys()) if draft.get("headers") else "None"
+            reply = (
+                f"Prepared **Remote MCP server setup** for `{draft['name'] or draft['id']}` (`{draft['id']}`):\n"
+                f"- **Transport**: `{draft.get('transport', 'http')}`\n"
+                f"- **URL**: `{draft['url']}`\n"
+                f"- **Header keys**: `{header_keys}`\n\n"
                 "Click **Confirm** below (or reply **Proceed**) to register and inspect this server in **MCP**, or **Dismiss** to cancel."
             )
             return draft, reply
@@ -473,19 +545,23 @@ class ConversationService:
             return (status_msg or user_msg), updated
 
         if pending.intent == WorkItemIntent.MCP_ONBOARD:
-            existing_cmd = ((pending.routing or {}).get("mcp_draft") or {}).get("command")
-            if not existing_cmd:
-                source_url = ((pending.routing or {}).get("mcp_draft") or {}).get("source_url") or None
+            mcp_draft_existing = (pending.routing or {}).get("mcp_draft") or {}
+            existing_target = mcp_draft_existing.get("command") or mcp_draft_existing.get("url")
+            if not existing_target:
+                source_url = mcp_draft_existing.get("source_url") or None
                 updated_draft = self._parse_mcp_draft_from_text(scrubbed_content, source_url=source_url)
-                if updated_draft.get("command"):
+                if updated_draft.get("command") or updated_draft.get("url"):
                     pending.routing = {**(pending.routing or {}), "mcp_draft": updated_draft}
                     pending.summary = f"MCP setup: {updated_draft['name'] or updated_draft['id']}"
                     pending.updated_at = datetime.now(timezone.utc)
-                    args_str = " ".join(updated_draft.get("args") or [])
-                    invocation = f"{updated_draft['command']} {args_str}".strip()
+                    if updated_draft.get("command"):
+                        args_str = " ".join(updated_draft.get("args") or [])
+                        target_line = f"- **Command**: `{updated_draft['command']} {args_str}`".strip()
+                    else:
+                        target_line = f"- **URL**: `{updated_draft['url']}` (`{updated_draft.get('transport', 'http')}`)"
                     reply_text = (
                         f"Updated **MCP server setup** for `{updated_draft['name'] or updated_draft['id']}` (`{updated_draft['id']}`):\n"
-                        f"- **Command**: `{invocation}`\n\n"
+                        f"{target_line}\n\n"
                         "Click **Confirm** below (or reply **Proceed**) to register it in **MCP**, or **Dismiss** to cancel."
                     )
                     assistant_msg = ConversationMessage(
@@ -537,8 +613,9 @@ class ConversationService:
             return handled_pending
 
         # 1. Classify Intent
+        recent_ctx = self._build_recent_classifier_context(conv)
         classification = await self.intent_classifier.classify(
-            scrubbed_content, mode=mode, model=model_override
+            scrubbed_content, mode=mode, model=model_override, recent_context=recent_ctx
         )
         logger.info(
             "Classified intent for %s: %s (confidence: %.2f)",
@@ -553,22 +630,7 @@ class ConversationService:
         # 2. Handle Intent
         if classification.intent == WorkItemIntent.ANSWER:
             # Conversational Response
-            messages_payload = [ChatMessage(role="system", content=DEFAULT_CHAT_SYSTEM_INSTRUCTION)]
-            # Include last 6 turns for context
-            completed_summaries = [
-                f"[Completed {w.intent.value}: {w.summary}]\n{w.result_summary[:1800]}"
-                for w in conv.work_items[-3:]
-                if w.result_summary
-            ]
-            if completed_summaries:
-                messages_payload.append(
-                    ChatMessage(
-                        role="system",
-                        content="Recent research/task findings in this conversation:\n\n" + "\n\n".join(completed_summaries),
-                    )
-                )
-            for m in conv.messages[-6:]:
-                messages_payload.append(ChatMessage(role=m.role, content=m.content))
+            messages_payload = self._build_answer_messages(conv, mode=mode, target_model=target_model)
 
             async with self.guard.acquire():
                 resp = await self.model_service.generate_chat(
@@ -617,26 +679,29 @@ class ConversationService:
             )
 
             task_id = "pending_task"
+            dispatch_err: str | None = None
+            agent_task = None
             if self.task_manager and background_tasks is not None:
                 try:
                     agent_task = await self.task_manager.create_and_start_task(
                         scrubbed_content,
                         background_tasks=background_tasks,
                         model_profile_id=profile_id,
+                        queue_if_busy=True,
                     )
                     task_id = agent_task.task_id
                     created_work_item.target_id = task_id
                 except Exception as exc:
                     logger.warning("Failed to start background task for work item: %s", exc)
+                    dispatch_err = str(exc)
                     created_work_item.status = WorkItemStatus.FAILED
                     created_work_item.summary += f" (Creation failed: {exc})"
             else:
                 created_work_item.status = WorkItemStatus.DRAFT
                 created_work_item.authorization_state = AuthorizationState.CONFIRMATION_NEEDED
 
-            reply_text = (
-                f"Working on {classification.summary}...\n\n"
-                "Your response will appear here as soon as it is ready."
+            reply_text = self._apply_task_dispatch_feedback(
+                created_work_item, classification.summary, agent_task, dispatch_err
             )
             assistant_msg = ConversationMessage(
                 conversation_id=conversation_id,
@@ -707,10 +772,116 @@ class ConversationService:
 
         return assistant_msg, created_work_item
 
+    def _apply_task_dispatch_feedback(
+        self,
+        work_item: ConversationWorkItem,
+        summary: str,
+        agent_task: Any,
+        error_text: str | None,
+    ) -> str:
+        """Populate clear progress/queue metadata and user-facing reply text for a dispatched task."""
+        if error_text:
+            work_item.progress_label = "Failed"
+            work_item.result_summary = error_text
+            return f"Unable to start **{summary}**: {error_text}"
+
+        if agent_task is not None and self.task_manager and hasattr(self.task_manager, "get_queue_position"):
+            q_pos = self.task_manager.get_queue_position(agent_task.task_id)
+            if q_pos > 0:
+                work_item.progress_label = f"Queued (#{q_pos} in queue)..."
+                live_thought = (getattr(agent_task, "live_thinking", None) or "").strip()
+                if live_thought:
+                    work_item.routing = {**(work_item.routing or {}), "live_thinking": live_thought}
+                return (
+                    f"Queued **{summary}** (#{q_pos} in queue).\n\n"
+                    "Another task is currently running — this task will start automatically as soon as it finishes."
+                )
+
+        if agent_task is not None:
+            work_item.progress_label = "Starting..."
+        return (
+            f"Working on {summary}...\n\n"
+            "Your response will appear here as soon as it is ready."
+        )
+
     @staticmethod
-    def _build_answer_messages(conv: Conversation) -> list[ChatMessage]:
-        """Build the system + recent-turn context messages for an answer-only turn."""
-        messages_payload = [ChatMessage(role="system", content=DEFAULT_CHAT_SYSTEM_INSTRUCTION)]
+    def _build_recent_classifier_context(conv: Conversation) -> str:
+        """Build a brief summary of the last 3 turns (excluding the current one) for intent classification."""
+        prior = conv.messages[:-1][-3:]
+        if not prior:
+            return ""
+        lines = []
+        for m in prior:
+            clean = re.sub(r"<think>.*?</think>\s*", "", m.content, flags=re.DOTALL).strip()
+            if clean:
+                lines.append(f"{m.role}: {clean[:200]}")
+        return "\n".join(lines)
+
+    def _build_live_awareness_block(
+        self,
+        conv: Conversation,
+        mode: ChatMode = ChatMode.AUTO,
+        target_model: str | None = None,
+    ) -> str:
+        """Assemble live runtime awareness (mode, model, tools, skills, MCP servers, active work)."""
+        lines = [
+            "[LIVE NEXORA STATE]",
+            f"- Mode: {mode.value} ({'conversational answer turn' if mode == ChatMode.ANSWER_ONLY else 'active'})",
+            f"- Model: {target_model or 'local GGUF'}",
+            f"- Workspace: {self.settings.get_workspace_dir()}",
+        ]
+
+        try:
+            registry = getattr(getattr(getattr(self.task_manager, "orchestrator", None), "planner", None), "registry", None)
+            if registry is not None and callable(getattr(registry, "get_specs", None)):
+                specs = registry.get_specs()
+                lines.append(f"- Built-in/registered tools: {len(specs)} available")
+        except Exception:
+            pass
+
+        try:
+            skill_mgr = getattr(self.skill_importer, "manager", None)
+            if skill_mgr is not None and callable(getattr(skill_mgr, "list_skills", None)):
+                enabled_skills = skill_mgr.list_skills(enabled_only=True)
+                sample_ids = ", ".join(s.id for s in enabled_skills[:12])
+                more = f" (+{len(enabled_skills) - 12} more)" if len(enabled_skills) > 12 else ""
+                lines.append(f"- Enabled skills ({len(enabled_skills)}): {sample_ids}{more}" if enabled_skills else "- Enabled skills: 0")
+        except Exception:
+            pass
+
+        try:
+            mcp_reg = getattr(self.mcp_onboarding, "registry", None)
+            if mcp_reg is not None and callable(getattr(mcp_reg, "list_servers", None)):
+                servers = mcp_reg.list_servers()
+                if servers:
+                    srv_desc = ", ".join(
+                        f"{s.config.id} ({s.config.transport}, {s.status.value}, {len(s.advertised_tools)} tools)"
+                        for s in servers[:10]
+                    )
+                    lines.append(f"- MCP servers ({len(servers)}): {srv_desc}")
+                else:
+                    lines.append("- MCP servers: none registered yet")
+        except Exception:
+            pass
+
+        if conv.work_items:
+            recent_wi = [
+                f"{w.intent.value} '{w.summary}' [{w.status.value}: {w.progress_label or f'{w.progress_percent}%'}]"
+                for w in conv.work_items[-3:]
+            ]
+            lines.append("- Conversation work items: " + "; ".join(recent_wi))
+
+        return "\n".join(lines)
+
+    def _build_answer_messages(
+        self,
+        conv: Conversation,
+        mode: ChatMode = ChatMode.AUTO,
+        target_model: str | None = None,
+    ) -> list[ChatMessage]:
+        """Build the system + live awareness + recent-turn context messages for an answer-only turn."""
+        system_content = f"{DEFAULT_CHAT_SYSTEM_INSTRUCTION}\n\n{self._build_live_awareness_block(conv, mode=mode, target_model=target_model)}"
+        messages_payload = [ChatMessage(role="system", content=system_content)]
         completed_summaries = [
             f"[Completed {w.intent.value}: {w.summary}]\n{w.result_summary[:1800]}"
             for w in conv.work_items[-3:]
@@ -724,7 +895,8 @@ class ConversationService:
                 )
             )
         for m in conv.messages[-6:]:
-            messages_payload.append(ChatMessage(role=m.role, content=m.content))
+            clean_content = re.sub(r"<think>.*?</think>\s*", "", m.content, flags=re.DOTALL).strip() or m.content
+            messages_payload.append(ChatMessage(role=m.role, content=clean_content))
         return messages_payload
 
     async def cancel_generation(self, conversation_id: str) -> bool:
@@ -774,8 +946,9 @@ class ConversationService:
             }
             return
 
+        recent_ctx = self._build_recent_classifier_context(conv)
         classification = await self.intent_classifier.classify(
-            scrubbed_content, mode=mode, model=model_override
+            scrubbed_content, mode=mode, model=model_override, recent_context=recent_ctx
         )
         target_model = model_override or await self.model_service.resolve_active_model()
 
@@ -796,23 +969,26 @@ class ConversationService:
                     progress_percent=5,
                     progress_label="Queued...",
                 )
+                dispatch_err: str | None = None
+                agent_task = None
                 if self.task_manager and background_tasks is not None:
                     try:
                         agent_task = await self.task_manager.create_and_start_task(
                             scrubbed_content,
                             background_tasks=background_tasks,
                             model_profile_id=profile_id,
+                            queue_if_busy=True,
                         )
                         created_work_item.target_id = agent_task.task_id
                     except Exception as exc:
+                        dispatch_err = str(exc)
                         created_work_item.status = WorkItemStatus.FAILED
                         created_work_item.summary += f" (Creation failed: {exc})"
                 else:
                     created_work_item.status = WorkItemStatus.DRAFT
                     created_work_item.authorization_state = AuthorizationState.CONFIRMATION_NEEDED
-                reply_text = (
-                    f"Working on {classification.summary}...\n\n"
-                    "Your response will appear here as soon as it is ready."
+                reply_text = self._apply_task_dispatch_feedback(
+                    created_work_item, classification.summary, agent_task, dispatch_err
                 )
             else:
                 module_map = {
@@ -878,7 +1054,7 @@ class ConversationService:
         self._active_generations[conversation_id] = cancel_event
         chunks: list[str] = []
         try:
-            messages_payload = self._build_answer_messages(conv)
+            messages_payload = self._build_answer_messages(conv, mode=mode, target_model=target_model)
             chat_req = ChatRequest(model=target_model, temperature=0.7, messages=messages_payload)
             async with self.guard.acquire():
                 if hasattr(self.model_service, "stream_chat"):
@@ -1029,13 +1205,13 @@ class ConversationService:
                         prompt_text,
                         background_tasks=background_tasks,
                         model_profile_id=profile_id,
+                        queue_if_busy=True,
                     )
                     item.target_id = agent_task.task_id
                     item.status = WorkItemStatus.RUNNING
                     item.authorization_state = AuthorizationState.APPROVED
                     item.progress_percent = 5
-                    item.progress_label = "Queued..."
-                    reply_text = f"Started **{item.summary}** (`{agent_task.task_id}`)."
+                    reply_text = self._apply_task_dispatch_feedback(item, item.summary, agent_task, None)
                 else:
                     item.status = WorkItemStatus.FAILED
                     item.result_summary = "TaskManager or background runner unavailable."
@@ -1079,7 +1255,11 @@ class ConversationService:
                 if not isinstance(mcp_draft, dict):
                     mcp_draft = {}
                 command = str(extra.get("command") or mcp_draft.get("command") or "").strip()
-                if self.mcp_onboarding and command:
+                url = str(extra.get("url") or mcp_draft.get("url") or "").strip()
+                transport = str(extra.get("transport") or mcp_draft.get("transport") or ("http" if url and not command else "stdio")).strip().lower()
+                if transport not in ("stdio", "http", "sse"):
+                    transport = "http" if url and not command else "stdio"
+                if self.mcp_onboarding and (command or url):
                     from backend.app.mcp.models import McpServerConfig
 
                     raw_server_id = str(
@@ -1088,14 +1268,18 @@ class ConversationService:
                     server_id = self._slugify_server_id(raw_server_id, f"mcp_{item.work_item_id[-6:]}")
                     raw_args = extra.get("args") if extra.get("args") is not None else (mcp_draft.get("args") or [])
                     raw_env = extra.get("env") if extra.get("env") is not None else (mcp_draft.get("env") or {})
+                    raw_headers = extra.get("headers") if extra.get("headers") is not None else (mcp_draft.get("headers") or {})
                     config = McpServerConfig(
                         id=server_id,
                         name=str(extra.get("name") or mcp_draft.get("name") or item.summary[:40]),
                         description=str(extra.get("description") or mcp_draft.get("description") or ""),
+                        transport=transport,  # type: ignore[arg-type]
                         command=command,
                         args=[str(a) for a in raw_args],
                         env={str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {},
                         working_dir=extra.get("working_dir") or mcp_draft.get("working_dir"),
+                        url=url or None,
+                        headers={str(k): str(v) for k, v in raw_headers.items()} if isinstance(raw_headers, dict) else {},
                     )
                     report = self.mcp_onboarding.inspect_manifest(config)
                     registry = getattr(self.mcp_onboarding, "registry", None)
@@ -1107,7 +1291,7 @@ class ConversationService:
                     item.progress_percent = 100
                     item.progress_label = "Registered in MCP (approve & connect)"
                     fp_short = getattr(report, "fingerprint", "")[:12]
-                    invocation = f"{command} {' '.join(config.args)}".strip()
+                    invocation = f"{command} {' '.join(config.args)}".strip() if command else (config.url or "")
                     item.result_summary = (
                         f"Registered MCP server `{config.id}` (`{invocation}`). "
                         f"Fingerprint: `{fp_short}`. Open **MCP → Servers** to approve and connect."

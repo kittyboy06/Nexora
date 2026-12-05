@@ -64,6 +64,58 @@ public class NexoraApiClient : INexoraApiClient
         return (await response.Content.ReadFromJsonAsync<HealthResponse>(JsonOptions, cancellationToken))!;
     }
 
+    public async Task<LogsResponseDto> GetLogsAsync(int limit = 200, CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync($"/api/health/logs?limit={limit}", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<LogsResponseDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<IReadOnlyList<CentralToolItemDto>> GetRegisteredToolsAsync(
+        string? source = null,
+        string? category = null,
+        CancellationToken cancellationToken = default)
+    {
+        var qs = new List<string>();
+        if (!string.IsNullOrWhiteSpace(source)) qs.Add($"source={Uri.EscapeDataString(source)}");
+        if (!string.IsNullOrWhiteSpace(category)) qs.Add($"category={Uri.EscapeDataString(category)}");
+        var url = qs.Count > 0 ? $"/api/tools?{string.Join("&", qs)}" : "/api/tools";
+        var response = await _httpClient.GetAsync(url, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var body = await response.Content.ReadFromJsonAsync<ToolListResponseDto>(JsonOptions, cancellationToken);
+        return body?.Tools ?? new List<CentralToolItemDto>();
+    }
+
+    public async Task<CentralToolItemDto?> PatchRegisteredToolAsync(
+        string toolName,
+        CentralToolPatchRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.PatchAsJsonAsync(
+            $"/api/tools/{Uri.EscapeDataString(toolName)}",
+            request,
+            JsonOptions,
+            cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var body = await response.Content.ReadFromJsonAsync<CentralToolPatchResponseDto>(JsonOptions, cancellationToken);
+        return body?.Tool;
+    }
+
+    public async Task<IReadOnlyList<ToolExecutionEntryDto>> GetToolExecutionHistoryAsync(
+        string? toolName = null,
+        string? source = null,
+        int limit = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var qs = new List<string> { $"limit={limit}" };
+        if (!string.IsNullOrWhiteSpace(toolName)) qs.Add($"tool_name={Uri.EscapeDataString(toolName)}");
+        if (!string.IsNullOrWhiteSpace(source)) qs.Add($"source={Uri.EscapeDataString(source)}");
+        var response = await _httpClient.GetAsync($"/api/tools/history?{string.Join("&", qs)}", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var body = await response.Content.ReadFromJsonAsync<ToolHistoryResponseDto>(JsonOptions, cancellationToken);
+        return body?.Entries ?? new List<ToolExecutionEntryDto>();
+    }
+
     public async Task<LocalModelStatusResponse> GetModelsStatusAsync(CancellationToken cancellationToken = default)
     {
         var response = await _httpClient.GetAsync("/api/models/status", cancellationToken);
@@ -923,10 +975,9 @@ public class NexoraApiClient : INexoraApiClient
         using var reader = new StreamReader(stream);
 
         ConversationMessageResponse? finalResponse = null;
-        while (!reader.EndOfStream)
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var line = await reader.ReadLineAsync(cancellationToken);
             if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:", StringComparison.Ordinal))
             {
                 continue;

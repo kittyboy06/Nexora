@@ -42,7 +42,11 @@ class IntentClassifier:
         self.guard = guard
 
     async def classify(
-        self, prompt: str, mode: ChatMode = ChatMode.AUTO, model: str | None = None
+        self,
+        prompt: str,
+        mode: ChatMode = ChatMode.AUTO,
+        model: str | None = None,
+        recent_context: str = "",
     ) -> IntentClassificationResult:
         """Classify user prompt dynamically via the local model while respecting explicit mode overrides."""
         # 1. Explicit Mode Overrides
@@ -60,6 +64,11 @@ class IntentClassifier:
         # 2. Dynamic Model-Driven Classification
         try:
             target_model = model or await self.model_service.resolve_active_model()
+            classifier_input = (
+                f"Recent conversation context:\n{recent_context}\n\nLatest user message:\n{prompt}"
+                if recent_context.strip()
+                else prompt
+            )
             async with self.guard.acquire():
                 resp = await self.model_service.generate_chat(
                     ChatRequest(
@@ -67,7 +76,7 @@ class IntentClassifier:
                         temperature=0.0,
                         messages=[
                             ChatMessage(role="system", content=CLASSIFIER_SYSTEM_PROMPT),
-                            ChatMessage(role="user", content=prompt),
+                            ChatMessage(role="user", content=classifier_input),
                         ],
                     )
                 )

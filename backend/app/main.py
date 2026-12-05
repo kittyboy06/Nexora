@@ -28,6 +28,7 @@ from backend.app.mcp.vault import McpVaultService
 from backend.app.mcp.registry import McpServerRegistry
 from backend.app.mcp.session import McpSessionPool
 from backend.app.mcp.tools import register_mcp_tools
+from backend.app.research.browser_tools import register_browser_tools
 from backend.app.research.evidence import ResearchEvidenceStore
 from backend.app.research.quarantine import QuarantineManager
 from backend.app.research.router import router as research_router
@@ -50,6 +51,7 @@ from backend.app.memory.store import DurableMemoryStore
 from backend.app.memory.tools import register_memory_tools
 from backend.app.desktop.router import router as desktop_router
 from backend.app.desktop.service import DesktopService
+from backend.app.desktop.extra_tools import register_desktop_extra_tools
 from backend.app.desktop.tools import register_desktop_tools
 from backend.app.scheduler.router import router as scheduler_router
 from backend.app.scheduler.service import SchedulerService
@@ -73,11 +75,22 @@ from backend.app.services.app_service import AppService
 from backend.app.services.filesystem_service import FilesystemService
 from backend.app.services.model_registry import ModelProfileRegistry
 from backend.app.services.terminal_service import TerminalService
+from backend.app.tools.code import register_code_tools
 from backend.app.tools.filesystem import register_filesystem_tools
 from backend.app.tools.connectors import register_connector_tools
+from backend.app.tools.git import register_git_tools
+from backend.app.tools.http_api import register_http_tools
+from backend.app.tools.app_integrations import register_app_integration_tools
+from backend.app.tools.data_docs import register_data_docs_tools
+from backend.app.tools.database import register_database_tools
+from backend.app.tools.ledger import ToolExecutionLedger
+from backend.app.tools.media import register_media_tools
 from backend.app.tools.registry import ToolRegistry
+from backend.app.tools.router import router as tools_router
+from backend.app.tools.system import register_system_tools
 from backend.app.tools.terminal import register_terminal_tools
 from backend.app.tools.windows import register_windows_tools
+from backend.app.tools.workflow_tools import register_workflow_tools
 
 logger = logging.getLogger("nexora.main")
 
@@ -104,8 +117,10 @@ async def lifespan(app: FastAPI):
     if recovered_count > 0:
         logger.warning("Startup recovery: %d unfinalized tasks marked INTERRUPTED.", recovered_count)
 
-    # Initialize Phase 2 & 3 Agent Engine Components
-    tool_registry = ToolRegistry()
+    # Initialize Phase 2 & 3 Agent Engine Components + Wave 1 Tool Ecosystem
+    tools_root = settings.get_generated_tools_dir().parent
+    tool_registry = ToolRegistry(overrides_file=tools_root / "tool_overrides.json")
+    tool_ledger = ToolExecutionLedger(db_path=tools_root / "execution_history.db")
 
     fs_service = FilesystemService(
         workspace_root=settings.get_workspace_dir(),
@@ -122,10 +137,19 @@ async def lifespan(app: FastAPI):
         allow_arbitrary_commands=settings.ALLOW_ARBITRARY_COMMANDS,
     )
     register_terminal_tools(tool_registry, terminal_service)
+    register_code_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
+    register_git_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
+    register_http_tools(tool_registry)
+    register_system_tools(tool_registry)
+    register_database_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
+    register_data_docs_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
+    register_media_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
+    register_app_integration_tools(tool_registry, settings.get_workspace_dir(), settings.ALLOW_UNRESTRICTED_FILESYSTEM)
     app.state.filesystem_service = fs_service
     app.state.app_service = app_service
     app.state.terminal_service = terminal_service
     app.state.tool_registry = tool_registry
+    app.state.tool_ledger = tool_ledger
 
     # Initialize Phase 11 Memory and Persistence Platform
     memory_db = MemoryDatabase(db_path=settings.get_memory_data_dir() / "nexora_memory.db")
@@ -158,6 +182,7 @@ async def lifespan(app: FastAPI):
         executor=desktop_service.executor,
         emergency_manager=desktop_service.emergency_manager,
     )
+    register_desktop_extra_tools(tool_registry)
     app.state.desktop_service = desktop_service
 
     # Initialize Phase 7 Skills & GitHub Discovery
@@ -206,6 +231,7 @@ async def lifespan(app: FastAPI):
         permissions=permission_manager,
         state_manager=state_manager,
         settings=settings,
+        ledger=tool_ledger,
     )
     evaluator = ResultEvaluator(
         model_service=model_router_service,
@@ -244,9 +270,11 @@ async def lifespan(app: FastAPI):
         vault=mcp_vault,
     )
     register_research_tools(tool_registry, research_service)
+    _, interactive_browser_session = register_browser_tools(tool_registry)
     app.state.research_evidence_store = research_evidence_store
     app.state.quarantine_manager = quarantine_manager
     app.state.research_service = research_service
+    app.state.interactive_browser_session = interactive_browser_session
 
     # Initialize Phase 10 Generated Tools and Sandbox Platform
     sandbox_validator = AstSecurityValidator()
@@ -284,6 +312,11 @@ async def lifespan(app: FastAPI):
         skill_composer=skill_composer,
     )
     app.state.fleet_coordinator = fleet_coordinator
+    register_workflow_tools(
+        tool_registry,
+        memory_store=memory_store,
+        fleet_coordinator=fleet_coordinator,
+    )
     orchestrator = AgentOrchestrator(
         state_manager=state_manager,
         planner=planner,
@@ -342,6 +375,7 @@ async def lifespan(app: FastAPI):
     # Clean shutdown
     logger.info("Shutting down %s...", settings.APP_NAME)
     await quarantine_pruner.stop_background_sweep()
+    await interactive_browser_session.close()
     await mcp_session_pool.disconnect_all()
     await scheduler_service.stop()
     await local_model_service.unload_model()
@@ -426,6 +460,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_router, prefix="/api")
     app.include_router(skills_router, prefix="/api")
     app.include_router(mcp_router, prefix="/api")
+    app.include_router(tools_router)
     app.include_router(research_router)
     app.include_router(sandbox_router)
     app.include_router(memory_router)

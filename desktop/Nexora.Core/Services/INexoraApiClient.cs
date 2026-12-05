@@ -148,4 +148,16 @@ public interface INexoraApiClient
         Dictionary<string, object>? payload = null,
         CancellationToken cancellationToken = default)
         => throw new NotImplementedException();
+
+    Task<LogsResponseDto> GetLogsAsync(int limit = 200, CancellationToken cancellationToken = default)
+        => Task.FromResult(new LogsResponseDto(string.Empty, 0, new List<string>()));
+
+    Task<IReadOnlyList<CentralToolItemDto>> GetRegisteredToolsAsync(string? source = null, string? category = null, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<CentralToolItemDto>>(Array.Empty<CentralToolItemDto>());
+
+    Task<CentralToolItemDto?> PatchRegisteredToolAsync(string toolName, CentralToolPatchRequestDto request, CancellationToken cancellationToken = default)
+        => Task.FromResult<CentralToolItemDto?>(null);
+
+    Task<IReadOnlyList<ToolExecutionEntryDto>> GetToolExecutionHistoryAsync(string? toolName = null, string? source = null, int limit = 100, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<ToolExecutionEntryDto>>(Array.Empty<ToolExecutionEntryDto>());
 }

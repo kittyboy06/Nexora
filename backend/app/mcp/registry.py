@@ -80,6 +80,9 @@ class McpServerRegistry:
             args=config.args,
             env=config.env,
             working_dir=config.working_dir,
+            transport=config.transport,
+            url=config.url,
+            headers=config.headers,
         )
         record = McpServerRecord(
             config=config,
@@ -108,6 +111,9 @@ class McpServerRegistry:
             cfg.name = update.name
         if update.description is not None:
             cfg.description = update.description
+        if update.transport is not None and update.transport != cfg.transport:
+            cfg.transport = update.transport
+            security_altered = True
         if update.command is not None and update.command != cfg.command:
             cfg.command = update.command
             security_altered = True
@@ -120,6 +126,12 @@ class McpServerRegistry:
         if update.working_dir is not None and update.working_dir != cfg.working_dir:
             cfg.working_dir = update.working_dir
             security_altered = True
+        if update.url is not None and update.url != cfg.url:
+            cfg.url = update.url
+            security_altered = True
+        if update.headers is not None and update.headers != cfg.headers:
+            cfg.headers = update.headers
+            security_altered = True
         if update.is_enabled is not None:
             cfg.is_enabled = update.is_enabled
 
@@ -128,6 +140,9 @@ class McpServerRegistry:
             args=cfg.args,
             env=cfg.env,
             working_dir=cfg.working_dir,
+            transport=cfg.transport,
+            url=cfg.url,
+            headers=cfg.headers,
         )
         record.fingerprint = new_fp
 

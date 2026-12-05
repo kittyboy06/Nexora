@@ -95,6 +95,7 @@ async def stream_message(
     """Stream tokens via Server-Sent Events (SSE) for a conversation turn."""
 
     async def _event_generator():
+        yield ": stream-open\n\n"
         try:
             async for evt in service.stream_user_turn(
                 conversation_id=conversation_id,
@@ -107,7 +108,11 @@ async def stream_message(
         except Exception as exc:
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
 
-    return StreamingResponse(_event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/{conversation_id}/cancel", summary="Cancel active generation in conversation")

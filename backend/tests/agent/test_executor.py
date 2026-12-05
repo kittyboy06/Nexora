@@ -299,7 +299,9 @@ def test_planner_research_prompt_scopes_out_local_file_tools(tmp_path):
 
     research_prompt = planner._build_system_prompt("Research instructions", task_kind=TaskKind.RESEARCH)
     assert '"web_fetch"' in research_prompt
-    assert '"file_search"' not in research_prompt
+    assert '"file_search"' in research_prompt
 
-    general_prompt = planner._build_system_prompt("General instructions", task_kind=TaskKind.GENERAL)
-    assert '"file_search"' in general_prompt
+    registry.set_enabled("file_search", False)
+    disabled_prompt = planner._build_system_prompt("General instructions", task_kind=TaskKind.GENERAL)
+    assert '"web_fetch"' in disabled_prompt
+    assert '"file_search"' not in disabled_prompt

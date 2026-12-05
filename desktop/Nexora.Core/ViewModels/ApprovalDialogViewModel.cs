@@ -61,6 +61,7 @@ public partial class ApprovalDialogViewModel : ObservableObject
         try
         {
             var task = await _apiClient.DecideApprovalAsync(Approval.TaskId, Approval.ApprovalId, approved);
+            Approval = null;
             DecisionCompleted?.Invoke(task);
         }
         catch (Exception ex)

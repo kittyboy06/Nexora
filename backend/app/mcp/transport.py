@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from typing import Any, Optional
+import httpx
 
 logger = logging.getLogger("nexora.mcp.transport")
 
@@ -183,3 +184,126 @@ class StdioTransport(McpTransport):
                 await proc.wait()
         except Exception as e:
             logger.debug("Error while closing MCP server process: %s", e)
+
+
+class HttpTransport(McpTransport):
+    """MCP transport over Streamable HTTP / JSON-RPC + SSE responses."""
+
+    def __init__(
+        self,
+        url: str,
+        headers: Optional[dict[str, str]] = None,
+        timeout_seconds: float = 30.0,
+    ):
+        self.url = url.strip()
+        self.headers = dict(headers or {})
+        self.timeout_seconds = timeout_seconds
+        self._client: Optional[httpx.AsyncClient] = None
+        self._session_id: Optional[str] = None
+        self._recv_queue: asyncio.Queue[Optional[dict[str, Any]]] = asyncio.Queue()
+        self._closed = False
+
+    @property
+    def is_connected(self) -> bool:
+        return self._client is not None and not self._closed
+
+    async def connect(self) -> None:
+        if self.is_connected:
+            return
+        self._closed = False
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(self.timeout_seconds))
+
+    async def send_message(self, message: dict[str, Any]) -> None:
+        if not self.is_connected or self._client is None:
+            raise McpTransportError("Cannot send message: HTTP MCP transport is not connected.")
+
+        req_headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            **self.headers,
+        }
+        if self._session_id:
+            req_headers["Mcp-Session-Id"] = self._session_id
+
+        try:
+            resp = await self._client.post(self.url, json=message, headers=req_headers)
+        except Exception as e:
+            raise McpTransportError(f"HTTP MCP request failed: {e}") from e
+
+        if resp.status_code >= 400:
+            snippet = resp.text[:250].strip()
+            raise McpTransportError(f"HTTP MCP server returned {resp.status_code}: {snippet}")
+
+        session_hdr = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
+        if session_hdr:
+            self._session_id = session_hdr.strip()
+
+        if resp.status_code == 202 or not resp.content:
+            return
+
+        content_type = (resp.headers.get("content-type") or "").lower()
+        if "text/event-stream" in content_type:
+            for line in resp.text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("data:"):
+                    payload_str = stripped[len("data:"):].strip()
+                    if not payload_str or payload_str == "[DONE]":
+                        continue
+                    try:
+                        parsed = json.loads(payload_str)
+                        if isinstance(parsed, dict):
+                            await self._recv_queue.put(parsed)
+                    except json.JSONDecodeError:
+                        logger.warning("Ignored malformed SSE data from HTTP MCP: %s", payload_str[:100])
+            return
+
+        try:
+            parsed = resp.json()
+        except Exception as e:
+            raise McpTransportError(f"Invalid JSON from HTTP MCP server: {e}") from e
+
+        if isinstance(parsed, dict):
+            await self._recv_queue.put(parsed)
+        elif isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict):
+                    await self._recv_queue.put(item)
+
+    async def receive_message(self) -> Optional[dict[str, Any]]:
+        if self._closed and self._recv_queue.empty():
+            return None
+        return await self._recv_queue.get()
+
+    async def close(self) -> None:
+        self._closed = True
+        if self._client is not None:
+            try:
+                await self._client.aclose()
+            except Exception:
+                pass
+            self._client = None
+        while not self._recv_queue.empty():
+            try:
+                self._recv_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+
+
+def create_mcp_transport(
+    config: Any,
+    resolved_env: Optional[dict[str, str]] = None,
+    resolved_headers: Optional[dict[str, str]] = None,
+) -> McpTransport:
+    """Instantiate the appropriate McpTransport for a server config."""
+    transport_kind = getattr(config, "transport", "stdio")
+    if transport_kind in ("http", "sse"):
+        return HttpTransport(
+            url=str(getattr(config, "url", "") or ""),
+            headers=resolved_headers or {},
+        )
+    return StdioTransport(
+        command=getattr(config, "command", ""),
+        args=getattr(config, "args", []) or [],
+        env=resolved_env or {},
+        working_dir=getattr(config, "working_dir", None),
+    )

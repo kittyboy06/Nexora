@@ -114,6 +114,12 @@ public partial class MainViewModel : ObservableObject
     private bool _isToolsSynthesisTab;
 
     [ObservableProperty]
+    private bool _isToolsPermissionsTab;
+
+    [ObservableProperty]
+    private bool _isToolsHistoryTab;
+
+    [ObservableProperty]
     private bool _isMemoryViewVisible;
 
     [ObservableProperty]
@@ -124,6 +130,15 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isSettingsViewVisible;
+
+    [ObservableProperty]
+    private string _logsText = "Open Settings or click Refresh to load backend logs.";
+
+    [ObservableProperty]
+    private string _logFilePath = string.Empty;
+
+    [ObservableProperty]
+    private bool _isLoadingLogs;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HeaderModelStatus))]
@@ -284,6 +299,29 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsSettingsViewVisible = true;
+        _ = LoadLogsAsync();
+    }
+
+    [RelayCommand]
+    public async Task LoadLogsAsync()
+    {
+        IsLoadingLogs = true;
+        try
+        {
+            var resp = await _apiClient.GetLogsAsync(200);
+            LogFilePath = resp.LogFile ?? string.Empty;
+            LogsText = resp.Lines != null && resp.Lines.Count > 0
+                ? string.Join(Environment.NewLine, resp.Lines)
+                : "No log entries recorded yet.";
+        }
+        catch (Exception ex)
+        {
+            LogsText = $"Failed to load logs: {ex.Message}";
+        }
+        finally
+        {
+            IsLoadingLogs = false;
+        }
     }
 
     [RelayCommand]
@@ -315,6 +353,8 @@ public partial class MainViewModel : ObservableObject
     {
         IsToolsCatalogTab = true;
         IsToolsSynthesisTab = false;
+        IsToolsPermissionsTab = false;
+        IsToolsHistoryTab = false;
     }
 
     [RelayCommand]
@@ -322,6 +362,27 @@ public partial class MainViewModel : ObservableObject
     {
         IsToolsCatalogTab = false;
         IsToolsSynthesisTab = true;
+        IsToolsPermissionsTab = false;
+        IsToolsHistoryTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowToolsPermissions()
+    {
+        IsToolsCatalogTab = false;
+        IsToolsSynthesisTab = false;
+        IsToolsPermissionsTab = true;
+        IsToolsHistoryTab = false;
+    }
+
+    [RelayCommand]
+    public void ShowToolsHistory()
+    {
+        IsToolsCatalogTab = false;
+        IsToolsSynthesisTab = false;
+        IsToolsPermissionsTab = false;
+        IsToolsHistoryTab = true;
+        _ = GeneratedTools.LoadMarketplaceAsync();
     }
 
     [RelayCommand]
@@ -409,6 +470,7 @@ public partial class MainViewModel : ObservableObject
     {
         HideAllViews();
         IsGeneratedToolsViewVisible = true;
+        _ = GeneratedTools.LoadAllAsync();
     }
 
     [RelayCommand]
@@ -591,6 +653,10 @@ public partial class MainViewModel : ObservableObject
         {
             var fresh = await _apiClient.GetTaskAsync(task.TaskId);
             TaskDetail.LoadTask(fresh);
+            if (fresh.Status == Nexora.Desktop.Models.TaskStatus.WAITING_APPROVAL && fresh.PendingApproval != null)
+            {
+                ApprovalDialog.SetApproval(fresh.PendingApproval);
+            }
         }
         catch
         {
@@ -676,6 +742,10 @@ public partial class MainViewModel : ObservableObject
                         if (task != null)
                         {
                             TaskDetail.LoadTask(task);
+                            if (task.Status == Nexora.Desktop.Models.TaskStatus.WAITING_APPROVAL && task.PendingApproval != null)
+                            {
+                                ApprovalDialog.SetApproval(task.PendingApproval);
+                            }
                         }
                         await LoadRecentTasksAsync();
                     }

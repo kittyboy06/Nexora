@@ -167,10 +167,13 @@ async def register_server(
         id=req.id,
         name=req.name,
         description=req.description,
+        transport=req.transport,
         command=req.command,
         args=req.args,
         env=req.env,
         working_dir=req.working_dir,
+        url=req.url,
+        headers=req.headers,
         is_approved=False,
     )
     return registry.register_server(cfg)

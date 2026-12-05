@@ -286,4 +286,68 @@ public class McpViewModelTests
         Assert.Contains("registered & approved", vm.StatusMessage);
         Assert.Empty(vm.NewServerId);
     }
+
+    [Fact]
+    public async Task ApproveAndRegisterAsync_SupportsRemoteHttpServerWithoutCommand()
+    {
+        var mockClient = new Mock<INexoraApiClient>();
+        McpServerCreateRequestDto? capturedReq = null;
+
+        var registeredRecord = new McpServerRecordDto
+        {
+            Config = new McpServerConfigDto
+            {
+                Id = "stitch",
+                Name = "Stitch",
+                Transport = "http",
+                Url = "https://stitch.googleapis.com/mcp",
+            },
+            Fingerprint = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            Status = "DISCOVERED",
+        };
+        var approvedRecord = new McpServerRecordDto
+        {
+            Config = new McpServerConfigDto
+            {
+                Id = "stitch",
+                Name = "Stitch",
+                Transport = "http",
+                Url = "https://stitch.googleapis.com/mcp",
+                IsApproved = true,
+            },
+            Fingerprint = registeredRecord.Fingerprint,
+            ApprovedFingerprint = registeredRecord.Fingerprint,
+            Status = "APPROVED",
+        };
+
+        mockClient
+            .Setup(c => c.RegisterMcpServerAsync(It.IsAny<McpServerCreateRequestDto>(), It.IsAny<CancellationToken>()))
+            .Callback<McpServerCreateRequestDto, CancellationToken>((r, _) => capturedReq = r)
+            .ReturnsAsync(registeredRecord);
+        mockClient
+            .Setup(c => c.ApproveMcpManifestAsync(It.IsAny<McpOnboardApproveRequestDto>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(approvedRecord);
+        mockClient
+            .Setup(c => c.ListMcpServersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<McpServerRecordDto> { approvedRecord });
+
+        var vm = new McpViewModel(mockClient.Object)
+        {
+            NewServerId = "stitch",
+            NewServerName = "Stitch",
+            NewServerTransport = "http",
+            NewServerUrl = "https://stitch.googleapis.com/mcp",
+            NewServerHeaders = "Accept: application/json\nX-Goog-Api-Key: test-key",
+        };
+
+        await vm.ApproveAndRegisterCommand.ExecuteAsync(null);
+
+        Assert.NotNull(capturedReq);
+        Assert.Equal("http", capturedReq!.Transport);
+        Assert.Equal("https://stitch.googleapis.com/mcp", capturedReq.Url);
+        Assert.Equal(string.Empty, capturedReq.Command);
+        Assert.Equal("application/json", capturedReq.Headers["Accept"]);
+        Assert.Single(vm.Servers);
+        Assert.Equal("stitch", vm.Servers[0].Config.Id);
+    }
 }

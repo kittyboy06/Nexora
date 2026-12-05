@@ -171,6 +171,11 @@ class AgentOrchestrator:
                     return
 
                 await self.state_manager.transition_state(task_id, TaskStatus.PLANNING)
+                await self.state_manager.update_live_thinking(
+                    task_id,
+                    "Analyzing request and selecting specialist model profile...",
+                    persist=False,
+                )
                 selection = await self.planner.route_task(task.prompt, profile_override=task.model_profile_id)
 
                 current = await self.state_manager.get_task(task_id)
@@ -179,7 +184,20 @@ class AgentOrchestrator:
                     return
 
                 task = await self.state_manager.record_routing(task_id, selection)
-                plan = await self.planner.generate_plan_for_route(task.prompt, selection)
+                await self.state_manager.update_live_thinking(
+                    task_id,
+                    f"Using {selection.profile_id} ({selection.model}). Generating execution plan...",
+                    persist=False,
+                )
+
+                async def _on_planner_thinking(thought: str) -> None:
+                    await self.state_manager.update_live_thinking(task_id, thought, persist=False)
+
+                plan = await self.planner.generate_plan_for_route(
+                    task.prompt,
+                    selection,
+                    on_thinking=_on_planner_thinking,
+                )
 
                 current = await self.state_manager.get_task(task_id)
                 if current.status == TaskStatus.CANCELLED:

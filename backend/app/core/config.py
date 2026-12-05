@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     AIRLLM_MAX_NEW_TOKENS: int = 512
 
     # GPU & Concurrency Protection
-    INFERENCE_CONCURRENCY_LIMIT: int = 1
-    INFERENCE_SEMAPHORE_TIMEOUT_SECONDS: float = 5.0
+    INFERENCE_CONCURRENCY_LIMIT: int = 4
+    INFERENCE_SEMAPHORE_TIMEOUT_SECONDS: float = 30.0
 
     # Phase 2 Agent Execution Limits
     MAX_PLAN_STEPS: int = 10

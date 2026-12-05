@@ -15,7 +15,7 @@ from backend.app.mcp.models import (
 )
 from backend.app.mcp.protocol import McpProtocolError, McpProtocolHandler
 from backend.app.mcp.registry import McpServerRegistry
-from backend.app.mcp.transport import McpTransport, StdioTransport
+from backend.app.mcp.transport import McpTransport, create_mcp_transport
 from backend.app.mcp.vault import McpVaultService
 
 logger = logging.getLogger("nexora.mcp.session")
@@ -71,6 +71,9 @@ class McpClientSession:
                 args=self.record.config.args,
                 env=self.record.config.env,
                 working_dir=self.record.config.working_dir,
+                transport=self.record.config.transport,
+                url=self.record.config.url,
+                headers=self.record.config.headers,
             )
             if self.record.approved_fingerprint and self.record.approved_fingerprint != current_fp:
                 self.record.config.is_approved = False
@@ -90,11 +93,11 @@ class McpClientSession:
                 # Instantiate transport if not injected (e.g. for testing)
                 if self.transport is None:
                     resolved_env = self.vault.resolve_environment(self.record.config.env)
-                    self.transport = StdioTransport(
-                        command=self.record.config.command,
-                        args=self.record.config.args,
-                        env=resolved_env,
-                        working_dir=self.record.config.working_dir,
+                    resolved_headers = self.vault.resolve_environment(self.record.config.headers)
+                    self.transport = create_mcp_transport(
+                        self.record.config,
+                        resolved_env=resolved_env,
+                        resolved_headers=resolved_headers,
                     )
 
                 await self.transport.connect()

@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Nexora.Desktop.Models;
 
@@ -115,11 +119,29 @@ public record ConversationMessage(
     [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt
 );
 
-public record ChatTurnItem(
-    ConversationMessage Message,
-    ConversationWorkItem? LinkedWorkItem
-)
+public sealed class ChatTurnItem : ObservableObject
 {
+    public ConversationMessage Message { get; private set; }
+    public ConversationWorkItem? LinkedWorkItem { get; private set; }
+    private (string Thinking, string Answer, bool IsThinkingActive)? _cachedParsed;
+
+    public ChatTurnItem(ConversationMessage message, ConversationWorkItem? linkedWorkItem)
+    {
+        Message = message;
+        LinkedWorkItem = linkedWorkItem;
+    }
+
+    public void Update(ConversationMessage message, ConversationWorkItem? linkedWorkItem)
+    {
+        if (Equals(Message, message) && Equals(LinkedWorkItem, linkedWorkItem))
+        {
+            return;
+        }
+        Message = message;
+        LinkedWorkItem = linkedWorkItem;
+        _cachedParsed = null;
+        OnPropertyChanged(string.Empty);
+    }
     public string Role => Message.Role;
     public string? Model => Message.Model;
     public DateTimeOffset CreatedAt => Message.CreatedAt;
@@ -139,7 +161,163 @@ public record ChatTurnItem(
         }
     }
 
-    public string DisplayContent => CleanPlainText(RawContent);
+    public string ThinkingContent => ExtractThinkingAndAnswer().Thinking;
+    public string AnswerContent => ExtractThinkingAndAnswer().Answer;
+    public bool HasThinking => !string.IsNullOrWhiteSpace(ThinkingContent);
+    public bool HasAnswerContent => !string.IsNullOrWhiteSpace(AnswerContent);
+    public bool IsThinkingActive => ExtractThinkingAndAnswer().IsThinkingActive
+        || (LinkedWorkItem?.IsInProgress == true);
+
+    public string ThinkingHeader => IsThinkingActive
+        ? (LinkedWorkItem?.IsInProgress == true && !string.IsNullOrWhiteSpace(LinkedWorkItem.ProgressLabel)
+            ? $"Thinking · {LinkedWorkItem.ProgressLabel}"
+            : "Thinking...")
+        : (LinkedWorkItem != null ? "Work process" : "Thought process");
+
+    public string DisplayContent => CleanPlainText(AnswerContent);
+
+    private (string Thinking, string Answer, bool IsThinkingActive) ExtractThinkingAndAnswer()
+    {
+        if (_cachedParsed.HasValue)
+        {
+            return _cachedParsed.Value;
+        }
+        var raw = RawContent;
+        var thinkingParts = new List<string>();
+        var answerBuilder = new StringBuilder();
+        var isThinkingActive = false;
+
+        if (!string.IsNullOrEmpty(raw))
+        {
+            const string openTag = "<think>";
+            const string closeTag = "</think>";
+
+            var firstOpen = raw.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+            var firstClose = raw.IndexOf(closeTag, StringComparison.OrdinalIgnoreCase);
+
+            // Case C: chat template pre-filled <think> in prompt, so model output starts inside thinking and emits </think>.
+            if (firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen))
+            {
+                var pre = raw[..firstClose].Trim();
+                if (!string.IsNullOrEmpty(pre))
+                {
+                    thinkingParts.Add(pre);
+                }
+                raw = raw[(firstClose + closeTag.Length)..];
+            }
+
+            var idx = 0;
+            while (idx < raw.Length)
+            {
+                var openIdx = raw.IndexOf(openTag, idx, StringComparison.OrdinalIgnoreCase);
+                if (openIdx < 0)
+                {
+                    answerBuilder.Append(raw[idx..]);
+                    break;
+                }
+
+                if (openIdx > idx)
+                {
+                    answerBuilder.Append(raw[idx..openIdx]);
+                }
+
+                var contentStart = openIdx + openTag.Length;
+                var closeIdx = raw.IndexOf(closeTag, contentStart, StringComparison.OrdinalIgnoreCase);
+                if (closeIdx < 0)
+                {
+                    // Unclosed <think> while streaming
+                    var partial = raw[contentStart..].Trim();
+                    if (!string.IsNullOrEmpty(partial))
+                    {
+                        thinkingParts.Add(partial);
+                    }
+                    isThinkingActive = true;
+                    break;
+                }
+
+                var block = raw[contentStart..closeIdx].Trim();
+                if (!string.IsNullOrEmpty(block))
+                {
+                    thinkingParts.Add(block);
+                }
+                idx = closeIdx + closeTag.Length;
+            }
+        }
+
+        if (LinkedWorkItem != null)
+        {
+            var liveThought = ExtractWorkLiveThinking(LinkedWorkItem);
+            if (!string.IsNullOrWhiteSpace(liveThought))
+            {
+                thinkingParts.Add(liveThought);
+            }
+
+            var workSteps = ExtractWorkThinkingSteps(LinkedWorkItem);
+            if (workSteps.Count > 0)
+            {
+                thinkingParts.Add(string.Join("\n", workSteps));
+            }
+            else if (LinkedWorkItem.IsInProgress && !string.IsNullOrWhiteSpace(LinkedWorkItem.ProgressLabel))
+            {
+                thinkingParts.Add($"• {LinkedWorkItem.ProgressLabel}");
+            }
+        }
+
+        var thinking = string.Join("\n\n", thinkingParts.Where(p => !string.IsNullOrWhiteSpace(p))).Trim();
+        var answer = answerBuilder.ToString().Trim();
+        if (answer == "..." && !string.IsNullOrEmpty(thinking))
+        {
+            answer = string.Empty;
+        }
+
+        var result = (thinking, answer, isThinkingActive);
+        _cachedParsed = result;
+        return result;
+    }
+
+    private static string ExtractWorkLiveThinking(ConversationWorkItem workItem)
+    {
+        if (workItem.Routing != null && workItem.Routing.TryGetValue("live_thinking", out var raw) && raw != null)
+        {
+            if (raw is JsonElement el && el.ValueKind == JsonValueKind.String)
+            {
+                return el.GetString()?.Trim() ?? string.Empty;
+            }
+            return raw.ToString()?.Trim() ?? string.Empty;
+        }
+        return string.Empty;
+    }
+
+    private static List<string> ExtractWorkThinkingSteps(ConversationWorkItem workItem)
+    {
+        var steps = new List<string>();
+        if (workItem.Routing != null && workItem.Routing.TryGetValue("thinking_log", out var rawLog) && rawLog != null)
+        {
+            if (rawLog is JsonElement el && el.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in el.EnumerateArray())
+                {
+                    var s = item.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(s))
+                    {
+                        steps.Add(s);
+                    }
+                }
+            }
+            else if (rawLog is IEnumerable<object> enumerable)
+            {
+                foreach (var obj in enumerable)
+                {
+                    var s = obj?.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(s))
+                    {
+                        steps.Add(s);
+                    }
+                }
+            }
+        }
+        return steps;
+    }
 
     public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
     public bool ShowConfirmAction => LinkedWorkItem != null

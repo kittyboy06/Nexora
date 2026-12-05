@@ -12,6 +12,12 @@ public record HealthResponse(
     [property: JsonPropertyName("timestamp")] DateTimeOffset? Timestamp = null
 );
 
+public record LogsResponseDto(
+    [property: JsonPropertyName("log_file")] string LogFile,
+    [property: JsonPropertyName("count")] int Count,
+    [property: JsonPropertyName("lines")] List<string> Lines
+);
+
 public record LocalModelStatusResponse(
     [property: JsonPropertyName("ready")] bool Ready,
     [property: JsonPropertyName("model_available")] bool ModelAvailable,

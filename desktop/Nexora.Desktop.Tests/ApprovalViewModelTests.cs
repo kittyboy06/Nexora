@@ -39,6 +39,7 @@ public class ApprovalViewModelTests
         await vm.ApproveCommand.ExecuteAsync(null);
 
         Assert.NotNull(resultTask);
+        Assert.Null(vm.Approval);
         Assert.Equal("task_test", resultTask.TaskId);
         Assert.Equal(Models.TaskStatus.EXECUTING, resultTask.Status);
         mockClient.Verify(c => c.DecideApprovalAsync("task_test", "appr_test", true, It.IsAny<CancellationToken>()), Times.Once);

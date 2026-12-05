@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from backend.app.api.dependencies import get_app_settings
 from backend.app.core.config import Settings
+from backend.app.core.logging import get_recent_logs
+from backend.app.core.security_scrubber import scrub_secrets
 from backend.app.models.health import HealthCheckResponse
 
 router = APIRouter(prefix="/health", tags=["Health"])
@@ -18,3 +20,25 @@ async def health_check(settings: Settings = Depends(get_app_settings)) -> Health
         version=settings.APP_VERSION,
         environment=settings.APP_ENV,
     )
+
+
+@router.get("/logs", summary="Get recent sanitized backend logs")
+async def get_backend_logs(
+    limit: int = Query(default=200, ge=1, le=500),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, object]:
+    """Return recent secret-scrubbed backend log lines for the in-app Settings log viewer."""
+    log_file = settings.get_log_file_path()
+    lines = get_recent_logs(limit=limit)
+    if not lines and log_file.exists():
+        try:
+            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+                lines = [ln.rstrip("\r\n") for ln in f.readlines()[-limit:]]
+        except OSError:
+            lines = []
+    scrubbed = [scrub_secrets(ln) for ln in lines]
+    return {
+        "log_file": str(log_file),
+        "count": len(scrubbed),
+        "lines": scrubbed,
+    }

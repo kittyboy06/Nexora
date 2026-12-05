@@ -27,18 +27,21 @@ public sealed partial class MarkdownMessageControl : UserControl
         set => SetValue(MarkdownTextProperty, value);
     }
 
+    private string? _lastRenderedMarkdown;
+    private ElementTheme? _lastRenderedTheme;
+
     public MarkdownMessageControl()
     {
         this.InitializeComponent();
-        this.ActualThemeChanged += (_, _) => RenderMarkdown(MarkdownText);
-        this.Loaded += (_, _) => RenderMarkdown(MarkdownText);
+        this.ActualThemeChanged += (_, _) => RenderMarkdown(MarkdownText, force: true);
+        this.Loaded += (_, _) => RenderMarkdown(MarkdownText, force: false);
     }
 
     private static void OnMarkdownTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is MarkdownMessageControl ctrl)
         {
-            ctrl.RenderMarkdown(e.NewValue as string ?? string.Empty);
+            ctrl.RenderMarkdown(e.NewValue as string ?? string.Empty, force: false);
         }
     }
 
@@ -82,8 +85,16 @@ public sealed partial class MarkdownMessageControl : UserControl
         return new FontFamily(fallback);
     }
 
-    private void RenderMarkdown(string markdown)
+    private void RenderMarkdown(string markdown, bool force = false)
     {
+        var currentTheme = this.ActualTheme;
+        if (!force && _lastRenderedTheme == currentTheme && string.Equals(_lastRenderedMarkdown, markdown, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastRenderedMarkdown = markdown;
+        _lastRenderedTheme = currentTheme;
+
         BlocksPanel.Children.Clear();
         if (string.IsNullOrWhiteSpace(markdown))
         {

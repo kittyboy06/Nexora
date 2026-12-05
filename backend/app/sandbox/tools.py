@@ -120,17 +120,115 @@ class SandboxRunCodeTool(BaseTool):
         }
 
 
+class SandboxProposeToolArgs(BaseModel):
+    name: str = Field(..., pattern=r"^[a-z0-9_]+$", description="Slug function name defined in code")
+    description: str = Field(..., min_length=1, description="Clear description of the reusable tool")
+    code: str = Field(..., min_length=1, description="Python source defining function matching `name`")
+    test_inputs: dict[str, Any] = Field(default_factory=dict, description="Concrete test kwargs for sandbox trial")
+    args_schema_json: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Optional JSON Schema for tool parameters",
+    )
+
+
+class SandboxProposeTool(BaseTool):
+    """Propose, AST-validate, sandbox-trial, and register a new reusable gen__<name> tool."""
+
+    def __init__(
+        self,
+        sandbox_service: SandboxOrchestrationService,
+        generated_registry: Optional[GeneratedToolRegistry] = None,
+        bridge_manager: Optional[GeneratedToolBridgeManager] = None,
+    ) -> None:
+        self.sandbox_service = sandbox_service
+        self.generated_registry = generated_registry
+        self.bridge_manager = bridge_manager
+        self.name = "sandbox_propose_tool"
+        self.description = (
+            "Generate a new reusable Python tool when no built-in/MCP tool exists: "
+            "AST-validates, runs a sandbox trial, and registers gen__<name> upon approval."
+        )
+        self.risk_level = RiskLevel.SENSITIVE
+        self.args_schema = SandboxProposeToolArgs
+
+    async def execute(
+        self,
+        name: str,
+        description: str,
+        code: str,
+        test_inputs: Optional[dict[str, Any]] = None,
+        args_schema_json: Optional[dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        if not self.generated_registry or not self.bridge_manager:
+            raise RuntimeError("GeneratedToolRegistry and BridgeManager are required for sandbox_propose_tool.")
+        if self.bridge_manager.tool_registry.get(name) is not None and not name.startswith("gen__"):
+            # Native tools live under <name>; generated tools are safely namespaced as gen__<name>
+            pass
+
+        inputs = test_inputs or {}
+        try:
+            ast.parse(code)
+        except SyntaxError as exc:
+            raise ValueError(f"Invalid Python syntax in proposed tool '{name}': {exc}") from exc
+
+        proposal = GeneratedToolProposal(
+            name=name,
+            description=description,
+            code=code,
+            input_schema=args_schema_json or {},
+            test_cases=[
+                TestCase(name="trial_positive", inputs=inputs),
+                TestCase(name="trial_negative", inputs={"__unexpected_arg__": None}, is_negative=True),
+            ],
+        )
+        result = await self.sandbox_service.run_trial(
+            proposal=proposal,
+            mode="run",
+            runtime_arguments=inputs,
+        )
+        if result.status != SandboxRunStatus.EXECUTION_SUCCESS:
+            detail = result.stderr.strip() if result.stderr else ""
+            if not detail and result.test_results:
+                detail = "; ".join(tr.error for tr in result.test_results if getattr(tr, "error", None))
+            msg = detail or f"Sandbox trial failed with status {result.status.value}"
+            if result.stderr and result.stderr.startswith("AST Security Validation Failed"):
+                raise ValueError(msg)
+            raise RuntimeError(msg)
+
+        record = self.generated_registry.promote(
+            proposal=proposal,
+            evidence=result,
+            reviewer="operator",
+        )
+        self.bridge_manager.register_tool(record)
+        gen_name = f"gen__{name}"
+        return {
+            "run_id": result.run_id,
+            "status": result.status.value,
+            "registered_tool": gen_name,
+            "output": result.output,
+            "execution_time_ms": result.execution_time_ms,
+        }
+
+
 def register_sandbox_tools(
     registry: ToolRegistry,
     sandbox_service: SandboxOrchestrationService,
     generated_registry: Optional[GeneratedToolRegistry] = None,
     bridge_manager: Optional[GeneratedToolBridgeManager] = None,
 ) -> list[str]:
-    """Register Sandbox execution/promotion tool into ToolRegistry."""
-    tool = SandboxRunCodeTool(
+    """Register Sandbox execution/proposal tools into ToolRegistry."""
+    run_tool = SandboxRunCodeTool(
         sandbox_service=sandbox_service,
         generated_registry=generated_registry,
         bridge_manager=bridge_manager,
     )
-    registry.register(tool)
-    return [tool.name]
+    propose_tool = SandboxProposeTool(
+        sandbox_service=sandbox_service,
+        generated_registry=generated_registry,
+        bridge_manager=bridge_manager,
+    )
+    registry.register(run_tool)
+    registry.register(propose_tool)
+    return [run_tool.name, propose_tool.name]

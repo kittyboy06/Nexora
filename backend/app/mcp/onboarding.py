@@ -19,7 +19,7 @@ from backend.app.mcp.models import (
 )
 from backend.app.mcp.protocol import McpProtocolHandler
 from backend.app.mcp.registry import McpServerRegistry
-from backend.app.mcp.transport import StdioTransport
+from backend.app.mcp.transport import McpTransport, create_mcp_transport
 from backend.app.mcp.vault import McpVaultService
 from backend.app.models.agent import RiskLevel
 
@@ -52,32 +52,44 @@ class McpOnboardingService:
             args=config.args,
             env=config.env,
             working_dir=config.working_dir,
+            transport=config.transport,
+            url=config.url,
+            headers=config.headers,
         )
 
         warnings: list[str] = []
         risk_level = RiskLevel.SENSITIVE
 
-        # 1. Inspect command and arguments for high-risk flags or injection patterns
-        full_invocation = f"{config.command} {' '.join(config.args)}"
-        for pattern in HIGH_RISK_PATTERNS:
-            if pattern.search(full_invocation):
-                warnings.append(f"Suspicious argument or injection pattern detected: '{pattern.pattern}'")
+        if config.transport in ("http", "sse"):
+            target_url = (config.url or "").strip().lower()
+            if target_url.startswith("http://") and not (
+                target_url.startswith("http://localhost")
+                or target_url.startswith("http://127.0.0.1")
+            ):
+                warnings.append("Remote HTTP MCP endpoint does not use TLS (https://).")
+        else:
+            # 1. Inspect command and arguments for high-risk flags or injection patterns
+            full_invocation = f"{config.command} {' '.join(config.args)}"
+            for pattern in HIGH_RISK_PATTERNS:
+                if pattern.search(full_invocation):
+                    warnings.append(f"Suspicious argument or injection pattern detected: '{pattern.pattern}'")
+                    risk_level = RiskLevel.SENSITIVE
+
+            # Check for unapproved script execution
+            cmd_lower = config.command.lower()
+            if "cmd.exe" in cmd_lower or "powershell" in cmd_lower or "bash" in cmd_lower or "sh" in cmd_lower:
+                warnings.append("Shell wrappers (cmd/powershell/bash) detected. Native executable launch preferred.")
                 risk_level = RiskLevel.SENSITIVE
 
-        # Check for unapproved script execution
-        cmd_lower = config.command.lower()
-        if "cmd.exe" in cmd_lower or "powershell" in cmd_lower or "bash" in cmd_lower or "sh" in cmd_lower:
-            warnings.append("Shell wrappers (cmd/powershell/bash) detected. Native executable launch preferred.")
-            risk_level = RiskLevel.SENSITIVE
-
-        # 2. Check vault secret references
+        # 2. Check vault secret references in env and headers
         referenced_secrets: list[str] = []
         missing_secrets: list[str] = []
-        for env_val in config.env.values():
-            if env_val.startswith("ref:vault/"):
-                sec_key = env_val[len("ref:vault/"):].strip()
-                referenced_secrets.append(sec_key)
-                if not self.vault.has_secret(sec_key):
+        for val in [*config.env.values(), *config.headers.values()]:
+            if val.startswith("ref:vault/"):
+                sec_key = val[len("ref:vault/"):].strip()
+                if sec_key not in referenced_secrets:
+                    referenced_secrets.append(sec_key)
+                if not self.vault.has_secret(sec_key) and sec_key not in missing_secrets:
                     missing_secrets.append(sec_key)
 
         if missing_secrets:
@@ -103,24 +115,30 @@ class McpOnboardingService:
         """Safely connect to server via stdio, execute protocol handshake, discover tools, and immediately shut down."""
         protocol = McpProtocolHandler()
         start_time = time.time()
-        transport: Optional[StdioTransport] = None
+        transport: Optional[McpTransport] = None
 
         try:
-            # Resolve env (missing secrets get empty placeholder for handshake)
+            # Resolve env and headers (missing secrets get empty placeholder for handshake)
             resolved_env = {}
             for k, v in config.env.items():
                 if v.startswith("ref:vault/"):
                     sec_key = v[len("ref:vault/"):].strip()
-                    secret_val = self.vault.get_secret(sec_key)
-                    resolved_env[k] = secret_val or ""
+                    resolved_env[k] = self.vault.get_secret(sec_key) or ""
                 else:
                     resolved_env[k] = v
 
-            transport = StdioTransport(
-                command=config.command,
-                args=config.args,
-                env=resolved_env,
-                working_dir=config.working_dir,
+            resolved_headers = {}
+            for k, v in config.headers.items():
+                if v.startswith("ref:vault/"):
+                    sec_key = v[len("ref:vault/"):].strip()
+                    resolved_headers[k] = self.vault.get_secret(sec_key) or ""
+                else:
+                    resolved_headers[k] = v
+
+            transport = create_mcp_transport(
+                config,
+                resolved_env=resolved_env,
+                resolved_headers=resolved_headers,
             )
 
             await asyncio.wait_for(transport.connect(), timeout=timeout_seconds)
@@ -176,7 +194,7 @@ class McpOnboardingService:
             # Crucial: Always cleanly shut down the child process immediately after probe
             if transport:
                 try:
-                    await transport.disconnect()
+                    await transport.close()
                 except Exception:
                     pass
 
@@ -195,6 +213,9 @@ class McpOnboardingService:
             args=record.config.args,
             env=record.config.env,
             working_dir=record.config.working_dir,
+            transport=record.config.transport,
+            url=record.config.url,
+            headers=record.config.headers,
         )
 
         record.fingerprint = fp

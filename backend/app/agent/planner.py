@@ -1,5 +1,9 @@
+from collections.abc import Awaitable, Callable
+import inspect
 import json
 import logging
+import re
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -76,8 +80,8 @@ _MIXED_RESEARCH_LOCAL_CUES = (
 )
 
 
-def compact_tool_specs(specs: list[dict[str, Any]]) -> str:
-    """Serialize tool specs compactly so all registered tools fit comfortably inside 8K context."""
+def compact_tool_specs(specs: list[dict[str, Any]], max_chars: int = 14000) -> str:
+    """Serialize tool specs ultra-compactly so all enabled tools fit inside local context windows."""
     compact: list[dict[str, Any]] = []
     for spec in specs:
         params = spec.get("parameters") or {}
@@ -91,13 +95,27 @@ def compact_tool_specs(specs: list[dict[str, Any]]) -> str:
                 ptype = types[0] if types else "any"
             ptype = ptype or "any"
             args_summary[pname] = f"{ptype}{'*' if pname in required else ''}"
+        desc = (spec.get("description") or "").strip()
+        if len(desc) > 80:
+            desc = desc[:77].rstrip() + "..."
         compact.append({
             "name": spec["name"],
             "risk": spec.get("risk_level", "SAFE"),
-            "desc": spec.get("description", ""),
+            "desc": desc,
             "args": args_summary,
         })
-    return json.dumps(compact, separators=(",", ":"))
+    serialized = json.dumps(compact, separators=(",", ":"))
+    if len(serialized) > max_chars:
+        logger.warning(
+            "Compact tool specs (%d chars across %d tools) exceeded budget %d; trimming descriptions.",
+            len(serialized),
+            len(compact),
+            max_chars,
+        )
+        for entry in compact:
+            entry["desc"] = entry["desc"][:36]
+        serialized = json.dumps(compact, separators=(",", ":"))
+    return serialized
 
 
 class Planner:
@@ -147,15 +165,8 @@ class Planner:
         return selected[:4]
 
     def _scoped_specs_for(self, task_kind: TaskKind | None, prompt: str) -> list[dict[str, Any]]:
-        all_specs = self.registry.get_specs()
-        if task_kind == TaskKind.RESEARCH:
-            lowered = prompt.casefold()
-            allowed_names = set(_RESEARCH_PROMPT_TOOLS)
-            if any(cue in lowered for cue in _MIXED_RESEARCH_LOCAL_CUES):
-                allowed_names.update(_RESEARCH_LOCAL_OUTPUT_TOOLS)
-            research_specs = [spec for spec in all_specs if spec.get("name") in allowed_names]
-            return research_specs or all_specs
-        return all_specs
+        # Decision D1: Always inject all enabled registered tools (Native + MCP + Generated).
+        return self.registry.get_specs()
 
     def _build_system_prompt(
         self,
@@ -164,8 +175,17 @@ class Planner:
         prompt: str = "",
     ) -> str:
         specs = self._scoped_specs_for(task_kind, prompt)
-        tools_spec = compact_tool_specs(specs)
+        budget_chars = max(8000, int(self.settings.MODEL_N_CTX * 1.8))
+        tools_spec = compact_tool_specs(specs, max_chars=budget_chars)
         base_prompt = PLANNER_SYSTEM_PROMPT.format(tools_spec=tools_spec)
+        skills_count = len(self.skill_manager.list_skills(enabled_only=True)) if self.skill_manager else 0
+        base_prompt += (
+            "\n\n[LIVE NEXORA WORK STATE]\n"
+            f"- Mode: Work (autonomous execution with human approvals)\n"
+            f"- Workspace: {self.settings.get_workspace_dir()}\n"
+            f"- Active tools in scope: {len(specs)}\n"
+            f"- Enabled skills available: {skills_count}"
+        )
         if profile_instruction:
             base_prompt += f"\n\nSpecialist instructions:\n{profile_instruction}"
         if self.skill_composer and self.skill_manager:
@@ -194,7 +214,53 @@ class Planner:
         )
         return selection
 
-    async def generate_plan_for_route(self, prompt: str, selection: RouteSelection) -> TaskPlan:
+    @staticmethod
+    def _extract_thinking_text(raw: str) -> str:
+        """Extract live <think>...</think> reasoning and streaming plan steps from planner output."""
+        if not raw:
+            return ""
+        parts: list[str] = []
+        open_idx = raw.find("<think>")
+        close_idx = raw.find("</think>")
+        json_part = raw
+
+        if close_idx >= 0 and (open_idx < 0 or close_idx < open_idx):
+            thought = raw[:close_idx].strip()
+            if thought:
+                parts.append(thought)
+            json_part = raw[close_idx + len("</think>"):]
+        elif open_idx >= 0:
+            after_open = raw[open_idx + len("<think>"):]
+            end_idx = after_open.find("</think>")
+            thought = (after_open[:end_idx] if end_idx >= 0 else after_open).strip()
+            if thought:
+                parts.append(thought)
+            json_part = after_open[end_idx + len("</think>"):] if end_idx >= 0 else ""
+
+        if "{" not in raw and open_idx < 0 and close_idx < 0:
+            return raw.strip()
+
+        if json_part and "{" in json_part:
+            goal_match = re.search(r'"goal"\s*:\s*"((?:[^"\\]|\\.)+)"', json_part)
+            descs = re.findall(r'"description"\s*:\s*"((?:[^"\\]|\\.)+)"', json_part)
+            step_lines: list[str] = []
+            if goal_match:
+                step_lines.append(f"Goal: {goal_match.group(1)}")
+            for idx, d in enumerate(descs, 1):
+                step_lines.append(f"Drafting step {idx}: {d}")
+            if step_lines:
+                parts.append("\n".join(step_lines))
+            elif not parts:
+                parts.append("Drafting execution plan...")
+
+        return "\n\n".join(parts).strip()
+
+    async def generate_plan_for_route(
+        self,
+        prompt: str,
+        selection: RouteSelection,
+        on_thinking: Callable[[str], Awaitable[None] | None] | None = None,
+    ) -> TaskPlan:
         """Generate, validate, and return a TaskPlan using the routed specialist profile."""
         profile = self.model_profiles.profile(selection.profile_id)
         system_prompt = self._build_system_prompt(
@@ -230,16 +296,57 @@ class Planner:
                 )
 
             # Enforce GPU/CPU inference lock
+            svc_cls = type(self.model_service)
+            can_stream = (
+                on_thinking is not None
+                and hasattr(self.model_service, "stream_chat")
+                and (
+                    svc_cls.__name__ in ("LocalModelService", "ModelRouterService")
+                    or "stream_chat" in svc_cls.__dict__
+                )
+            )
             async with self.guard.acquire():
-                chat_resp = await self.model_service.generate_chat(
-                    ChatRequest(
+                if can_stream:
+                    chunks: list[str] = []
+                    last_emit = 0.0
+                    last_sent = ""
+                    req = ChatRequest(
                         messages=messages,
                         model=selection.model,
-                        temperature=0.2,  # Low temperature for deterministic planning
+                        temperature=0.2,
                     )
-                )
-
-            content = chat_resp.message.content.strip()
+                    async for delta in self.model_service.stream_chat(req):
+                        chunks.append(delta)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.12:
+                            thinking = self._extract_thinking_text("".join(chunks))
+                            if thinking and thinking != last_sent:
+                                res = on_thinking(thinking)
+                                if inspect.isawaitable(res):
+                                    await res
+                                last_sent = thinking
+                            last_emit = now
+                    content = "".join(chunks).strip()
+                    final_thinking = self._extract_thinking_text(content)
+                    if final_thinking and final_thinking != last_sent:
+                        res = on_thinking(final_thinking)
+                        if inspect.isawaitable(res):
+                            await res
+                else:
+                    chat_resp = await self.model_service.generate_chat(
+                        ChatRequest(
+                            messages=messages,
+                            model=selection.model,
+                            temperature=0.2,  # Low temperature for deterministic planning
+                        )
+                    )
+                    content = chat_resp.message.content.strip()
+                    if on_thinking is not None:
+                        final_thinking = self._extract_thinking_text(content)
+                        if final_thinking:
+                            res = on_thinking(final_thinking)
+                            if inspect.isawaitable(res):
+                                await res
             # Parse JSON robustly
             try:
                 raw_json = extract_json_object(content)

@@ -53,6 +53,23 @@ public partial class GeneratedToolsViewModel : ObservableObject
     public ObservableCollection<SandboxRunResultDto> EvidenceRuns { get; } = new();
     public ObservableCollection<string> ToolVersions { get; } = new();
 
+    // Central Tool Marketplace (Installed Tools, Permissions, Execution History)
+    public ObservableCollection<CentralToolItemDto> RegisteredTools { get; } = new();
+    public ObservableCollection<CentralToolItemDto> FilteredRegisteredTools { get; } = new();
+    public ObservableCollection<ToolExecutionEntryDto> ExecutionHistory { get; } = new();
+
+    public IReadOnlyList<string> SourceFilterOptions { get; } = new[] { "All", "Native", "MCP", "Generated" };
+
+    [ObservableProperty]
+    private string _toolSearchQuery = string.Empty;
+
+    partial void OnToolSearchQueryChanged(string value) => ApplyToolFilters();
+
+    [ObservableProperty]
+    private string _selectedSourceFilter = "All";
+
+    partial void OnSelectedSourceFilterChanged(string value) => ApplyToolFilters();
+
     public GeneratedToolsViewModel(INexoraApiClient apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
@@ -79,6 +96,7 @@ public partial class GeneratedToolsViewModel : ObservableObject
                 EvidenceRuns.Add(ev);
             }
 
+            await LoadMarketplaceInternalAsync();
             StatusMessage = $"Loaded {Tools.Count} tools, {EvidenceRuns.Count} evidence records.";
         }
         catch (Exception ex)
@@ -89,6 +107,130 @@ public partial class GeneratedToolsViewModel : ObservableObject
         {
             IsLoading = false;
         }
+    }
+
+    [RelayCommand]
+    public async Task LoadMarketplaceAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            await LoadMarketplaceInternalAsync();
+            StatusMessage = $"Loaded {RegisteredTools.Count} tools and {ExecutionHistory.Count} execution entries.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Failed to load tool marketplace: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task LoadMarketplaceInternalAsync()
+    {
+        var registered = await _apiClient.GetRegisteredToolsAsync() ?? System.Array.Empty<CentralToolItemDto>();
+        RegisteredTools.Clear();
+        foreach (var item in registered)
+        {
+            RegisteredTools.Add(item);
+        }
+        ApplyToolFilters();
+
+        var history = await _apiClient.GetToolExecutionHistoryAsync(limit: 100) ?? System.Array.Empty<ToolExecutionEntryDto>();
+        ExecutionHistory.Clear();
+        foreach (var entry in history)
+        {
+            ExecutionHistory.Add(entry);
+        }
+    }
+
+    public string MarketplaceSummaryLabel => $"{RegisteredTools.Count} tools · {RegisteredTools.Count(t => t.Enabled)} enabled";
+
+    private void ApplyToolFilters()
+    {
+        var query = (ToolSearchQuery ?? string.Empty).Trim();
+        var src = (SelectedSourceFilter ?? "All").Trim();
+        FilteredRegisteredTools.Clear();
+        foreach (var item in RegisteredTools)
+        {
+            if (!string.Equals(src, "All", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.Source, src, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (!string.IsNullOrEmpty(query)
+                && !item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !item.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            FilteredRegisteredTools.Add(item);
+        }
+        OnPropertyChanged(nameof(MarketplaceSummaryLabel));
+    }
+
+    [RelayCommand]
+    public async Task ToggleRegisteredToolAsync(CentralToolItemDto? item)
+    {
+        if (item == null) return;
+        try
+        {
+            var updated = await _apiClient.PatchRegisteredToolAsync(
+                item.Name,
+                new CentralToolPatchRequestDto { Enabled = !item.Enabled });
+            if (updated != null)
+            {
+                ReplaceRegisteredTool(updated);
+                StatusMessage = $"Tool '{updated.Name}' is now {(updated.Enabled ? "enabled" : "disabled")}.";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Failed updating tool '{item.Name}': {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task CycleRegisteredToolRiskAsync(CentralToolItemDto? item)
+    {
+        if (item == null) return;
+        var nextRisk = item.RiskLevel switch
+        {
+            "SAFE" => "CONTROLLED",
+            "CONTROLLED" => "SENSITIVE",
+            _ => "SAFE"
+        };
+        try
+        {
+            var updated = await _apiClient.PatchRegisteredToolAsync(
+                item.Name,
+                new CentralToolPatchRequestDto { RiskLevel = nextRisk });
+            if (updated != null)
+            {
+                ReplaceRegisteredTool(updated);
+                StatusMessage = $"Tool '{updated.Name}' risk level set to {updated.RiskLevel}.";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Failed updating risk level: {ex.Message}";
+        }
+    }
+
+    private void ReplaceRegisteredTool(CentralToolItemDto updated)
+    {
+        for (var i = 0; i < RegisteredTools.Count; i++)
+        {
+            if (RegisteredTools[i].Name == updated.Name)
+            {
+                RegisteredTools[i] = updated;
+                break;
+            }
+        }
+        ApplyToolFilters();
     }
 
     [RelayCommand]

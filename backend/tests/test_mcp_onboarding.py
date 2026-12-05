@@ -189,3 +189,59 @@ def test_api_mcp_onboarding_endpoints():
     approved_record = approve_resp.json()
     assert approved_record["config"]["is_approved"] is True
     assert approved_record["approved_by"] == "test_operator"
+
+
+def test_remote_http_mcp_inspect_register_and_approve(
+    mcp_registry: McpServerRegistry,
+    onboarding_service: McpOnboardingService,
+    mcp_vault: McpVaultService,
+):
+    """Remote HTTP/SSE MCP servers (like Stitch) work without a local command."""
+    cfg = McpServerConfig(
+        id="stitch",
+        name="Stitch",
+        transport="http",
+        url="https://stitch.googleapis.com/mcp",
+        headers={
+            "Accept": "application/json",
+            "X-Goog-Api-Key": "ref:vault/stitch_api_key",
+        },
+    )
+    missing_report = onboarding_service.inspect_manifest(cfg)
+    assert "stitch_api_key" in missing_report.missing_secrets
+    assert missing_report.is_valid is False
+
+    mcp_vault.set_secret("stitch_api_key", "AQ.TestKey123", "Stitch API Key")
+    valid_report = onboarding_service.inspect_manifest(cfg)
+    assert valid_report.is_valid is True
+    assert len(valid_report.fingerprint) == 64
+
+    mcp_registry.register_server(cfg)
+    approved = onboarding_service.approve_manifest("stitch", operator="operator")
+    assert approved is not None
+    assert approved.config.transport == "http"
+    assert approved.config.url == "https://stitch.googleapis.com/mcp"
+    assert approved.config.is_approved is True
+
+
+def test_conversation_parses_remote_http_mcp_draft():
+    """ConversationService._parse_mcp_draft_from_text extracts remote HTTP MCP JSON."""
+    from backend.app.services.conversation_service import ConversationService
+
+    stitch_json = '''
+    {
+      "name": "stitch",
+      "type": "http",
+      "url": "https://stitch.googleapis.com/mcp",
+      "headers": {
+        "Accept": "application/json",
+        "X-Goog-Api-Key": "test_key"
+      }
+    }
+    '''
+    draft = ConversationService._parse_mcp_draft_from_text(stitch_json)
+    assert draft["id"] == "stitch"
+    assert draft["transport"] == "http"
+    assert draft["url"] == "https://stitch.googleapis.com/mcp"
+    assert draft["headers"]["Accept"] == "application/json"
+    assert draft["command"] == ""

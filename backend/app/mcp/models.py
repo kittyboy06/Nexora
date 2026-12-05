@@ -4,7 +4,7 @@ import hashlib
 import json
 from enum import Enum
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.app.models.agent import RiskLevel
 
@@ -14,14 +14,21 @@ def compute_manifest_fingerprint(
     args: list[str],
     env: dict[str, str],
     working_dir: Optional[str] = None,
+    transport: str = "stdio",
+    url: Optional[str] = None,
+    headers: Optional[dict[str, str]] = None,
 ) -> str:
-    """Compute deterministic SHA-256 fingerprint over normalized launch configuration."""
-    canonical = {
-        "command": command.strip().lower(),
+    """Compute deterministic SHA-256 fingerprint over normalized launch or endpoint configuration."""
+    canonical: dict[str, Any] = {
+        "command": (command or "").strip().lower(),
         "args": [str(a).strip() for a in args],
         "working_dir": str(working_dir).strip().lower() if working_dir else "",
         "env_keys": sorted(list(env.keys())),
     }
+    if transport != "stdio" or url:
+        canonical["transport"] = transport.strip().lower()
+        canonical["url"] = (url or "").strip()
+        canonical["header_keys"] = sorted(list((headers or {}).keys()))
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -51,19 +58,38 @@ class McpServerConfig(BaseModel):
     )
     name: str = Field(..., min_length=1, max_length=100, description="Display name")
     description: str = Field(default="", max_length=500, description="Summary of server capabilities")
-    transport: Literal["stdio", "sse"] = Field(
+    transport: Literal["stdio", "http", "sse"] = Field(
         default="stdio",
         description="Underlying protocol transport mechanism",
     )
-    command: str = Field(..., description="Executable path or CLI name (e.g. npx, uvx, python, binary)")
+    command: str = Field(
+        default="",
+        description="Executable path or CLI name for stdio servers (e.g. npx, uvx, python, binary)",
+    )
     args: list[str] = Field(default_factory=list, description="CLI command line arguments")
     env: dict[str, str] = Field(
         default_factory=dict,
         description="Environment variables. Values with prefix 'ref:vault/<key>' are resolved from vault",
     )
     working_dir: Optional[str] = Field(default=None, description="Optional working directory for child process")
+    url: Optional[str] = Field(default=None, description="Remote endpoint URL for http/sse MCP servers")
+    headers: dict[str, str] = Field(
+        default_factory=dict,
+        description="HTTP headers for remote MCP servers. Values with prefix 'ref:vault/<key>' are resolved from vault",
+    )
     is_approved: bool = Field(default=False, description="Whether the launch configuration has been approved by operator")
     is_enabled: bool = Field(default=True, description="Whether the server is enabled for tool execution")
+
+    @model_validator(mode="after")
+    def _validate_transport_target(self) -> "McpServerConfig":
+        if self.transport == "stdio":
+            if not (self.command or "").strip():
+                raise ValueError("Stdio MCP servers require a non-empty 'command'.")
+        else:
+            cleaned_url = (self.url or "").strip()
+            if not (cleaned_url.startswith("http://") or cleaned_url.startswith("https://")):
+                raise ValueError("HTTP/SSE MCP servers require a valid 'url' starting with http:// or https://.")
+        return self
 
 
 class McpToolDefinition(BaseModel):
@@ -127,10 +153,13 @@ class McpServerCreateRequest(BaseModel):
     id: str = Field(..., pattern=r"^[a-z0-9\-_]+$", min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=100)
     description: str = Field(default="", max_length=500)
-    command: str = Field(...)
+    transport: Literal["stdio", "http", "sse"] = "stdio"
+    command: str = Field(default="")
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     working_dir: Optional[str] = None
+    url: Optional[str] = None
+    headers: dict[str, str] = Field(default_factory=dict)
 
 
 class McpServerUpdateRequest(BaseModel):
@@ -138,10 +167,13 @@ class McpServerUpdateRequest(BaseModel):
 
     name: Optional[str] = None
     description: Optional[str] = None
+    transport: Optional[Literal["stdio", "http", "sse"]] = None
     command: Optional[str] = None
     args: Optional[list[str]] = None
     env: Optional[dict[str, str]] = None
     working_dir: Optional[str] = None
+    url: Optional[str] = None
+    headers: Optional[dict[str, str]] = None
     is_enabled: Optional[bool] = None
 
 

@@ -175,6 +175,17 @@ class StateManager:
             self._persist_atomic(task)
             return task
 
+    async def update_live_thinking(self, task_id: str, live_thinking: str, persist: bool = False) -> None:
+        """Update live planner/synthesizer thinking text in memory (optionally persisting)."""
+        async with self._lock:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return
+            task.live_thinking = live_thinking
+            task.updated_at = datetime.now(timezone.utc)
+            if persist:
+                self._persist_atomic(task)
+
     async def set_pending_approval(self, task_id: str, approval: ActionApproval) -> AgentTask:
         """Set active approval token on task."""
         async with self._lock:

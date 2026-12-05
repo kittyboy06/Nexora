@@ -11,6 +11,9 @@ class BaseTool(ABC):
     description: str
     risk_level: RiskLevel
     args_schema: Type[BaseModel]
+    source: str = ""
+    category: str = ""
+    source_id: str | None = None
 
     def validate_args(self, raw_args: dict[str, Any]) -> BaseModel:
         """Validate input arguments against tool's Pydantic schema."""
