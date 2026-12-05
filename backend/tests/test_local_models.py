@@ -99,11 +99,11 @@ async def test_local_model_service_lazy_load_gpu_fallback_and_switch(tmp_path: P
         assert resp1.message.content == "Local GGUF reply"
         assert resp1.eval_count == 7
         assert service._accel_backend == "cpu"  # Fell back cleanly from -1 to 0
-        assert len(load_calls) == 2
+        assert len(load_calls) == 3
 
         # Re-using the same active model reuses resident instance
         await service.generate_chat(ChatRequest(messages=[ChatMessage(role="user", content="Again")]))
-        assert len(load_calls) == 2
+        assert len(load_calls) == 3
 
         # Switching model unloads model-a and loads model-b
         first_instance = service._llama
@@ -143,3 +143,42 @@ async def test_models_api_status_list_directory_and_active(app_with_mock_models,
         dres = await client.post("/api/models/directory", json={"models_dir": str(new_dir)})
         assert dres.status_code == 200
         assert Path(dres.json()["models_dir"]).resolve() == new_dir.resolve()
+
+
+def test_dynamic_compute_strategy_gpu_shared_cpu(tmp_path: Path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    model_file = models_dir / "test-model.gguf"
+    # ~4 MB dummy file
+    model_file.write_bytes(b"GGUF" + b"\x00" * (4 * 1024 * 1024))
+
+    settings = Settings(
+        MODELS_DIR=str(models_dir),
+        QUARANTINE_DATA_DIR=str(tmp_path / "quarantine"),
+        MODEL_N_GPU_LAYERS=-1,
+    )
+    service = LocalModelService(settings)
+
+    fake_llama_cpp = SimpleNamespace(llama_supports_gpu_offload=lambda: True)
+    with patch.dict(sys.modules, {"llama_cpp": fake_llama_cpp}):
+        # 1. Plenty of VRAM -> full GPU
+        with patch.object(LocalModelService, "_query_gpu_vram_mb", return_value=(8192.0, 6000.0)):
+            backend, layers = service._select_compute_strategy(str(model_file))
+            assert backend == "gpu"
+            assert layers == -1
+
+        # 2. Small VRAM (> 512 MB, but less than model_size*1.15 + 300) -> shared
+        # Here model_size is 4 MB, so let's mock stat().st_size or use a smaller free_mb?
+        # With free_mb=600 and model_size_mb=4000 (simulated):
+        fake_stat = SimpleNamespace(st_size=4000 * 1024 * 1024)
+        with patch.object(LocalModelService, "_query_gpu_vram_mb", return_value=(2048.0, 1500.0)), \
+             patch.object(Path, "stat", return_value=fake_stat):
+            backend, layers = service._select_compute_strategy(str(model_file))
+            assert backend == "shared"
+            assert 1 <= layers < 32
+
+        # 3. No GPU detected -> CPU only
+        with patch.object(LocalModelService, "_query_gpu_vram_mb", return_value=None):
+            backend, layers = service._select_compute_strategy(str(model_file))
+            assert backend == "cpu"
+            assert layers == 0

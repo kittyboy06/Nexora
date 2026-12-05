@@ -8,6 +8,7 @@ import gc
 import json
 import logging
 from pathlib import Path
+import subprocess
 import threading
 import time
 from typing import Any
@@ -235,6 +236,14 @@ class LocalModelService:
         model_names = [m.name for m in models]
         active = await self.resolve_active_model() if models else ""
         model_available = bool(active and self.model_matches(active, model_names))
+        accel_backend = self._accel_backend
+        if self._llama is None:
+            resolved_path = None
+            if model_available:
+                resolved = self._scanner().resolve_model(active)
+                if resolved:
+                    resolved_path = str(resolved.path)
+            accel_backend, _ = self._select_compute_strategy(resolved_path)
 
         return LocalModelStatusResponse(
             ready=runtime_ok,
@@ -242,10 +251,82 @@ class LocalModelService:
             active_model=active,
             loaded_model=self._loaded_model_id,
             models_dir=str(self._models_dir),
-            accel_backend=self._accel_backend,
+            accel_backend=accel_backend,
             installed_models=model_names,
             error=runtime_err,
         )
+
+    @staticmethod
+    def _query_gpu_vram_mb() -> tuple[float, float] | None:
+        """Return (total_vram_mb, free_vram_mb) if a GPU is available, else None."""
+        try:
+            proc = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=memory.total,memory.free",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                first_line = proc.stdout.strip().splitlines()[0]
+                parts = [p.strip() for p in first_line.split(",")]
+                if len(parts) >= 2:
+                    return float(parts[0]), float(parts[1])
+        except Exception:
+            pass
+
+        try:
+            import torch  # type: ignore
+
+            if torch.cuda.is_available():
+                free_b, total_b = torch.cuda.mem_get_info()
+                return total_b / (1024 * 1024), free_b / (1024 * 1024)
+        except Exception:
+            pass
+
+        return None
+
+    def _select_compute_strategy(self, model_path: str | None = None) -> tuple[str, int]:
+        """Dynamically choose compute backend ('gpu', 'shared', or 'cpu') and n_gpu_layers."""
+        configured = self.settings.MODEL_N_GPU_LAYERS
+        if configured == 0:
+            return "cpu", 0
+
+        try:
+            import llama_cpp
+
+            supports_gpu = getattr(llama_cpp, "llama_supports_gpu_offload", None)
+            if callable(supports_gpu) and not supports_gpu():
+                return "cpu", 0
+        except Exception:
+            pass
+
+        vram = self._query_gpu_vram_mb()
+        if vram is None:
+            if configured > 0:
+                return "gpu", configured
+            return "cpu", 0
+
+        _total_mb, free_mb = vram
+        if free_mb <= 512:
+            return "cpu", 0
+
+        if model_path and Path(model_path).exists():
+            model_size_mb = Path(model_path).stat().st_size / (1024 * 1024)
+            required_mb = model_size_mb * 1.15 + 300.0
+            if free_mb >= required_mb:
+                return "gpu", -1 if configured < 0 else configured
+            usable_mb = max(0.0, free_mb - 300.0)
+            fraction = usable_mb / max(model_size_mb, 1.0)
+            layers = max(1, min(31, int(fraction * 32)))
+            return "shared", layers
+
+        if free_mb >= 4096:
+            return "gpu", -1 if configured < 0 else configured
+        return "shared", 16
 
     def _instantiate_llama_sync(self, model_path: str) -> tuple[Any, str]:
         try:
@@ -256,8 +337,8 @@ class LocalModelService:
             ) from exc
 
         n_ctx = self.settings.MODEL_N_CTX
-        n_gpu = self.settings.MODEL_N_GPU_LAYERS
         threads = self.settings.MODEL_N_THREADS or None
+        backend, n_gpu = self._select_compute_strategy(model_path)
 
         if n_gpu != 0:
             try:
@@ -268,12 +349,29 @@ class LocalModelService:
                     n_threads=threads,
                     verbose=False,
                 )
-                return instance, "gpu"
+                return instance, backend
             except Exception as gpu_exc:
                 logger.warning(
-                    "GPU model load failed (%s); falling back to CPU-only (n_gpu_layers=0).",
+                    "GPU model load (%s, n_gpu_layers=%s) failed (%s).",
+                    backend,
+                    n_gpu,
                     gpu_exc,
                 )
+                if backend == "gpu":
+                    try:
+                        instance = Llama(
+                            model_path=model_path,
+                            n_ctx=n_ctx,
+                            n_gpu_layers=16,
+                            n_threads=threads,
+                            verbose=False,
+                        )
+                        return instance, "shared"
+                    except Exception as shared_exc:
+                        logger.warning(
+                            "Shared GPU+CPU fallback failed (%s); falling back to CPU-only (n_gpu_layers=0).",
+                            shared_exc,
+                        )
 
         try:
             instance = Llama(
