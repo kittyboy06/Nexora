@@ -121,7 +121,30 @@ class RagStatusResponse(BaseModel):
     db_path: str
     embedder_id: str
     dimension: int
+    rag_model: str = ""
+    is_custom_model: bool = False
     document_count: int = 0
     chunk_count: int = 0
     total_chars: int = 0
     by_source_type: dict[str, int] = Field(default_factory=dict)
+
+
+class RagModelConfigRequest(BaseModel):
+    model: str = Field(
+        default="",
+        description="Optional GGUF embedding model name in models_dir or file path. Empty or 'builtin' uses the zero-download LocalHybridHashEmbedder.",
+    )
+    reembed_existing: bool = Field(
+        default=True,
+        description="Re-embed existing RAG chunks when switching embedding dimensions/models.",
+    )
+
+
+class RagModelConfigResponse(BaseModel):
+    status: str = "ok"
+    model: str = ""
+    embedder_id: str
+    dimension: int
+    is_custom_model: bool = False
+    reembedded_chunks: int = 0
+    available_models: list[str] = Field(default_factory=list)

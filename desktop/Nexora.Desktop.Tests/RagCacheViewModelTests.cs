@@ -24,6 +24,14 @@ public class RagCacheViewModelTests
             object payload = path switch
             {
                 "/api/rag/status" => new RagStatusDto { DocumentCount = 3, ChunkCount = 22, TotalChars = 15000 },
+                "/api/rag/model" => new RagModelConfigDto
+                {
+                    Model = "nomic-embed-text.gguf",
+                    EmbedderId = "llamacpp:nomic-embed-text.gguf",
+                    Dimension = 768,
+                    IsCustomModel = true,
+                    AvailableModels = new List<string> { "nomic-embed-text.gguf" }
+                },
                 "/api/rag/documents" => new[] { new RagDocumentDto { DocId = "d1", Title = "notes.md", SourceType = "file", ChunkCount = 4 } },
                 "/api/rag/query" => new RagQueryResponseDto { Query = "test", Count = 1, CacheHit = true },
                 "/api/cache/stats" => new CacheStatsDto { L1Entries = 2, L2Entries = 8, HitRate = 0.5 },
@@ -72,6 +80,34 @@ public class RagCacheViewModelTests
             .ReturnsAsync(new CacheActionResponseDto { PrunedExpired = 2 });
         mockClient.Setup(c => c.ClearCacheAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CacheActionResponseDto { ClearedEntries = 12 });
+        var activeRagModel = "";
+        var activeEmbedderId = "local-hybrid-hash-v1-384";
+        var activeDim = 384;
+        mockClient.Setup(c => c.GetRagModelAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new RagModelConfigDto
+            {
+                Model = activeRagModel,
+                EmbedderId = activeEmbedderId,
+                Dimension = activeDim,
+                IsCustomModel = !string.IsNullOrEmpty(activeRagModel),
+                AvailableModels = new List<string> { "nomic-embed-text.gguf" }
+            });
+        mockClient.Setup(c => c.SetRagModelAsync("nomic-embed-text.gguf", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                activeRagModel = "nomic-embed-text.gguf";
+                activeEmbedderId = "llamacpp:nomic-embed-text.gguf";
+                activeDim = 768;
+                return new RagModelConfigDto
+                {
+                    Model = activeRagModel,
+                    EmbedderId = activeEmbedderId,
+                    Dimension = activeDim,
+                    IsCustomModel = true,
+                    ReembeddedChunks = 14,
+                    AvailableModels = new List<string> { "nomic-embed-text.gguf" }
+                };
+            });
 
         var vm = new MemoryViewModel(mockClient.Object);
 
@@ -103,6 +139,12 @@ public class RagCacheViewModelTests
 
         await vm.ClearCacheAsync(null);
         mockClient.Verify(c => c.ClearCacheAsync(null, It.IsAny<CancellationToken>()), Times.Once);
+
+        Assert.Contains("nomic-embed-text.gguf", vm.RagModelOptions);
+        vm.SelectedRagModel = "nomic-embed-text.gguf";
+        await vm.ApplyRagModelAsync();
+        mockClient.Verify(c => c.SetRagModelAsync("nomic-embed-text.gguf", true, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Contains("768d", vm.ActiveRagEmbedderLabel);
     }
 
     [Fact]
@@ -113,6 +155,13 @@ public class RagCacheViewModelTests
 
         var status = await client.GetRagStatusAsync();
         Assert.Equal(3, status.DocumentCount);
+
+        var modelCfg = await client.GetRagModelAsync();
+        Assert.True(modelCfg.IsCustomModel);
+        Assert.Equal(768, modelCfg.Dimension);
+
+        var setModel = await client.SetRagModelAsync("nomic-embed-text.gguf");
+        Assert.Equal("llamacpp:nomic-embed-text.gguf", setModel.EmbedderId);
 
         var docs = await client.ListRagDocumentsAsync();
         Assert.Single(docs);

@@ -4181,6 +4181,38 @@
                                     </Border>
                                 </Grid>
 
+                                <!-- Optional RAG Embedding Model Selector -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,4,0">
+                                        <TextBlock Text="RAG model (optional)" FontFamily="{StaticResource FontFamilyUi}" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Memory.ActiveRagEmbedderLabel}" FontFamily="{StaticResource FontFamilyCode}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ComboBox Grid.Column="1"
+                                              ItemsSource="{Binding Memory.RagModelOptions}"
+                                              SelectedItem="{Binding Memory.SelectedRagModel, Mode=TwoWay}"
+                                              HorizontalAlignment="Stretch"
+                                              BorderThickness="2"
+                                              CornerRadius="8"
+                                              FontFamily="{StaticResource FontFamilyCode}"
+                                              FontSize="12" />
+                                    <TextBox Grid.Column="2"
+                                             Style="{StaticResource NeoBrutalTextBoxStyle}"
+                                             PlaceholderText="Or custom .gguf embedding model path..."
+                                             FontFamily="{StaticResource FontFamilyCode}"
+                                             FontSize="12"
+                                             Text="{Binding Memory.CustomRagModelPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="3"
+                                            Content="Apply RAG model"
+                                            Style="{StaticResource NeoBrutalButtonStyle}"
+                                            Command="{Binding Memory.ApplyRagModelCommand}" />
+                                </Grid>
+
                                 <!-- Ingest File or Folder -->
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>

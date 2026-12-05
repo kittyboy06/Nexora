@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import fnmatch
 import hashlib
 import json
@@ -25,11 +26,16 @@ from backend.app.rag.chunker import (
     extract_document_chunks_and_text,
 )
 from backend.app.rag.database import RagDatabase
-from backend.app.rag.embeddings import CachedEmbeddingService, create_embedding_provider
+from backend.app.rag.embeddings import (
+    CachedEmbeddingService,
+    LlamaCppEmbeddingProvider,
+    create_embedding_provider,
+)
 from backend.app.rag.models import (
     RagDirectoryIngestResult,
     RagDocumentRecord,
     RagIngestResult,
+    RagModelConfigResponse,
     RagQueryResponse,
     RagSearchHit,
     RagSourceType,
@@ -80,6 +86,8 @@ class RagService:
         chunk_overlap_chars: int = 180,
         auto_index_threshold_bytes: int = 16_384,
         embedding_model_path: str = "",
+        models_dir_provider: Optional[Callable[[], Path]] = None,
+        settings_file: Optional[Path] = None,
     ) -> None:
         self.db = database or RagDatabase()
         self.cache = cache_service
@@ -88,9 +96,82 @@ class RagService:
         self.chunk_size_chars = max(300, int(chunk_size_chars))
         self.chunk_overlap_chars = max(0, min(int(chunk_overlap_chars), self.chunk_size_chars // 2))
         self.auto_index_threshold_bytes = max(1024, int(auto_index_threshold_bytes))
+        self._models_dir_provider = models_dir_provider
+        self._settings_file = settings_file
 
-        provider = create_embedding_provider(embedding_model_path=embedding_model_path)
+        persisted = self._load_persisted_rag_model() if not (embedding_model_path or "").strip() else ""
+        initial_model = (embedding_model_path or "").strip() or persisted
+        self._configured_rag_model = self._normalize_model_ref(initial_model)
+
+        provider = create_embedding_provider(
+            embedding_model_path=self._configured_rag_model,
+            models_dir=self._resolve_models_dir(),
+            strict=False,
+        )
+        if not isinstance(provider, LlamaCppEmbeddingProvider):
+            self._configured_rag_model = ""
         self.embedder = CachedEmbeddingService(provider=provider, cache_service=self.cache)
+
+    @staticmethod
+    def _normalize_model_ref(model_ref: str) -> str:
+        raw = (model_ref or "").strip()
+        if not raw or raw.lower() in ("builtin", "default", "none", "hash", "auto-builtin"):
+            return ""
+        return raw
+
+    def _resolve_models_dir(self) -> Optional[Path]:
+        if self._models_dir_provider is None:
+            return None
+        try:
+            return Path(self._models_dir_provider()).resolve()
+        except Exception:
+            return None
+
+    def _load_persisted_rag_model(self) -> str:
+        if not self._settings_file or not self._settings_file.exists():
+            return ""
+        try:
+            data = json.loads(self._settings_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return str(data.get("rag_embedding_model") or "").strip()
+        except Exception as exc:
+            logger.debug("Could not read persisted rag_embedding_model from %s: %s", self._settings_file, exc)
+        return ""
+
+    def _save_persisted_rag_model(self, model_ref: str) -> None:
+        if not self._settings_file:
+            return
+        try:
+            self._settings_file.parent.mkdir(parents=True, exist_ok=True)
+            existing: dict[str, Any] = {}
+            if self._settings_file.exists():
+                try:
+                    loaded = json.loads(self._settings_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        existing = loaded
+                except Exception:
+                    pass
+            existing["rag_embedding_model"] = model_ref
+            tmp = self._settings_file.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+            tmp.replace(self._settings_file)
+        except Exception as exc:
+            logger.warning("Could not persist rag_embedding_model to %s: %s", self._settings_file, exc)
+
+    def _list_available_gguf_models(self) -> list[str]:
+        mdir = self._resolve_models_dir()
+        if mdir is None or not mdir.exists():
+            return []
+        try:
+            from backend.app.services.model_scanner import ModelDirectoryScanner
+
+            return [m.name for m in ModelDirectoryScanner(mdir).scan()]
+        except Exception:
+            return []
+
+    def close(self) -> None:
+        """Release any loaded optional GGUF embedding model resources."""
+        self.embedder.close()
 
     def resolve_path(self, raw_path: str) -> Path:
         p = Path(raw_path.strip())
@@ -567,6 +648,8 @@ class RagService:
                 db_path=str(self.db.db_path),
                 embedder_id=self.embedder.embedder_id,
                 dimension=self.embedder.dimension,
+                rag_model=self._configured_rag_model,
+                is_custom_model=isinstance(self.embedder.provider, LlamaCppEmbeddingProvider),
                 document_count=int(agg["docs"]) if agg else 0,
                 chunk_count=int(agg["chunks"]) if agg else 0,
                 total_chars=int(agg["chars"]) if agg else 0,
@@ -574,6 +657,85 @@ class RagService:
             )
         finally:
             conn.close()
+
+    def get_model_config(self) -> RagModelConfigResponse:
+        """Return active optional RAG embedding model configuration and available local GGUFs."""
+        return RagModelConfigResponse(
+            status="ok",
+            model=self._configured_rag_model,
+            embedder_id=self.embedder.embedder_id,
+            dimension=self.embedder.dimension,
+            is_custom_model=isinstance(self.embedder.provider, LlamaCppEmbeddingProvider),
+            reembedded_chunks=0,
+            available_models=self._list_available_gguf_models(),
+        )
+
+    def reembed_mismatched_chunks(self, batch_size: int = 64) -> int:
+        """Re-compute vector embeddings for any stored chunks whose embedder_id differs from current."""
+        target_id = self.embedder.embedder_id
+        conn = self.db.get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT chunk_id, text FROM rag_chunks WHERE embedder_id != ?;",
+                (target_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+
+        if not rows:
+            return 0
+
+        updated = 0
+        for start in range(0, len(rows), batch_size):
+            batch = rows[start : start + batch_size]
+            texts = [str(r["text"]) for r in batch]
+            vectors = self.embedder.embed_texts(texts)
+            updates = [
+                (vectors[i].astype(np.float32).tobytes(), target_id, str(batch[i]["chunk_id"]))
+                for i in range(len(batch))
+            ]
+            with self.db.transaction() as tx:
+                tx.executemany(
+                    "UPDATE rag_chunks SET embedding = ?, embedder_id = ? WHERE chunk_id = ?;",
+                    updates,
+                )
+            updated += len(updates)
+        return updated
+
+    def set_embedding_model(
+        self,
+        model: str = "",
+        reembed_existing: bool = True,
+    ) -> RagModelConfigResponse:
+        """Switch the optional RAG embedding model (or revert to built-in) and optionally re-embed chunks."""
+        normalized = self._normalize_model_ref(model)
+        provider = create_embedding_provider(
+            embedding_model_path=normalized,
+            models_dir=self._resolve_models_dir(),
+            strict=True,
+        )
+        self.embedder.set_provider(provider)
+        self._configured_rag_model = normalized
+        self._save_persisted_rag_model(normalized)
+
+        reembedded = self.reembed_mismatched_chunks() if reembed_existing else 0
+        self._bump_retrieval_cache()
+        logger.info(
+            "RAG embedding model switched to '%s' (embedder_id=%s, dim=%d, reembedded=%d)",
+            normalized or "builtin",
+            self.embedder.embedder_id,
+            self.embedder.dimension,
+            reembedded,
+        )
+        return RagModelConfigResponse(
+            status="ok",
+            model=self._configured_rag_model,
+            embedder_id=self.embedder.embedder_id,
+            dimension=self.embedder.dimension,
+            is_custom_model=isinstance(self.embedder.provider, LlamaCppEmbeddingProvider),
+            reembedded_chunks=reembedded,
+            available_models=self._list_available_gguf_models(),
+        )
 
     def _build_filter_clause(
         self,

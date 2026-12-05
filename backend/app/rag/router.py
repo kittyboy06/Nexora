@@ -13,6 +13,8 @@ from backend.app.rag.models import (
     RagIngestFileRequest,
     RagIngestResult,
     RagIngestTextRequest,
+    RagModelConfigRequest,
+    RagModelConfigResponse,
     RagQueryRequest,
     RagQueryResponse,
     RagStatusResponse,
@@ -33,6 +35,25 @@ def _get_rag_service(request: Request):
 @router.get("/status", response_model=RagStatusResponse, summary="Get RAG index status and statistics")
 async def get_rag_status(request: Request) -> RagStatusResponse:
     return _get_rag_service(request).get_status()
+
+
+@router.get("/model", response_model=RagModelConfigResponse, summary="Get optional RAG embedding model configuration")
+async def get_rag_model(request: Request) -> RagModelConfigResponse:
+    return _get_rag_service(request).get_model_config()
+
+
+@router.post("/model", response_model=RagModelConfigResponse, summary="Select or clear optional GGUF RAG embedding model")
+async def set_rag_model(payload: RagModelConfigRequest, request: Request) -> RagModelConfigResponse:
+    svc = _get_rag_service(request)
+    try:
+        return svc.set_embedding_model(
+            model=payload.model,
+            reembed_existing=payload.reembed_existing,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/documents", response_model=list[RagDocumentRecord], summary="List indexed RAG documents")

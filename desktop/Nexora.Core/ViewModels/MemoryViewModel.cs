@@ -73,11 +73,23 @@ public partial class MemoryViewModel : ObservableObject
     [ObservableProperty]
     private CacheStatsDto? _cacheStats;
 
+    public const string BuiltinRagModelLabel = "Built-in (Fast Offline Hybrid)";
+
+    [ObservableProperty]
+    private string _selectedRagModel = BuiltinRagModelLabel;
+
+    [ObservableProperty]
+    private string _customRagModelPath = string.Empty;
+
+    [ObservableProperty]
+    private string _activeRagEmbedderLabel = "local-hybrid-hash-v1-384 (384d)";
+
     public ObservableCollection<MemoryRecordDto> Memories { get; } = new();
     public ObservableCollection<MemoryAuditEntryDto> AuditEntries { get; } = new();
     public ObservableCollection<MemoryBackupInfoDto> Backups { get; } = new();
     public ObservableCollection<RagDocumentDto> RagDocuments { get; } = new();
     public ObservableCollection<RagSearchHitDto> RagHits { get; } = new();
+    public ObservableCollection<string> RagModelOptions { get; } = new() { BuiltinRagModelLabel };
 
     public MemoryViewModel(INexoraApiClient apiClient)
     {
@@ -361,6 +373,37 @@ public partial class MemoryViewModel : ObservableObject
         {
             var status = await _apiClient.GetRagStatusAsync();
             RagStatusSummary = $"{status.DocumentCount} documents · {status.ChunkCount} chunks ({status.TotalChars:N0} chars)";
+            if (!string.IsNullOrWhiteSpace(status.EmbedderId))
+            {
+                ActiveRagEmbedderLabel = $"{status.EmbedderId} ({status.Dimension}d)";
+            }
+
+            var modelCfg = await _apiClient.GetRagModelAsync();
+            RagModelOptions.Clear();
+            RagModelOptions.Add(BuiltinRagModelLabel);
+            foreach (var m in modelCfg.AvailableModels)
+            {
+                if (!RagModelOptions.Contains(m))
+                {
+                    RagModelOptions.Add(m);
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(modelCfg.Model))
+            {
+                if (!RagModelOptions.Contains(modelCfg.Model))
+                {
+                    RagModelOptions.Add(modelCfg.Model);
+                }
+                SelectedRagModel = modelCfg.Model;
+            }
+            else
+            {
+                SelectedRagModel = BuiltinRagModelLabel;
+            }
+            if (!string.IsNullOrWhiteSpace(modelCfg.EmbedderId))
+            {
+                ActiveRagEmbedderLabel = $"{modelCfg.EmbedderId} ({modelCfg.Dimension}d)";
+            }
 
             var docs = await _apiClient.ListRagDocumentsAsync(limit: 50);
             RagDocuments.Clear();
@@ -539,6 +582,35 @@ public partial class MemoryViewModel : ObservableObject
         catch (Exception ex)
         {
             RagStatusMessage = $"Prune cache failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ApplyRagModelAsync()
+    {
+        var target = !string.IsNullOrWhiteSpace(CustomRagModelPath)
+            ? CustomRagModelPath.Trim()
+            : (SelectedRagModel == BuiltinRagModelLabel ? string.Empty : (SelectedRagModel ?? string.Empty).Trim());
+
+        IsLoading = true;
+        RagStatusMessage = string.IsNullOrEmpty(target)
+            ? "Switching to Built-in offline RAG embedder..."
+            : $"Loading optional RAG embedding model '{target}'...";
+        try
+        {
+            var res = await _apiClient.SetRagModelAsync(target, reembedExisting: true);
+            ActiveRagEmbedderLabel = $"{res.EmbedderId} ({res.Dimension}d)";
+            CustomRagModelPath = string.Empty;
+            RagStatusMessage = $"Active RAG embedder: {ActiveRagEmbedderLabel} (re-embedded {res.ReembeddedChunks} chunks).";
+            await LoadKnowledgeAndCacheAsync();
+        }
+        catch (Exception ex)
+        {
+            RagStatusMessage = $"Failed switching RAG model: {ex.Message}";
         }
         finally
         {

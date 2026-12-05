@@ -165,6 +165,12 @@ public interface INexoraApiClient
     Task<RagStatusDto> GetRagStatusAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(new RagStatusDto());
 
+    Task<RagModelConfigDto> GetRagModelAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagModelConfigDto());
+
+    Task<RagModelConfigDto> SetRagModelAsync(string model, bool reembedExisting = true, CancellationToken cancellationToken = default)
+        => Task.FromResult(new RagModelConfigDto { Model = model });
+
     Task<IReadOnlyList<RagDocumentDto>> ListRagDocumentsAsync(string? sourceType = null, string? query = null, int limit = 100, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<RagDocumentDto>>(Array.Empty<RagDocumentDto>());
 

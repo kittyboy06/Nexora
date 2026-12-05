@@ -1048,6 +1048,23 @@ public class NexoraApiClient : INexoraApiClient
             ?? new RagStatusDto();
     }
 
+    public async Task<RagModelConfigDto> GetRagModelAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _httpClient.GetAsync("/api/rag/model", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagModelConfigDto>(JsonOptions, cancellationToken))
+            ?? new RagModelConfigDto();
+    }
+
+    public async Task<RagModelConfigDto> SetRagModelAsync(string model, bool reembedExisting = true, CancellationToken cancellationToken = default)
+    {
+        var payload = new { model, reembed_existing = reembedExisting };
+        var response = await _httpClient.PostAsJsonAsync("/api/rag/model", payload, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RagModelConfigDto>(JsonOptions, cancellationToken))
+            ?? new RagModelConfigDto { Model = model };
+    }
+
     public async Task<IReadOnlyList<RagDocumentDto>> ListRagDocumentsAsync(string? sourceType = null, string? query = null, int limit = 100, CancellationToken cancellationToken = default)
     {
         var url = $"/api/rag/documents?limit={limit}";

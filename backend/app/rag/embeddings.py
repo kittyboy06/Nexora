@@ -147,6 +147,16 @@ class LlamaCppEmbeddingProvider:
                 self.dimension = len(sample)
         return self._llama
 
+    def close(self) -> None:
+        if self._llama is not None:
+            close_fn = getattr(self._llama, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+            self._llama = None
+
     @staticmethod
     def _normalize(arr: np.ndarray) -> np.ndarray:
         norm = float(np.linalg.norm(arr))
@@ -167,19 +177,54 @@ class LlamaCppEmbeddingProvider:
         return self.embed_texts([text])[0]
 
 
-def create_embedding_provider(embedding_model_path: str = "") -> EmbeddingProvider:
+def resolve_gguf_model_path(model_ref: str, models_dir: Optional[Path] = None) -> Optional[Path]:
+    """Resolve an optional RAG GGUF reference from an explicit path or models_dir inventory."""
+    raw = (model_ref or "").strip()
+    if not raw or raw.lower() in ("builtin", "default", "none", "hash", "auto-builtin"):
+        return None
+    candidate = Path(raw).expanduser()
+    if candidate.is_file():
+        return candidate.resolve()
+    if models_dir is not None and models_dir.exists():
+        try:
+            from backend.app.services.model_scanner import ModelDirectoryScanner
+
+            resolved = ModelDirectoryScanner(models_dir).resolve_model(raw)
+            if resolved and Path(resolved.path).is_file():
+                return Path(resolved.path).resolve()
+        except Exception as exc:
+            logger.debug("ModelDirectoryScanner lookup failed for '%s': %s", raw, exc)
+    return None
+
+
+def create_embedding_provider(
+    embedding_model_path: str = "",
+    models_dir: Optional[Path] = None,
+    strict: bool = False,
+) -> EmbeddingProvider:
     """Create configured embedding provider with safe fallback to LocalHybridHashEmbedder."""
-    if embedding_model_path and embedding_model_path.strip():
-        candidate = Path(embedding_model_path.strip()).expanduser()
-        if candidate.is_file():
-            try:
-                provider = LlamaCppEmbeddingProvider(candidate)
-                provider._ensure_loaded()
-                logger.info("Using LlamaCppEmbeddingProvider (%s, dim=%d)", provider.embedder_id, provider.dimension)
-                return provider
-            except Exception as exc:
-                logger.warning("Falling back to LocalHybridHashEmbedder because '%s' failed: %s", candidate, exc)
-    return LocalHybridHashEmbedder(dimension=384)
+    raw = (embedding_model_path or "").strip()
+    if not raw or raw.lower() in ("builtin", "default", "none", "hash", "auto-builtin"):
+        return LocalHybridHashEmbedder(dimension=384)
+
+    resolved_path = resolve_gguf_model_path(raw, models_dir=models_dir)
+    if resolved_path is None:
+        msg = f"Configured RAG GGUF embedding model '{raw}' was not found."
+        if strict:
+            raise FileNotFoundError(msg)
+        logger.warning("%s Falling back to LocalHybridHashEmbedder.", msg)
+        return LocalHybridHashEmbedder(dimension=384)
+
+    try:
+        provider = LlamaCppEmbeddingProvider(resolved_path)
+        provider._ensure_loaded()
+        logger.info("Using LlamaCppEmbeddingProvider (%s, dim=%d)", provider.embedder_id, provider.dimension)
+        return provider
+    except Exception as exc:
+        if strict:
+            raise ValueError(f"Failed to load RAG GGUF embedding model '{resolved_path}': {exc}") from exc
+        logger.warning("Falling back to LocalHybridHashEmbedder because '%s' failed: %s", resolved_path, exc)
+        return LocalHybridHashEmbedder(dimension=384)
 
 
 class CachedEmbeddingService:
@@ -192,6 +237,23 @@ class CachedEmbeddingService:
     ) -> None:
         self.provider: EmbeddingProvider = provider or LocalHybridHashEmbedder(dimension=384)
         self.cache = cache_service
+
+    def set_provider(self, provider: EmbeddingProvider) -> None:
+        """Swap the underlying embedding provider and release prior native resources."""
+        old = self.provider
+        self.provider = provider
+        if old is not provider:
+            close_fn = getattr(old, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        close_fn = getattr(self.provider, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     @property
     def embedder_id(self) -> str:

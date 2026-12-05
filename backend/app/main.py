@@ -124,6 +124,8 @@ async def lifespan(app: FastAPI):
     if recovered_count > 0:
         logger.warning("Startup recovery: %d unfinalized tasks marked INTERRUPTED.", recovered_count)
 
+    local_model_service = LocalModelService(settings=settings)
+
     # Initialize Cache & Hybrid RAG Systems
     cache_service = CacheService(
         db_path=settings.get_cache_data_dir() / "nexora_cache.db",
@@ -142,6 +144,8 @@ async def lifespan(app: FastAPI):
         chunk_overlap_chars=settings.RAG_CHUNK_OVERLAP_CHARS,
         auto_index_threshold_bytes=settings.RAG_AUTO_INDEX_THRESHOLD_BYTES,
         embedding_model_path=settings.RAG_EMBEDDING_MODEL,
+        models_dir_provider=lambda: local_model_service.models_dir,
+        settings_file=settings.get_local_model_settings_file(),
     )
     app.state.cache_service = cache_service
     app.state.rag_db = rag_db
@@ -229,7 +233,6 @@ async def lifespan(app: FastAPI):
     app.state.skill_composer = skill_composer
     register_skill_tools(tool_registry, skill_manager)
 
-    local_model_service = LocalModelService(settings=settings)
     airllm_service = AirLLMService(
         settings=settings,
         token_provider=lambda: (
@@ -443,6 +446,7 @@ async def lifespan(app: FastAPI):
     await interactive_browser_session.close()
     await mcp_session_pool.disconnect_all()
     await scheduler_service.stop()
+    rag_service.close()
     await local_model_service.unload_model()
     await airllm_service.unload_model()
     logger.info("Application shutdown complete.")

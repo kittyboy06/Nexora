@@ -14,6 +14,12 @@ public class RagStatusDto
     [JsonPropertyName("dimension")]
     public int Dimension { get; set; }
 
+    [JsonPropertyName("rag_model")]
+    public string RagModel { get; set; } = string.Empty;
+
+    [JsonPropertyName("is_custom_model")]
+    public bool IsCustomModel { get; set; }
+
     [JsonPropertyName("document_count")]
     public int DocumentCount { get; set; }
 
@@ -214,4 +220,28 @@ public class CacheActionResponseDto
 
     [JsonPropertyName("pruned_evicted")]
     public int PrunedEvicted { get; set; }
+}
+
+public class RagModelConfigDto
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "ok";
+
+    [JsonPropertyName("model")]
+    public string Model { get; set; } = string.Empty;
+
+    [JsonPropertyName("embedder_id")]
+    public string EmbedderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("dimension")]
+    public int Dimension { get; set; }
+
+    [JsonPropertyName("is_custom_model")]
+    public bool IsCustomModel { get; set; }
+
+    [JsonPropertyName("reembedded_chunks")]
+    public int ReembeddedChunks { get; set; }
+
+    [JsonPropertyName("available_models")]
+    public List<string> AvailableModels { get; set; } = new();
 }

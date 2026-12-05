@@ -16,6 +16,7 @@ from backend.app.rag.embeddings import (
     LlamaCppEmbeddingProvider,
     LocalHybridHashEmbedder,
     create_embedding_provider,
+    resolve_gguf_model_path,
 )
 from backend.app.rag.models import (
     RagDirectoryIngestResult,
@@ -24,6 +25,8 @@ from backend.app.rag.models import (
     RagIngestFileRequest,
     RagIngestResult,
     RagIngestTextRequest,
+    RagModelConfigRequest,
+    RagModelConfigResponse,
     RagQueryRequest,
     RagQueryResponse,
     RagSearchHit,
