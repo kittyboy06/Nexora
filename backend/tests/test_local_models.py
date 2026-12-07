@@ -184,3 +184,57 @@ def test_dynamic_compute_strategy_gpu_shared_cpu(tmp_path: Path):
             backend, layers = service._select_compute_strategy(str(model_file))
             assert backend == "cpu"
             assert layers == 0
+
+
+def test_full_gpu_offload_and_auto_context_scaling(tmp_path: Path):
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    model_file = models_dir / "qwen-9b-q4.gguf"
+    model_file.write_bytes(b"GGUF" + b"\x00" * 1024)
+
+    settings = Settings(
+        MODELS_DIR=str(models_dir),
+        QUARANTINE_DATA_DIR=str(tmp_path / "quarantine"),
+        MODEL_N_CTX=0,
+        MODEL_N_GPU_LAYERS=-1,
+        MODEL_FLASH_ATTN=True,
+        MODEL_N_BATCH=2048,
+    )
+    service = LocalModelService(settings)
+
+    fake_llama_cpp = SimpleNamespace(llama_supports_gpu_offload=lambda: True)
+    fake_stat = SimpleNamespace(st_size=5500 * 1024 * 1024)
+    with patch.dict(sys.modules, {"llama_cpp": fake_llama_cpp}), \
+         patch.object(Path, "stat", return_value=fake_stat):
+        # 8 GB GPU with ~5.3 GB free for a 5.5 GB model -> full GPU (-1), not partial shared
+        with patch.object(LocalModelService, "_query_gpu_vram_mb", return_value=(8151.0, 5300.0)):
+            backend, layers = service._select_compute_strategy(str(model_file))
+            assert backend == "gpu"
+            assert layers == -1
+
+        # High VRAM headroom -> n_ctx=0 (full n_ctx_train)
+        with patch.object(service._advisor, "query_gpu_vram_mb", return_value=(24576.0, 23000.0)):
+            assert service._advisor._resolve_n_ctx(str(model_file), "gpu") == 0
+
+        # Moderate 8 GB GPU headroom -> scales to 32768 (or 16384 when tighter)
+        with patch.object(service._advisor, "query_gpu_vram_mb", return_value=(8151.0, 7200.0)):
+            assert service._advisor._resolve_n_ctx(str(model_file), "gpu") == 32768
+
+    captured: list[dict] = []
+
+    class CaptureLlama:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    with patch.dict(sys.modules, {"llama_cpp": SimpleNamespace(Llama=CaptureLlama)}), \
+         patch.object(service._advisor, "query_gpu_vram_mb", return_value=(8151.0, 7200.0)):
+        _, label = service._advisor.instantiate_llama_sync(
+            str(model_file),
+            strategy_selector=lambda _: ("gpu", -1),
+        )
+        assert label == "gpu"
+        assert captured[0]["n_gpu_layers"] == -1
+        assert captured[0]["flash_attn"] is True
+        assert captured[0]["n_batch"] == 2048
+        assert captured[0]["offload_kqv"] is True
+        assert captured[0]["op_offload"] is True

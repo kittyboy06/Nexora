@@ -111,8 +111,7 @@
                                         Background="Transparent"
                                         BorderThickness="0"
                                         Padding="0"
-                                        Command="{Binding ElementName=ViewRoot, Path=DataContext.OpenTaskFromHistoryCommand}"
-                                        CommandParameter="{Binding}">
+                                        Click="OpenTaskFromHistory_Click">
                                     <StackPanel Spacing="8">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>

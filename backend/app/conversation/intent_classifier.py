@@ -105,7 +105,10 @@ class IntentClassifier:
                         model=target_model,
                         temperature=0.0,
                         messages=[
-                            ChatMessage(role="system", content=CLASSIFIER_SYSTEM_PROMPT),
+                            ChatMessage(
+                                role="system",
+                                content=CLASSIFIER_SYSTEM_PROMPT + "\nOutput ONLY the JSON object immediately.",
+                            ),
                             ChatMessage(role="user", content=classifier_input),
                         ],
                     )

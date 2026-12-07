@@ -229,7 +229,7 @@ class HybridModelRouter:
                 response = await self.model_provider.generate_chat(ChatRequest(
                     model=model,
                     temperature=0.0,
-                    messages=[ChatMessage(role="system", content="You route tasks to specialist models."),
+                    messages=[ChatMessage(role="system", content="You route tasks to specialist models. Output ONLY the JSON object immediately."),
                               ChatMessage(role="user", content=prompt)],
                 ))
             data = extract_json_object(response.message.content.strip())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import gc
+import inspect
 import logging
 from pathlib import Path
 import subprocess
@@ -89,14 +90,15 @@ class ModelHardwareAdvisor:
                 return "gpu", configured
             return "cpu", 0
 
-        _total_mb, free_mb = vram
+        total_mb, free_mb = vram
         if free_mb <= 512:
             return "cpu", 0
 
         if model_path and Path(model_path).exists():
             model_size_mb = Path(model_path).stat().st_size / (1024 * 1024)
-            required_mb = model_size_mb * 1.15 + 300.0
-            if free_mb >= required_mb:
+            if free_mb >= model_size_mb * 0.95 or (
+                total_mb >= model_size_mb * 1.15 and free_mb >= model_size_mb * 0.85
+            ):
                 return "gpu", -1 if configured < 0 else configured
             usable_mb = max(0.0, free_mb - 300.0)
             fraction = usable_mb / max(model_size_mb, 1.0)
@@ -106,6 +108,30 @@ class ModelHardwareAdvisor:
         if free_mb >= 4096:
             return "gpu", -1 if configured < 0 else configured
         return "shared", 16
+
+    def _resolve_n_ctx(self, model_path: str, backend: str) -> int:
+        """Select context window: explicit MODEL_N_CTX if > 0, else scale up to n_ctx_train (0)."""
+        if self.settings.MODEL_N_CTX > 0:
+            return self.settings.MODEL_N_CTX
+        if backend == "cpu":
+            return 32768
+
+        model_size_mb = 0.0
+        if model_path and Path(model_path).exists():
+            model_size_mb = Path(model_path).stat().st_size / (1024 * 1024)
+
+        vram = self.query_gpu_vram_mb()
+        if vram is None:
+            return 32768
+
+        headroom_mb = max(0.0, vram[1] - model_size_mb)
+        if headroom_mb >= 16384:
+            return 0
+        if headroom_mb >= 4096:
+            return 65536
+        if headroom_mb >= 1500:
+            return 32768
+        return 16384
 
     def instantiate_llama_sync(
         self,
@@ -121,9 +147,19 @@ class ModelHardwareAdvisor:
                 f"llama-cpp-python is not installed or failed to import: {exc}"
             ) from exc
 
-        n_ctx = self.settings.MODEL_N_CTX
         threads = self.settings.MODEL_N_THREADS or None
         backend, n_gpu = (strategy_selector or self.select_compute_strategy)(model_path)
+        n_ctx = self._resolve_n_ctx(model_path, backend)
+
+        try:
+            sig = inspect.signature(Llama.__init__)
+            accepts_kwargs = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            supported_params = set(sig.parameters.keys())
+        except Exception:
+            accepts_kwargs = False
+            supported_params = set()
 
         attempts: list[tuple[int, str]] = []
         if n_gpu != 0:
@@ -134,14 +170,26 @@ class ModelHardwareAdvisor:
 
         last_exc: Exception | None = None
         for layers, label in attempts:
+            kwargs: dict[str, Any] = {
+                "model_path": model_path,
+                "n_ctx": n_ctx,
+                "n_gpu_layers": layers,
+                "n_threads": threads,
+                "verbose": False,
+            }
+            extra_gpu_opts: dict[str, Any] = {
+                "n_batch": max(512, int(self.settings.MODEL_N_BATCH)),
+                "flash_attn": bool(self.settings.MODEL_FLASH_ATTN),
+            }
+            if layers != 0:
+                extra_gpu_opts["offload_kqv"] = True
+                extra_gpu_opts["op_offload"] = True
+            for k, v in extra_gpu_opts.items():
+                if accepts_kwargs or k in supported_params:
+                    kwargs[k] = v
+
             try:
-                instance = Llama(
-                    model_path=model_path,
-                    n_ctx=n_ctx,
-                    n_gpu_layers=layers,
-                    n_threads=threads,
-                    verbose=False,
-                )
+                instance = Llama(**kwargs)
                 return instance, label
             except Exception as exc:
                 last_exc = exc

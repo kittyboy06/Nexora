@@ -17,9 +17,11 @@ class Settings(BaseSettings):
     # Local Hugging Face GGUF LLM Configuration
     MODELS_DIR: str = "data/models"
     ACTIVE_MODEL: str = ""
-    MODEL_N_CTX: int = 8192
+    MODEL_N_CTX: int = 0
     MODEL_N_GPU_LAYERS: int = -1
     MODEL_N_THREADS: int = 0
+    MODEL_FLASH_ATTN: bool = True
+    MODEL_N_BATCH: int = 2048
     MODEL_INFERENCE_TIMEOUT_SECONDS: float = 180.0
     MODEL_ROUTER_MODEL: str = ""
     MODEL_ROUTER_CONFIDENCE_THRESHOLD: float = Field(default=0.65, ge=0.0, le=1.0)

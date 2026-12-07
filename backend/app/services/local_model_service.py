@@ -340,6 +340,8 @@ class LocalModelService:
         kwargs: dict[str, Any] = {"messages": messages}
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
+        if request.max_tokens is not None:
+            kwargs["max_tokens"] = request.max_tokens
         return llama_instance.create_chat_completion(**kwargs)
 
     async def generate_chat(self, request: ChatRequest) -> ChatResponse:
@@ -394,6 +396,8 @@ class LocalModelService:
                 kwargs: dict[str, Any] = {"messages": messages, "stream": True}
                 if request.temperature is not None:
                     kwargs["temperature"] = request.temperature
+                if request.max_tokens is not None:
+                    kwargs["max_tokens"] = request.max_tokens
 
                 in_reasoning = False
                 for chunk in llama_instance.create_chat_completion(**kwargs):

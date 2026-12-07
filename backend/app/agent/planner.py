@@ -35,6 +35,7 @@ You MUST follow these rules strictly:
 8. Web tools (web_search, web_fetch, web_extract_citations) read remote URLs in memory and NEVER clone repositories or save files to disk. NEVER follow web steps with file_list, file_search, or file_read on invented local names like "repo" or remote filenames.
 9. For remote repository URLs (e.g. GitHub .git links), fetch the repository web page (without trailing .git) or its raw README URL in 1-3 web steps and stop; NEXORA synthesizes the final explanation automatically from tool outputs.
 10. When a later step needs a dynamic output from an earlier step, use {{step_1.url}}, {{step_1.pid}}, {{step_1.hwnd}}, {{step_1.path}}, or {{step_1.content}} (never invent angle-bracket placeholders like <URL_FROM_STEP_1>).
+11. Never assume local files like README.md exist without checking file_list/file_search first. When analyzing capabilities, specifications, or fleet potential of local models/files that lack local documentation, list the directory first and use web_search or web_fetch with the discovered filenames/names to retrieve information online.
 
 Available Tools:
 {tools_spec}
@@ -184,7 +185,8 @@ class Planner:
         prompt: str = "",
     ) -> str:
         specs = self._scoped_specs_for(task_kind, prompt)
-        budget_chars = max(8000, int(self.settings.MODEL_N_CTX * 1.8))
+        effective_ctx = self.settings.MODEL_N_CTX if self.settings.MODEL_N_CTX > 0 else 16384
+        budget_chars = min(24000, max(8000, int(effective_ctx * 1.2)))
         tools_spec = compact_tool_specs(specs, max_chars=budget_chars)
         base_prompt = PLANNER_SYSTEM_PROMPT.format(tools_spec=tools_spec)
         skills_count = len(self.skill_manager.list_skills(enabled_only=True)) if self.skill_manager else 0

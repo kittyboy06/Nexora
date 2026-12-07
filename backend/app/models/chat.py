@@ -11,6 +11,7 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., min_length=1, description="Conversation history (client-managed)")
     model: str | None = Field(default=None, description="Optional override for model name")
     temperature: float | None = Field(default=None, ge=0.0, le=2.0, description="Sampling temperature")
+    max_tokens: int | None = Field(default=None, ge=1, description="Optional maximum tokens to generate")
 
 
 class ChatResponse(BaseModel):
