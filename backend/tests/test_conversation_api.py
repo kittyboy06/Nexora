@@ -1,5 +1,6 @@
 """Integration tests for Phase 15 Conversation REST API and Intent Routing."""
 
+import asyncio
 import json
 import httpx
 from httpx import ASGITransport
@@ -7,6 +8,7 @@ import pytest
 
 from backend.app.api.dependencies import get_local_model_service
 from backend.app.core.config import get_settings
+from backend.app.core.exceptions import InferenceTimeoutException
 from backend.app.main import create_app
 from backend.app.models.chat import ChatMessage, ChatRequest, ChatResponse
 from backend.tests.conftest import FakeLocalModelService
@@ -21,10 +23,10 @@ async def test_conversation_lifecycle_and_modes():
         joined = " ".join(m.content for m in req.messages)
         user_last = req.messages[-1].content.lower()
         if "intent classifier" in joined.lower():
-            if "hi!" in user_last:
-                payload = {"intent": "answer", "summary": "Greeting", "confidence": 0.99}
-            elif "sqlite wal" in user_last:
+            if "sqlite wal" in user_last:
                 payload = {"intent": "answer", "summary": "SQLite WAL checkpointing", "confidence": 0.96}
+            elif "hi!" in user_last:
+                payload = {"intent": "answer", "summary": "Greeting", "confidence": 0.99}
             else:
                 payload = {"intent": "answer", "summary": "Conversational reply", "confidence": 0.95}
             return ChatResponse(
@@ -185,3 +187,101 @@ async def test_conversation_lifecycle_and_modes():
             assert topic_res.status_code == 200
             assert topic_res.json()["conversation_title"] == "SQLite WAL checkpointing"
             await client.delete(f"/api/conversations/{dyn_id}")
+
+
+async def _create_test_conv(client: httpx.AsyncClient) -> str:
+    resp = await client.post("/api/conversations", json={"title": "Error Guard Test"})
+    assert resp.status_code == 201
+    return resp.json()["conversation"]["conversation_id"]
+
+
+@pytest.mark.asyncio
+async def test_conversation_message_validation_error_empty_content(app_with_mock_models):
+    app, _ = app_with_mock_models()
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        conv_id = await _create_test_conv(client)
+        try:
+            resp = await client.post(f"/api/conversations/{conv_id}/messages", json={"content": ""})
+            assert resp.status_code == 422
+            assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
+        finally:
+            await client.delete(f"/api/conversations/{conv_id}")
+
+
+@pytest.mark.asyncio
+async def test_conversation_no_models_installed_returns_404(app_with_mock_models):
+    app, _ = app_with_mock_models(installed=[])
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        conv_id = await _create_test_conv(client)
+        try:
+            resp = await client.post(
+                f"/api/conversations/{conv_id}/messages",
+                json={"content": "Ping", "mode": "answer_only"},
+            )
+            assert resp.status_code == 404
+            assert resp.json()["error"]["code"] == "MODEL_NOT_INSTALLED"
+        finally:
+            await client.delete(f"/api/conversations/{conv_id}")
+
+
+@pytest.mark.asyncio
+async def test_conversation_model_not_found_returns_404(app_with_mock_models):
+    app, _ = app_with_mock_models(installed=["different-model.gguf"])
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        conv_id = await _create_test_conv(client)
+        try:
+            resp = await client.post(
+                f"/api/conversations/{conv_id}/messages",
+                json={"content": "Ping", "mode": "answer_only", "model_override": "missing-model.gguf"},
+            )
+            assert resp.status_code == 404
+            assert resp.json()["error"]["code"] == "MODEL_NOT_FOUND"
+        finally:
+            await client.delete(f"/api/conversations/{conv_id}")
+
+
+@pytest.mark.asyncio
+async def test_conversation_inference_timeout_returns_504(app_with_mock_models):
+    def timeout_handler(_req):
+        raise InferenceTimeoutException(timeout_seconds=2.0)
+
+    app, _ = app_with_mock_models(chat_handler=timeout_handler)
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        conv_id = await _create_test_conv(client)
+        try:
+            resp = await client.post(
+                f"/api/conversations/{conv_id}/messages",
+                json={"content": "Long task", "mode": "answer_only"},
+            )
+            assert resp.status_code == 504
+            assert resp.json()["error"]["code"] == "INFERENCE_TIMEOUT"
+        finally:
+            await client.delete(f"/api/conversations/{conv_id}")
+
+
+@pytest.mark.asyncio
+async def test_conversation_concurrency_busy_returns_503(app_with_mock_models):
+    async def slow_handler(_req):
+        await asyncio.sleep(0.3)
+        return ChatResponse(
+            message=ChatMessage(role="assistant", content="Finished"),
+            model="qwen3.5-9b-q4_k_m.gguf",
+            done=True,
+        )
+
+    app, _ = app_with_mock_models(chat_handler=slow_handler)
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        conv_id = await _create_test_conv(client)
+        try:
+            payload = {"content": "Concurrent 1", "mode": "answer_only"}
+            res1, res2 = await asyncio.gather(
+                client.post(f"/api/conversations/{conv_id}/messages", json=payload),
+                client.post(f"/api/conversations/{conv_id}/messages", json=payload),
+            )
+            statuses = [res1.status_code, res2.status_code]
+            assert 200 in statuses
+            assert 503 in statuses
+            busy_res = res1 if res1.status_code == 503 else res2
+            assert busy_res.json()["error"]["code"] == "INFERENCE_BUSY"
+        finally:
+            await client.delete(f"/api/conversations/{conv_id}")

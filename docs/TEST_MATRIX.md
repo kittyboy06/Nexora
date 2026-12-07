@@ -12,10 +12,10 @@ NEXORA organizes all automated validation into four distinct execution tiers:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│ Tier 1: Hermetic Offline Gate (Default, <= 60s, 0 network, 0 GPU)     │
-│   • 300+ Backend Pytest Units & Mocks                                  │
-│   • 49 Desktop C# Unit Tests (xUnit + Moq)                             │
-│   • 16 Adversarial Security Hardening Tests                            │
+│ Tier 1: Hermetic Offline Gate (Default, 0 network, 0 GPU required)     │
+│   • 437 Offline Backend Pytest Units & Mocks (3 Live Opt-in Skipped)   │
+│   • 85 Desktop C# Unit Tests (xUnit + Moq)                             │
+│   • 15 Adversarial Security Hardening Tests                            │
 └──────────────────────────────────┬─────────────────────────────────────┘
                                    │
 ┌──────────────────────────────────▼─────────────────────────────────────┐
@@ -27,8 +27,8 @@ NEXORA organizes all automated validation into four distinct execution tiers:
                                    │
 ┌──────────────────────────────────▼─────────────────────────────────────┐
 │ Tier 3: Opt-In Live Local Smoke (-IncludeLive)                         │
-│   • Live Ollama Daemon Connectivity (127.0.0.1:11434)                  │
-│   • Model Inference & Parameter Validation                             │
+│   • Live Hugging Face Hub Repo GGUF Metadata Check                     │
+│   • Local GGUF Inference Verification (`MODELS_DIR`)                   │
 │   • WinUI 3 Frontend Build & Runtime Launch Readiness                  │
 └──────────────────────────────────┬─────────────────────────────────────┘
                                    │
@@ -47,10 +47,10 @@ NEXORA organizes all automated validation into four distinct execution tiers:
 | Phase | Capability | Tier | Test Suite Path | Offline Duration |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | Workspace Scaffolding & Virtualenv | Tier 1 | `backend/tests/` | $<0.1\text{ s}$ |
-| **Phase 1** | Ollama Async Client & Concurrency Guard | Tier 1 | `backend/tests/test_ollama_service.py`<br/>`backend/tests/test_guard.py` | $<1.0\text{ s}$ |
+| **Phase 1** | Local GGUF Runtime, HF Downloader & AirLLM | Tier 1 | `backend/tests/test_local_models.py`<br/>`backend/tests/test_hf_downloader.py`<br/>`backend/tests/test_airllm_router.py` | $<2.0\text{ s}$ |
 | **Phase 2** | Autonomous Planner, State & Permissions | Tier 1 | `backend/tests/agent/` | $<2.5\text{ s}$ |
 | **Phase 3** | Filesystem, Terminal & Windows App Tools | Tier 1 | `backend/tests/tools/`<br/>`backend/tests/services/` | $<3.0\text{ s}$ |
-| **Phase 4** | Dual-Model Router & Profiler | Tier 1 | `backend/tests/test_model_router.py` | $<1.5\text{ s}$ |
+| **Phase 4** | Model Discovery, Registry & Profiles | Tier 1 | `backend/tests/test_model_discovery.py`<br/>`backend/tests/test_model_registry.py` | $<1.5\text{ s}$ |
 | **Phase 5** | WinUI 3 Modern Desktop Client | Tier 1 | `desktop/Nexora.Desktop.Tests/` | $<2.5\text{ s}$ |
 | **Phase 6** | Multi-Agent Fleet Coordinator & Subagents | Tier 1 | `backend/tests/agent/fleet/` | $<2.0\text{ s}$ |
 | **Phase 7** | Dynamic Skill Loading & Discovery | Tier 1 | `backend/tests/skills/` | $<1.5\text{ s}$ |
@@ -65,7 +65,7 @@ NEXORA organizes all automated validation into four distinct execution tiers:
 | **Phase 14** | Adversarial Hardening Suite | Tier 1 | `backend/tests/security/test_security_hardening.py` | $<0.5\text{ s}$ |
 | **Phase 14** | Log Rotation & Quarantine Pruner | Tier 1 | `backend/tests/test_pruner.py` | $<0.5\text{ s}$ |
 | **Phase 14** | Backup, Restore & Reset Validation | Tier 2 | `scripts/backup.ps1`<br/>`scripts/restore.ps1 -VerifyOnly` | $<5.0\text{ s}$ |
-| **Phase 14** | Live Ollama Integration Smoke | Tier 3 | `backend/tests/integration/test_live_smoke.py` | Opt-in (Live) |
+| **Phase 14** | Live Local GGUF & Hugging Face Smoke | Tier 3 | `backend/tests/integration/test_live_smoke.py` | Opt-in (Live) |
 
 ---
 
@@ -75,16 +75,16 @@ NEXORA organizes all automated validation into four distinct execution tiers:
 ```powershell
 .\scripts\run-all-tests.ps1
 ```
-Executes all Python backend tests + all .NET desktop tests + WinUI 3 build. Requires zero internet connectivity and zero running GPU/Ollama instances. Must complete within $60\text{ s}$.
+Executes all Python backend tests + all .NET desktop tests + WinUI 3 build. Requires zero internet connectivity and zero external model daemons.
 
 ### 3.2. Live Local Smoke Verification
 ```powershell
 .\scripts\run-all-tests.ps1 -IncludeLive
 ```
-Runs the standard offline test gate plus live connectivity and single-token inference verification against the local Ollama instance on `127.0.0.1:11434`.
+Runs the standard offline test gate plus live Hugging Face Hub repo listing and single-token local GGUF inference verification against models in `MODELS_DIR`.
 
 ### 3.3. Security & Hardening Audit
 ```powershell
 .\scripts\security-audit.ps1
 ```
-Audits dependency integrity via `pip check`, verifies all 16 adversarial security regression tests, validates `docs/SBOM.json`, and asserts localhost-only loopback binding.
+Audits dependency integrity via `pip check`, verifies all 15 adversarial security regression tests, validates `docs/SBOM.json`, and asserts localhost-only loopback binding.

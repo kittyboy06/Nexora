@@ -132,12 +132,19 @@ async def install_skill(
     # If GitHub repository specified, fetch candidate files
     if req.owner and req.repo:
         source_url = f"https://github.com/{req.owner}/{req.repo}"
-        preview = await discovery.fetch_skill_preview(
-            owner=req.owner,
-            repo=req.repo,
-            branch=req.branch or "main",
-            path=req.path,
-        )
+        try:
+            preview = await discovery.fetch_skill_preview(
+                owner=req.owner,
+                repo=req.repo,
+                branch=req.branch or "main",
+                path=req.path,
+            )
+        except RateLimitExceededError as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
+        except GitHubResourceNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        except GitHubDiscoveryError as e:
+            raise HTTPException(status_code=502, detail=f"GitHub API gateway error: {e}") from e
 
         if not preview.has_manifest or not preview.manifest_preview:
             raise HTTPException(

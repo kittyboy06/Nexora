@@ -11,19 +11,11 @@ using Nexora.Desktop.Services;
 
 namespace Nexora.Desktop.ViewModels;
 
-public partial class ChatViewModel : ObservableObject
+public partial class ChatViewModel : ViewModelBase, IDisposable
 {
-    private readonly INexoraApiClient _apiClient;
-    private CancellationTokenSource? _workItemPollCts;
-    private readonly Dictionary<string, ActiveStreamState> _activeStreams = new();
-
-    private sealed class ActiveStreamState
-    {
-        public required CancellationTokenSource Cts { get; init; }
-        public required ConversationMessage UserTurn { get; set; }
-        public required ConversationMessage StreamingMsg { get; set; }
-        public string Accumulated { get; set; } = string.Empty;
-    }
+    private readonly IConversationApi _apiClient;
+    private readonly ChatStreamingCoordinator _streaming;
+    private readonly AsyncPollingController _workItemPoller = new();
 
     public ObservableCollection<Conversation> Conversations { get; } = new();
     public ObservableCollection<Conversation> FilteredConversations { get; } = new();
@@ -34,21 +26,23 @@ public partial class ChatViewModel : ObservableObject
     [ObservableProperty]
     private string _conversationSearchQuery = string.Empty;
 
-    partial void OnConversationSearchQueryChanged(string value) => SyncFilteredConversations();
-
-    public bool HasTurns => Turns.Count > 0;
-    public bool IsEmptyStateVisible => Turns.Count == 0;
-
     [ObservableProperty]
     private Conversation? _currentConversation;
-
-    partial void OnCurrentConversationChanged(Conversation? value) => RefreshIsSending();
 
     [ObservableProperty]
     private string _composerText = string.Empty;
 
     [ObservableProperty]
     private ChatMode _selectedMode = ChatMode.Auto;
+
+    [ObservableProperty]
+    private string _selectedModelOverride = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSending;
+
+    public bool HasTurns => Turns.Count > 0;
+    public bool IsEmptyStateVisible => Turns.Count == 0;
 
     public string SelectedModeTag
     {
@@ -77,28 +71,17 @@ public partial class ChatViewModel : ObservableObject
         }
     }
 
-    [ObservableProperty]
-    private string _selectedModelOverride = string.Empty;
-
-    [ObservableProperty]
-    private bool _isSending;
-
-    private void RefreshIsSending()
-    {
-        var convId = CurrentConversation?.ConversationId;
-        IsSending = !string.IsNullOrEmpty(convId) && _activeStreams.ContainsKey(convId);
-    }
-
-    [ObservableProperty]
-    private string? _errorMessage;
-
     public event Action<ConversationWorkItem>? WorkItemNavigationRequested;
     public event Action<ConversationWorkItem>? WorkItemConfirmed;
     public event Action? TurnCompleted;
 
-    public ChatViewModel(INexoraApiClient apiClient)
+    partial void OnConversationSearchQueryChanged(string value) => SyncFilteredConversations();
+    partial void OnCurrentConversationChanged(Conversation? value) => RefreshIsSending();
+
+    public ChatViewModel(IConversationApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        _streaming = new ChatStreamingCoordinator(_apiClient);
         Conversations.CollectionChanged += (_, _) => SyncFilteredConversations();
         Turns.CollectionChanged += (_, _) =>
         {
@@ -106,6 +89,8 @@ public partial class ChatViewModel : ObservableObject
             OnPropertyChanged(nameof(IsEmptyStateVisible));
         };
     }
+
+    private void RefreshIsSending() => IsSending = _streaming.IsStreaming(CurrentConversation?.ConversationId);
 
     [RelayCommand]
     public void ApplySuggestion(string? promptText)
@@ -119,15 +104,8 @@ public partial class ChatViewModel : ObservableObject
     private void SyncFilteredConversations()
     {
         var query = ConversationSearchQuery?.Trim() ?? string.Empty;
-        FilteredConversations.Clear();
-        foreach (var conv in Conversations)
-        {
-            if (string.IsNullOrEmpty(query)
-                || conv.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                FilteredConversations.Add(conv);
-            }
-        }
+        FilteredConversations.ReplaceAll(Conversations.Where(c =>
+            string.IsNullOrEmpty(query) || c.Title.Contains(query, StringComparison.OrdinalIgnoreCase)));
     }
 
     [RelayCommand]
@@ -135,13 +113,7 @@ public partial class ChatViewModel : ObservableObject
     {
         try
         {
-            var list = await _apiClient.ListConversationsAsync();
-            Conversations.Clear();
-            foreach (var conv in list)
-            {
-                Conversations.Add(conv);
-            }
-
+            Conversations.ReplaceAll(await _apiClient.ListConversationsAsync());
             if (CurrentConversation == null && Conversations.Count > 0)
             {
                 await SelectConversationAsync(Conversations[0]);
@@ -160,30 +132,30 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     public async Task SelectConversationAsync(Conversation? conversation)
     {
-        if (conversation == null) return;
-        StopWorkItemPolling();
+        if (conversation == null)
+        {
+            return;
+        }
+
+        _workItemPoller.Stop();
         try
         {
             var full = await _apiClient.GetConversationAsync(conversation.ConversationId);
             CurrentConversation = full;
-            Messages.Clear();
-            foreach (var m in full.Messages)
+            Messages.ReplaceAll(full.Messages);
+            WorkItems.ReplaceAll(full.WorkItems);
+
+            if (_streaming.TryGetActiveStream(conversation.ConversationId, out var activeStream))
             {
-                Messages.Add(m);
-            }
-            WorkItems.Clear();
-            foreach (var w in full.WorkItems)
-            {
-                WorkItems.Add(w);
-            }
-            if (_activeStreams.TryGetValue(conversation.ConversationId, out var activeStream))
-            {
-                if (!Messages.Any(m => m.Content == activeStream.UserTurn.Content && m.Role == "user" && m.CreatedAt >= activeStream.UserTurn.CreatedAt.AddSeconds(-2)))
+                if (!Messages.Any(m => m.Content == activeStream.UserTurn.Content
+                    && m.Role == "user"
+                    && m.CreatedAt >= activeStream.UserTurn.CreatedAt.AddSeconds(-2)))
                 {
                     Messages.Add(activeStream.UserTurn);
                 }
                 Messages.Add(activeStream.StreamingMsg);
             }
+
             SyncTurns();
             RefreshIsSending();
             StartWorkItemPollingIfNeeded();
@@ -197,15 +169,15 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     public async Task NewConversationAsync()
     {
-        StopWorkItemPolling();
+        _workItemPoller.Stop();
         try
         {
-            var newConv = await _apiClient.CreateConversationAsync();
-            Conversations.Insert(0, newConv);
-            CurrentConversation = newConv;
+            var created = await _apiClient.CreateConversationAsync();
+            Conversations.Insert(0, created);
+            CurrentConversation = created;
             Messages.Clear();
             WorkItems.Clear();
-            Turns.Clear();
+            SyncTurns();
             RefreshIsSending();
         }
         catch (Exception ex)
@@ -217,16 +189,26 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     public async Task DeleteConversationAsync(Conversation? conversation)
     {
-        if (conversation == null) return;
+        if (conversation == null)
+        {
+            return;
+        }
+
         try
         {
-            await _apiClient.DeleteConversationAsync(conversation.ConversationId);
+            var deleted = await _apiClient.DeleteConversationAsync(conversation.ConversationId);
+            if (!deleted)
+            {
+                return;
+            }
+
             Conversations.Remove(conversation);
             if (CurrentConversation?.ConversationId == conversation.ConversationId)
             {
-                if (Conversations.Count > 0)
+                CurrentConversation = Conversations.FirstOrDefault();
+                if (CurrentConversation != null)
                 {
-                    await SelectConversationAsync(Conversations[0]);
+                    await SelectConversationAsync(CurrentConversation);
                 }
                 else
                 {
@@ -252,11 +234,13 @@ public partial class ChatViewModel : ObservableObject
         {
             await NewConversationAsync();
         }
-
-        if (CurrentConversation == null) return;
+        if (CurrentConversation == null)
+        {
+            return;
+        }
 
         var targetConvId = CurrentConversation.ConversationId;
-        if (_activeStreams.ContainsKey(targetConvId))
+        if (_streaming.IsStreaming(targetConvId))
         {
             return;
         }
@@ -265,21 +249,17 @@ public partial class ChatViewModel : ObservableObject
         ComposerText = string.Empty;
         ErrorMessage = null;
 
-        var cts = new CancellationTokenSource();
-        var genToken = cts.Token;
-
-        // Optimistically add user turn
+        var modelOverride = string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride;
         var userTurn = new ConversationMessage(
             MessageId: $"temp_{Guid.NewGuid():N}",
             ConversationId: targetConvId,
             Role: "user",
             Content: text,
             Mode: SelectedMode,
-            Model: string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride,
+            Model: modelOverride,
             Routing: null,
             WorkItemIds: new(),
-            CreatedAt: DateTimeOffset.UtcNow
-        );
+            CreatedAt: DateTimeOffset.UtcNow);
 
         var streamingMsg = new ConversationMessage(
             MessageId: $"stream_{Guid.NewGuid():N}",
@@ -287,19 +267,12 @@ public partial class ChatViewModel : ObservableObject
             Role: "assistant",
             Content: "...",
             Mode: SelectedMode,
-            Model: string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride,
+            Model: modelOverride,
             Routing: null,
             WorkItemIds: new(),
-            CreatedAt: DateTimeOffset.UtcNow
-        );
+            CreatedAt: DateTimeOffset.UtcNow);
 
-        var streamState = new ActiveStreamState
-        {
-            Cts = cts,
-            UserTurn = userTurn,
-            StreamingMsg = streamingMsg,
-        };
-        _activeStreams[targetConvId] = streamState;
+        var streamState = _streaming.BeginStream(targetConvId, userTurn, streamingMsg);
         RefreshIsSending();
 
         Messages.Add(userTurn);
@@ -309,175 +282,161 @@ public partial class ChatViewModel : ObservableObject
 
         try
         {
-            var overrideModel = string.IsNullOrWhiteSpace(SelectedModelOverride) ? null : SelectedModelOverride;
-            var response = await _apiClient.StreamChatMessageAsync(
+            var response = await _streaming.ExecuteStreamAsync(
                 targetConvId,
                 text,
-                delta =>
-                {
-                    streamState.Accumulated += delta;
-                    var updatedStream = streamState.StreamingMsg with { Content = streamState.Accumulated };
-                    streamState.StreamingMsg = updatedStream;
-                    if (CurrentConversation?.ConversationId == targetConvId)
-                    {
-                        var idx = Messages.IndexOf(Messages.LastOrDefault(m => m.MessageId == updatedStream.MessageId) ?? updatedStream);
-                        if (idx < 0 && streamIndex >= 0 && streamIndex < Messages.Count && Messages[streamIndex].MessageId == updatedStream.MessageId)
-                        {
-                            idx = streamIndex;
-                        }
-                        if (idx >= 0)
-                        {
-                            Messages[idx] = updatedStream;
-                            SyncTurns();
-                        }
-                    }
-                },
                 SelectedMode,
-                overrideModel,
-                genToken
-            );
+                modelOverride,
+                streamState,
+                _ => ApplyStreamingDeltaToUi(targetConvId, streamState.StreamingMsg, streamIndex));
 
-            var isViewingTarget = CurrentConversation?.ConversationId == targetConvId;
-            if (isViewingTarget)
-            {
-                var idx = -1;
-                for (var i = Messages.Count - 1; i >= 0; i--)
-                {
-                    if (Messages[i].MessageId == streamState.StreamingMsg.MessageId)
-                    {
-                        idx = i;
-                        break;
-                    }
-                }
-                if (idx >= 0)
-                {
-                    Messages[idx] = response.Message;
-                }
-                else
-                {
-                    Messages.Add(response.Message);
-                }
-            }
-
-            if (response.WorkItem != null)
-            {
-                if (isViewingTarget)
-                {
-                    var replaced = false;
-                    for (var i = 0; i < WorkItems.Count; i++)
-                    {
-                        if (WorkItems[i].WorkItemId == response.WorkItem.WorkItemId)
-                        {
-                            WorkItems[i] = response.WorkItem;
-                            replaced = true;
-                            break;
-                        }
-                    }
-                    if (!replaced)
-                    {
-                        WorkItems.Add(response.WorkItem);
-                    }
-                    SyncTurns();
-                    StartWorkItemPollingIfNeeded();
-                    if (replaced && response.WorkItem.Status != WorkItemStatus.Draft
-                        && response.WorkItem.Status != WorkItemStatus.Cancelled)
-                    {
-                        WorkItemConfirmed?.Invoke(response.WorkItem);
-                    }
-                }
-            }
-            else if (isViewingTarget)
-            {
-                SyncTurns();
-            }
-
-            var targetConv = Conversations.FirstOrDefault(c => c.ConversationId == targetConvId);
-            if (targetConv != null)
-            {
-                var updatedTitle = !string.IsNullOrWhiteSpace(response.ConversationTitle)
-                    ? response.ConversationTitle
-                    : targetConv.Title;
-
-                var updatedConv = targetConv with
-                {
-                    Title = updatedTitle,
-                    UpdatedAt = response.Message.CreatedAt
-                };
-                if (CurrentConversation?.ConversationId == targetConvId)
-                {
-                    CurrentConversation = updatedConv;
-                }
-
-                var existingIdx = -1;
-                for (var i = 0; i < Conversations.Count; i++)
-                {
-                    if (Conversations[i].ConversationId == updatedConv.ConversationId)
-                    {
-                        existingIdx = i;
-                        break;
-                    }
-                }
-                if (existingIdx >= 0)
-                {
-                    Conversations.RemoveAt(existingIdx);
-                }
-                Conversations.Insert(0, updatedConv);
-            }
+            ApplyFinalResponseToUi(targetConvId, streamState, response);
             TurnCompleted?.Invoke();
         }
         catch (OperationCanceledException)
         {
-            if (CurrentConversation?.ConversationId == targetConvId
-                && string.IsNullOrEmpty(streamState.Accumulated))
-            {
-                var idx = Messages.ToList().FindIndex(m => m.MessageId == streamState.StreamingMsg.MessageId);
-                if (idx >= 0)
-                {
-                    Messages.RemoveAt(idx);
-                    SyncTurns();
-                }
-            }
+            RemoveUnansweredPlaceholder(targetConvId, streamState);
         }
         catch (Exception ex)
         {
-            if (CurrentConversation?.ConversationId == targetConvId
-                && string.IsNullOrEmpty(streamState.Accumulated))
-            {
-                var idx = Messages.ToList().FindIndex(m => m.MessageId == streamState.StreamingMsg.MessageId);
-                if (idx >= 0)
-                {
-                    Messages.RemoveAt(idx);
-                    SyncTurns();
-                }
-            }
+            RemoveUnansweredPlaceholder(targetConvId, streamState);
             ErrorMessage = $"Chat response failed: {ex.Message}";
         }
         finally
         {
-            _activeStreams.Remove(targetConvId);
-            cts.Dispose();
+            _streaming.EndStream(targetConvId, streamState);
             RefreshIsSending();
         }
     }
 
-    [RelayCommand]
-    public async Task CancelGenerationAsync()
+    private void ApplyStreamingDeltaToUi(string targetConvId, ConversationMessage updatedStream, int streamIndex)
     {
-        var targetConvId = CurrentConversation?.ConversationId;
-        if (string.IsNullOrEmpty(targetConvId) || !_activeStreams.TryGetValue(targetConvId, out var state))
+        if (CurrentConversation?.ConversationId != targetConvId)
         {
             return;
         }
-        try
+
+        var idx = FindMessageIndex(updatedStream.MessageId);
+        if (idx < 0 && streamIndex >= 0 && streamIndex < Messages.Count && Messages[streamIndex].MessageId == updatedStream.MessageId)
         {
-            await _apiClient.CancelChatGenerationAsync(targetConvId);
+            idx = streamIndex;
         }
-        catch
+        if (idx >= 0)
         {
-            // Ignore network errors when cancelling; local CTS still cancels stream read
+            Messages[idx] = updatedStream;
+            SyncTurns();
         }
-        state.Cts.Cancel();
     }
+
+    private void ApplyFinalResponseToUi(
+        string targetConvId,
+        ChatStreamingCoordinator.ActiveStreamState streamState,
+        ConversationMessageResponse response)
+    {
+        var isViewingTarget = CurrentConversation?.ConversationId == targetConvId;
+        if (isViewingTarget)
+        {
+            var idx = FindMessageIndex(streamState.StreamingMsg.MessageId);
+            if (idx >= 0)
+            {
+                Messages[idx] = response.Message;
+            }
+            else
+            {
+                Messages.Add(response.Message);
+            }
+
+            if (response.WorkItem != null)
+            {
+                var replaced = UpsertWorkItem(response.WorkItem);
+                SyncTurns();
+                StartWorkItemPollingIfNeeded();
+                if (replaced && response.WorkItem.Status is not (WorkItemStatus.Draft or WorkItemStatus.Cancelled))
+                {
+                    WorkItemConfirmed?.Invoke(response.WorkItem);
+                }
+            }
+            else
+            {
+                SyncTurns();
+            }
+        }
+
+        PromoteConversationInSidebar(targetConvId, response);
+    }
+
+    private bool UpsertWorkItem(ConversationWorkItem workItem)
+    {
+        for (var i = 0; i < WorkItems.Count; i++)
+        {
+            if (WorkItems[i].WorkItemId == workItem.WorkItemId)
+            {
+                WorkItems[i] = workItem;
+                return true;
+            }
+        }
+        WorkItems.Add(workItem);
+        return false;
+    }
+
+    private void PromoteConversationInSidebar(string targetConvId, ConversationMessageResponse response)
+    {
+        var targetConv = Conversations.FirstOrDefault(c => c.ConversationId == targetConvId);
+        if (targetConv == null)
+        {
+            return;
+        }
+
+        var updatedTitle = !string.IsNullOrWhiteSpace(response.ConversationTitle)
+            ? response.ConversationTitle
+            : targetConv.Title;
+        var updatedConv = targetConv with
+        {
+            Title = updatedTitle,
+            UpdatedAt = response.Message.CreatedAt
+        };
+        if (CurrentConversation?.ConversationId == targetConvId)
+        {
+            CurrentConversation = updatedConv;
+        }
+
+        var existingIdx = Conversations.IndexOf(targetConv);
+        if (existingIdx >= 0)
+        {
+            Conversations.RemoveAt(existingIdx);
+        }
+        Conversations.Insert(0, updatedConv);
+    }
+
+    private void RemoveUnansweredPlaceholder(string targetConvId, ChatStreamingCoordinator.ActiveStreamState streamState)
+    {
+        if (CurrentConversation?.ConversationId != targetConvId || !string.IsNullOrEmpty(streamState.Accumulated))
+        {
+            return;
+        }
+
+        var idx = FindMessageIndex(streamState.StreamingMsg.MessageId);
+        if (idx >= 0)
+        {
+            Messages.RemoveAt(idx);
+            SyncTurns();
+        }
+    }
+
+    private int FindMessageIndex(string messageId)
+    {
+        for (var i = Messages.Count - 1; i >= 0; i--)
+        {
+            if (Messages[i].MessageId == messageId)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    [RelayCommand]
+    public Task CancelGenerationAsync() => _streaming.CancelAsync(CurrentConversation?.ConversationId);
 
     [RelayCommand]
     public void NavigateToWorkItem(ConversationWorkItem? item)
@@ -502,21 +461,14 @@ public partial class ChatViewModel : ObservableObject
         {
             return;
         }
+
         try
         {
             var resp = await _apiClient.ConfirmWorkItemAsync(
                 CurrentConversation.ConversationId,
                 item.WorkItemId,
-                approved: approved
-            );
-            for (var i = 0; i < WorkItems.Count; i++)
-            {
-                if (WorkItems[i].WorkItemId == resp.WorkItem.WorkItemId)
-                {
-                    WorkItems[i] = resp.WorkItem;
-                    break;
-                }
-            }
+                approved: approved);
+            UpsertWorkItem(resp.WorkItem);
             if (resp.Message != null)
             {
                 Messages.Add(resp.Message);
@@ -534,99 +486,66 @@ public partial class ChatViewModel : ObservableObject
         }
     }
 
-    private void StopWorkItemPolling()
-    {
-        _workItemPollCts?.Cancel();
-        _workItemPollCts?.Dispose();
-        _workItemPollCts = null;
-    }
-
     private void StartWorkItemPollingIfNeeded()
     {
         var convId = CurrentConversation?.ConversationId;
         if (string.IsNullOrEmpty(convId) || !WorkItems.Any(w => w.ShowProgressBar))
         {
-            StopWorkItemPolling();
+            _workItemPoller.Stop();
             return;
         }
 
-        StopWorkItemPolling();
-        var cts = new CancellationTokenSource();
-        _workItemPollCts = cts;
-        _ = PollActiveWorkItemsAsync(convId, cts.Token);
+        _workItemPoller.Stop();
+        _workItemPoller.StartIfNotRunning(
+            ct => PollWorkItemsOnceAsync(convId, ct),
+            TimeSpan.FromMilliseconds(400));
     }
 
-    private async Task PollActiveWorkItemsAsync(string conversationId, CancellationToken ct)
+    private async Task<bool> PollWorkItemsOnceAsync(string conversationId, CancellationToken ct)
     {
+        if (CurrentConversation?.ConversationId != conversationId)
+        {
+            return false;
+        }
+
         try
         {
-            while (!ct.IsCancellationRequested)
+            var updated = await _apiClient.GetConversationAsync(conversationId, ct);
+            if (updated == null || CurrentConversation?.ConversationId != conversationId)
             {
-                await Task.Delay(400, ct);
-                if (CurrentConversation?.ConversationId != conversationId)
-                {
-                    break;
-                }
-
-                var updated = await _apiClient.GetConversationAsync(conversationId, ct);
-                if (updated == null || CurrentConversation?.ConversationId != conversationId)
-                {
-                    break;
-                }
-
-                if (WorkItems.Count == updated.WorkItems.Count)
-                {
-                    for (var i = 0; i < updated.WorkItems.Count; i++)
-                    {
-                        if (!Equals(WorkItems[i], updated.WorkItems[i]))
-                        {
-                            WorkItems[i] = updated.WorkItems[i];
-                        }
-                    }
-                }
-                else
-                {
-                    WorkItems.Clear();
-                    foreach (var wi in updated.WorkItems)
-                    {
-                        WorkItems.Add(wi);
-                    }
-                }
-
-                if (Messages.Count == updated.Messages.Count)
-                {
-                    for (var i = 0; i < updated.Messages.Count; i++)
-                    {
-                        if (!Equals(Messages[i], updated.Messages[i]))
-                        {
-                            Messages[i] = updated.Messages[i];
-                        }
-                    }
-                }
-                else
-                {
-                    Messages.Clear();
-                    foreach (var msg in updated.Messages)
-                    {
-                        Messages.Add(msg);
-                    }
-                }
-
-                SyncTurns();
-
-                if (!WorkItems.Any(w => w.ShowProgressBar))
-                {
-                    break;
-                }
+                return false;
             }
+
+            SyncCollection(WorkItems, updated.WorkItems);
+            SyncCollection(Messages, updated.Messages);
+            SyncTurns();
+
+            return WorkItems.Any(w => w.ShowProgressBar);
         }
         catch (OperationCanceledException)
         {
-            // Expected on view/conversation switch
+            return false;
         }
         catch
         {
-            // Ignore transient polling failures
+            return false;
+        }
+    }
+
+    private static void SyncCollection<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
+    {
+        if (target.Count != source.Count)
+        {
+            target.ReplaceAll(source);
+            return;
+        }
+
+        for (var i = 0; i < source.Count; i++)
+        {
+            if (!Equals(target[i], source[i]))
+            {
+                target[i] = source[i];
+            }
         }
     }
 
@@ -636,18 +555,21 @@ public partial class ChatViewModel : ObservableObject
             .GroupBy(w => w.WorkItemId)
             .ToDictionary(g => g.Key, g => g.Last());
 
+        ConversationWorkItem? ResolveWorkItem(ConversationMessage m)
+        {
+            if (m.WorkItemIds is { Count: > 0 } && workById.TryGetValue(m.WorkItemIds[^1], out var wi))
+            {
+                return wi;
+            }
+            return null;
+        }
+
         if (Turns.Count == Messages.Count)
         {
             for (var i = 0; i < Messages.Count; i++)
             {
                 var m = Messages[i];
-                ConversationWorkItem? linked = null;
-                if (m.WorkItemIds != null && m.WorkItemIds.Count > 0)
-                {
-                    var id = m.WorkItemIds[^1];
-                    workById.TryGetValue(id, out linked);
-                }
-
+                var linked = ResolveWorkItem(m);
                 if (string.Equals(Turns[i].Role, m.Role, StringComparison.OrdinalIgnoreCase)
                     && (Turns[i].Message.MessageId == m.MessageId
                         || Turns[i].Message.MessageId.StartsWith("stream_", StringComparison.Ordinal)))
@@ -665,13 +587,14 @@ public partial class ChatViewModel : ObservableObject
         Turns.Clear();
         foreach (var m in Messages)
         {
-            ConversationWorkItem? linked = null;
-            if (m.WorkItemIds != null && m.WorkItemIds.Count > 0)
-            {
-                var id = m.WorkItemIds[^1];
-                workById.TryGetValue(id, out linked);
-            }
-            Turns.Add(new ChatTurnItem(m, linked));
+            Turns.Add(new ChatTurnItem(m, ResolveWorkItem(m)));
         }
+    }
+
+    public void Dispose()
+    {
+        _workItemPoller.Dispose();
+        _streaming.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

@@ -1,21 +1,15 @@
 """SQLite connection manager, schema setup, FTS5 virtual tables, and migrations."""
 
-import contextlib
-import logging
-import sqlite3
-import time
-from pathlib import Path
-from typing import Generator, Optional
+from __future__ import annotations
 
-logger = logging.getLogger("nexora.memory.database")
+from pathlib import Path
+from typing import Optional
+
+from backend.app.core.sqlite import BaseSqliteDatabase
 
 CURRENT_SCHEMA_VERSION = 1
 
 INIT_SQL = """
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -76,64 +70,15 @@ CREATE INDEX IF NOT EXISTS idx_audit_memory_id ON memory_audit(memory_id);
 """
 
 
-class MemoryDatabase:
+class MemoryDatabase(BaseSqliteDatabase):
     """Manages SQLite database initialization, WAL mode, migrations, and transactional execution."""
 
     def __init__(self, db_path: Optional[Path] = None) -> None:
-        self.db_path = (db_path or Path("data/memory/nexora_memory.db")).resolve()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.initialize_schema()
-
-    def get_connection(self) -> sqlite3.Connection:
-        """Create and configure a new SQLite connection."""
-        conn = sqlite3.connect(
-            str(self.db_path),
-            check_same_thread=False,
+        super().__init__(
+            db_path=(db_path or Path("data/memory/nexora_memory.db")),
+            init_sql=INIT_SQL,
+            schema_version=CURRENT_SCHEMA_VERSION,
+            migration_table="schema_migrations",
             timeout=10.0,
+            log_name="nexora.memory.database",
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
-
-    @contextlib.contextmanager
-    def transaction(self) -> Generator[sqlite3.Connection, None, None]:
-        """Provide a transactional database connection that automatically commits or rolls back."""
-        conn = self.get_connection()
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-    def initialize_schema(self) -> None:
-        """Execute initial schema scripts and record migration state."""
-        conn = self.get_connection()
-        try:
-            conn.executescript(INIT_SQL)
-            cursor = conn.execute("SELECT version FROM schema_migrations WHERE version = ?", (CURRENT_SCHEMA_VERSION,))
-            if not cursor.fetchone():
-                now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                conn.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (CURRENT_SCHEMA_VERSION, now_iso),
-                )
-                conn.commit()
-            logger.info("Memory database initialized at %s (schema v%d)", self.db_path, CURRENT_SCHEMA_VERSION)
-        finally:
-            conn.close()
-
-    def check_integrity(self) -> bool:
-        """Run PRAGMA integrity_check to verify database health."""
-        conn = self.get_connection()
-        try:
-            cursor = conn.execute("PRAGMA integrity_check;")
-            row = cursor.fetchone()
-            return bool(row and row[0] == "ok")
-        finally:
-            conn.close()

@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-import json
 import logging
 from pathlib import Path
 from typing import Any
 
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ModelNotFoundException, ModelNotInstalledException
+from backend.app.core.json_utils import read_json_file, write_json_atomic
 from backend.app.models.chat import ChatRequest, ChatResponse
 from backend.app.models.local_models import LocalModelStatusResponse, ModelItem
 from backend.app.services.airllm_service import AirLLMService
 from backend.app.services.local_model_service import LocalModelService
+from backend.app.services.model_provider import is_auto_model_alias
 
 logger = logging.getLogger("nexora.model_router")
 
@@ -45,39 +46,26 @@ class ModelRouterService:
 
     def _load_persisted_runtime(self) -> None:
         cfg_file = self.settings.get_local_model_settings_file()
-        if not cfg_file.exists():
+        data = read_json_file(cfg_file)
+        if not isinstance(data, dict):
             return
-        try:
-            data = json.loads(cfg_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                rt = str(data.get("active_runtime") or "").strip().lower()
-                if rt in ("gguf", "airllm"):
-                    self._active_runtime = rt
-                if data.get("active_model"):
-                    self._active_model = str(data["active_model"]).strip() or None
-                    if self._active_runtime == "airllm":
-                        self.airllm_service._active_model = self._active_model
-        except Exception as exc:
-            logger.warning("Could not load model router settings %s: %s", cfg_file, exc)
+        rt = str(data.get("active_runtime") or "").strip().lower()
+        if rt in ("gguf", "airllm"):
+            self._active_runtime = rt
+        if data.get("active_model"):
+            self._active_model = str(data["active_model"]).strip() or None
+            if self._active_runtime == "airllm":
+                self.airllm_service._active_model = self._active_model
 
     def _save_persisted_runtime(self) -> None:
         cfg_file = self.settings.get_local_model_settings_file()
         try:
-            cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            existing: dict[str, Any] = {}
-            if cfg_file.exists():
-                try:
-                    loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
-                    if isinstance(loaded, dict):
-                        existing = loaded
-                except Exception:
-                    pass
+            loaded = read_json_file(cfg_file)
+            existing = dict(loaded) if isinstance(loaded, dict) else {}
             existing["models_dir"] = str(self.local_service.models_dir)
             existing["active_model"] = self._active_model or ""
             existing["active_runtime"] = self._active_runtime
-            tmp = cfg_file.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(existing, indent=2), encoding="utf-8")
-            tmp.replace(cfg_file)
+            write_json_atomic(cfg_file, existing)
         except Exception as exc:
             logger.warning("Could not save model router settings %s: %s", cfg_file, exc)
 
@@ -118,7 +106,7 @@ class ModelRouterService:
         return ""
 
     async def _determine_runtime_for_model(self, model_name: str | None) -> str:
-        if not model_name or model_name.strip().lower() in ("auto", "*", "any", "default"):
+        if is_auto_model_alias(model_name):
             await self.resolve_active_model()
             return self._active_runtime
 
@@ -129,6 +117,9 @@ class ModelRouterService:
 
         if self.airllm_service.has_model(model_name):
             return "airllm"
+
+        if not gguf_names and not await self.airllm_service.list_models():
+            raise ModelNotInstalledException("No local GGUF or AirLLM models are installed.")
 
         raise ModelNotFoundException(model_name)
 

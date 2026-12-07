@@ -50,7 +50,7 @@ class ScheduleStore:
 
     def create_schedule(self, schedule: Schedule) -> Schedule:
         """Insert a new schedule into the database."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO schedules (
@@ -84,7 +84,7 @@ class ScheduleStore:
 
     def get_schedule(self, schedule_id: str) -> Optional[Schedule]:
         """Retrieve a schedule by its unique ID."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM schedules WHERE id = ?", (schedule_id,)
             ).fetchone()
@@ -101,13 +101,13 @@ class ScheduleStore:
             params = (status.value,)
         query += " ORDER BY created_at DESC"
 
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             rows = conn.execute(query, params).fetchall()
             return [self._row_to_schedule(row) for row in rows]
 
     def update_schedule(self, schedule: Schedule) -> Schedule:
         """Update an existing schedule record."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             conn.execute(
                 """
                 UPDATE schedules SET
@@ -151,14 +151,14 @@ class ScheduleStore:
 
     def delete_schedule(self, schedule_id: str) -> bool:
         """Delete a schedule and cascade delete all associated runs."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             cursor = conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
             return cursor.rowcount > 0
 
     def get_due_schedules(self, now_utc: datetime) -> List[Schedule]:
         """Retrieve all ACTIVE schedules where next_run_at <= now_utc."""
         iso_now = _to_iso(now_utc)
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM schedules
@@ -188,7 +188,7 @@ class ScheduleStore:
         run_id = str(uuid.uuid4())
         iso_now = _to_iso(clock_now)
 
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             cursor = conn.execute(
                 """
                 INSERT INTO schedule_runs (
@@ -231,7 +231,7 @@ class ScheduleStore:
         error_message: Optional[str] = None,
     ) -> Optional[ScheduleRun]:
         """Update an existing schedule run status and task metadata."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             conn.execute(
                 """
                 UPDATE schedule_runs SET
@@ -253,7 +253,7 @@ class ScheduleStore:
 
     def get_run(self, run_id: str) -> Optional[ScheduleRun]:
         """Get an individual run by its ID."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM schedule_runs WHERE run_id = ?", (run_id,)
             ).fetchone()
@@ -285,13 +285,13 @@ class ScheduleStore:
         query += " ORDER BY scheduled_for DESC LIMIT ?"
         params.append(limit)
 
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             rows = conn.execute(query, tuple(params)).fetchall()
             return [self._row_to_run(row) for row in rows]
 
     def get_in_flight_runs(self) -> List[ScheduleRun]:
         """Retrieve runs currently in DISPATCHED status."""
-        with self.db.get_connection() as conn:
+        with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM schedule_runs WHERE status = 'DISPATCHED' ORDER BY dispatched_at ASC"
             ).fetchall()

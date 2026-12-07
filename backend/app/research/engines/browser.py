@@ -3,14 +3,13 @@
 import asyncio
 import hashlib
 import logging
-import re
 import sys
 from pathlib import Path
 from typing import Optional
 
 from backend.app.research.engines.base import FetchEngine
-from backend.app.research.engines.http import DEFAULT_HEADERS, extract_clean_text_from_html
-from backend.app.research.models import CitationItem, FetchResult
+from backend.app.research.engines.http import DEFAULT_HEADERS, extract_clean_text_from_html, extract_top_citations
+from backend.app.research.models import FetchResult
 from backend.app.research.policy import DomainPolicy, SsrfSecurityError, validate_url_against_ssrf
 
 logger = logging.getLogger(__name__)
@@ -162,13 +161,7 @@ class PlaywrightBrowserEngine(FetchEngine):
                     screenshot_path = str(dest)
 
                 content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-
-                # Build citations
-                sentences = [s.strip() for s in re.split(r"[.!?]\s+", content) if len(s.strip()) > 30]
-                citations = [
-                    CitationItem(quote=s, source_url=validated_url, char_offset=content.find(s))
-                    for s in sentences[:3]
-                ]
+                citations = extract_top_citations(content, validated_url)
 
                 return FetchResult(
                     url=page.url or validated_url,

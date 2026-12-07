@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from pathlib import Path
 import platform
 import re
@@ -28,15 +27,11 @@ from backend.app.core.config import Settings
 from backend.app.core.exceptions import (
     CommandExecutionTimeoutException,
     CommandNotAllowedException,
-    PathTraversalException,
 )
+from backend.app.core.paths import resolve_workspace_path
+from backend.app.core.security_scrubber import scrub_secrets
 
 logger = logging.getLogger("nexora.services.terminal")
-
-SECRET_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|secret|token|password|auth|bearer)\s*[:=]\s*['\"]?([a-zA-Z0-9_\-\.\:\@\/\+=]{6,})['\"]?"),
-    re.compile(r"(?i)bearer\s+([a-zA-Z0-9_\-\.\:\@\/\+=]{10,})"),
-]
 
 
 class TerminalService:
@@ -87,20 +82,7 @@ class TerminalService:
 
     def redact_secrets(self, text: str) -> str:
         """Mask API keys, auth tokens, and sensitive credentials in command outputs."""
-        if not text:
-            return text
-
-        redacted = text
-        for pat in SECRET_PATTERNS:
-            # Replace secret values with [REDACTED]
-            def _replacer(m: re.Match) -> str:
-                full = m.group(0)
-                secret = m.group(1) if len(m.groups()) == 1 else m.group(2)
-                return full.replace(secret, "[REDACTED]")
-
-            redacted = pat.sub(_replacer, redacted)
-
-        return redacted
+        return scrub_secrets(text, replacement="[REDACTED]", include_kv=True)
 
     def _resolve_command_binary(self, command: str) -> tuple[str, list[str]]:
         """Validate against allowlist and resolve binary path and default prepended args."""
@@ -234,19 +216,11 @@ class TerminalService:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         """Execute a Python script on a local drive or within workspace."""
-        cleaned = script_path.strip()
-        candidate = Path(cleaned).expanduser()
-        if self.allow_unrestricted_paths and candidate.is_absolute():
-            target_path = candidate.resolve()
-        else:
-            target_path = (self.workspace_root / cleaned).resolve()
-            if not self.allow_unrestricted_paths:
-                try:
-                    target_path.relative_to(self.workspace_root)
-                except ValueError:
-                    raise PathTraversalException(
-                        f"Script path '{script_path}' escapes workspace jail: {self.workspace_root}"
-                    )
+        target_path = resolve_workspace_path(
+            self.workspace_root,
+            script_path,
+            allow_unrestricted=self.allow_unrestricted_paths,
+        )
 
         if not target_path.is_file():
             raise FileNotFoundError(f"Python script not found: '{script_path}'")

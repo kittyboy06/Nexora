@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text.Json;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,9 +23,10 @@ public record ExecutionTraceEntry(
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 }
 
-public partial class TaskDetailViewModel : ObservableObject
+public partial class TaskDetailViewModel : ViewModelBase
 {
-    private readonly INexoraApiClient _apiClient;
+    private readonly ITaskApi _taskApi;
+    private readonly IResearchApi? _researchApi;
     private readonly ITaskPoller _taskPoller;
 
     [ObservableProperty]
@@ -51,36 +55,22 @@ public partial class TaskDetailViewModel : ObservableObject
     private bool _isDecidingApproval;
 
     [ObservableProperty]
-    private string? _errorMessage;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasFleetNodes))]
-    private ObservableCollection<FleetNodeViewModel> _fleetNodes = new();
-
-    [ObservableProperty]
-    private FleetNodeViewModel? _selectedFleetNode;
-
-    [ObservableProperty]
-    private ObservableCollection<ArtifactModel> _artifacts = new();
-
-    public ObservableCollection<ResearchEvidenceDto> ResearchEvidence { get; } = new();
-    public ObservableCollection<QuarantineItemDto> QuarantinedDownloads { get; } = new();
-    public ObservableCollection<ExecutionTraceEntry> ExecutionTraceItems { get; } = new();
-
-    [ObservableProperty]
     private bool _hasResearchEvidence;
 
     [ObservableProperty]
     private bool _hasQuarantinedDownloads;
+
+    public ObservableCollection<ResearchEvidenceDto> ResearchEvidence { get; } = new();
+    public ObservableCollection<QuarantineItemDto> QuarantinedDownloads { get; } = new();
+    public ObservableCollection<ExecutionTraceEntry> ExecutionTraceItems { get; } = new();
 
     public bool HasCurrentTask => CurrentTask != null;
     public string CurrentTaskId => CurrentTask?.TaskId ?? string.Empty;
     public TaskStatus CurrentTaskStatus => CurrentTask?.Status ?? TaskStatus.SUBMITTED;
     public string CurrentTaskPrompt => CurrentTask?.Prompt ?? string.Empty;
     public RouteSelection? CurrentTaskRouting => CurrentTask?.Routing;
-    public System.Collections.Generic.IReadOnlyList<PlanStep> CurrentTaskSteps => (System.Collections.Generic.IReadOnlyList<PlanStep>?)CurrentTask?.Plan?.Steps ?? Array.Empty<PlanStep>();
+    public IReadOnlyList<PlanStep> CurrentTaskSteps => (IReadOnlyList<PlanStep>?)CurrentTask?.Plan?.Steps ?? Array.Empty<PlanStep>();
     public bool CanCancel => CurrentTask != null && !IsCancelling && CurrentTask.Status is not (TaskStatus.COMPLETED or TaskStatus.FAILED or TaskStatus.CANCELLED);
-    public bool HasFleetNodes => FleetNodes.Count > 0;
     public bool HasExecutionTrace => ExecutionTraceItems.Count > 0;
     public string? CurrentTaskError => CurrentTask?.ErrorMessage;
     public bool HasTaskError => !string.IsNullOrWhiteSpace(CurrentTaskError);
@@ -96,9 +86,15 @@ public partial class TaskDetailViewModel : ObservableObject
     public event Action<ActionApproval>? ApprovalRequested;
 
     public TaskDetailViewModel(INexoraApiClient apiClient, ITaskPoller taskPoller)
+        : this(apiClient, taskPoller, apiClient)
     {
-        _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+    }
+
+    public TaskDetailViewModel(ITaskApi taskApi, ITaskPoller taskPoller, IResearchApi? researchApi = null)
+    {
+        _taskApi = taskApi ?? throw new ArgumentNullException(nameof(taskApi));
         _taskPoller = taskPoller ?? throw new ArgumentNullException(nameof(taskPoller));
+        _researchApi = researchApi;
 
         _taskPoller.TaskUpdated += OnTaskUpdated;
         _taskPoller.ApprovalRequired += OnApprovalRequired;
@@ -115,34 +111,6 @@ public partial class TaskDetailViewModel : ObservableObject
 
     partial void OnCurrentTaskChanged(AgentTask? value)
     {
-        FleetNodes.Clear();
-        Artifacts.Clear();
-
-        if (value?.FleetPlan?.Nodes != null)
-        {
-            foreach (var kvp in value.FleetPlan.Nodes)
-            {
-                var n = kvp.Value;
-                FleetNodes.Add(new FleetNodeViewModel
-                {
-                    NodeId = n.NodeId,
-                    Role = n.Role,
-                    Objective = n.Objective,
-                    State = n.State,
-                    Error = n.Error,
-                    ResultArtifactId = n.ResultArtifactId,
-                });
-            }
-        }
-
-        if (value?.Artifacts != null)
-        {
-            foreach (var art in value.Artifacts)
-            {
-                Artifacts.Add(art);
-            }
-        }
-
         ExecutionTraceItems.Clear();
         if (value?.ExecutionTrace != null)
         {
@@ -168,69 +136,59 @@ public partial class TaskDetailViewModel : ObservableObject
             return string.Empty;
         }
 
-        string raw;
-        if (output is System.Text.Json.JsonElement elem)
-        {
-            raw = FormatJsonElementAsText(elem);
-        }
-        else
-        {
-            raw = output.ToString() ?? string.Empty;
-        }
-
-        raw = raw.Trim();
+        var raw = (output is JsonElement elem ? FormatJsonElementAsText(elem) : output.ToString() ?? string.Empty).Trim();
         const int maxLength = 2500;
         return raw.Length <= maxLength ? raw : $"{raw[..maxLength]}\n... (truncated)";
     }
 
-    private static string FormatJsonElementAsText(System.Text.Json.JsonElement elem)
+    private static string FormatJsonElementAsText(JsonElement elem) => elem.ValueKind switch
     {
-        switch (elem.ValueKind)
+        JsonValueKind.String => elem.GetString() ?? string.Empty,
+        JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => elem.ToString(),
+        JsonValueKind.Array => FormatJsonArray(elem),
+        JsonValueKind.Object => FormatJsonObject(elem),
+        _ => string.Empty
+    };
+
+    private static string FormatJsonArray(JsonElement elem)
+    {
+        var items = new List<string>();
+        foreach (var item in elem.EnumerateArray())
         {
-            case System.Text.Json.JsonValueKind.String:
-                return elem.GetString() ?? string.Empty;
-            case System.Text.Json.JsonValueKind.Number:
-            case System.Text.Json.JsonValueKind.True:
-            case System.Text.Json.JsonValueKind.False:
-                return elem.ToString();
-            case System.Text.Json.JsonValueKind.Array:
+            var line = FormatJsonElementAsText(item).Trim();
+            if (!string.IsNullOrEmpty(line))
             {
-                var items = new System.Collections.Generic.List<string>();
-                foreach (var item in elem.EnumerateArray())
-                {
-                    var line = FormatJsonElementAsText(item).Trim();
-                    if (!string.IsNullOrEmpty(line))
-                    {
-                        items.Add($"- {line}");
-                    }
-                    if (items.Count >= 30) break;
-                }
-                return string.Join(Environment.NewLine, items);
+                items.Add($"- {line}");
             }
-            case System.Text.Json.JsonValueKind.Object:
-            {
-                var lines = new System.Collections.Generic.List<string>();
-                foreach (var prop in elem.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind is System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined)
-                        continue;
-                    var val = FormatJsonElementAsText(prop.Value).Trim();
-                    if (string.IsNullOrEmpty(val))
-                        continue;
-                    var key = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(prop.Name.Replace('_', ' '));
-                    lines.Add(val.Contains('\n') ? $"{key}:\n{val}" : $"{key}: {val}");
-                }
-                return string.Join(Environment.NewLine, lines);
-            }
-            default:
-                return string.Empty;
+            if (items.Count >= 30) break;
         }
+        return string.Join(Environment.NewLine, items);
+    }
+
+    private static string FormatJsonObject(JsonElement elem)
+    {
+        var lines = new List<string>();
+        foreach (var prop in elem.EnumerateObject())
+        {
+            if (prop.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            {
+                continue;
+            }
+            var val = FormatJsonElementAsText(prop.Value).Trim();
+            if (string.IsNullOrEmpty(val))
+            {
+                continue;
+            }
+            var key = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(prop.Name.Replace('_', ' '));
+            lines.Add(val.Contains('\n') ? $"{key}:\n{val}" : $"{key}: {val}");
+        }
+        return string.Join(Environment.NewLine, lines);
     }
 
     [RelayCommand]
     public async Task RefreshResearchAsync()
     {
-        if (CurrentTask == null)
+        if (CurrentTask == null || _researchApi == null)
         {
             ResearchEvidence.Clear();
             QuarantinedDownloads.Clear();
@@ -241,20 +199,12 @@ public partial class TaskDetailViewModel : ObservableObject
 
         try
         {
-            var evidenceList = await _apiClient.ListTaskEvidenceAsync(CurrentTask.TaskId);
-            ResearchEvidence.Clear();
-            foreach (var ev in evidenceList)
-            {
-                ResearchEvidence.Add(ev);
-            }
+            var evidenceList = await _researchApi.ListTaskEvidenceAsync(CurrentTask.TaskId);
+            ResearchEvidence.ReplaceAll(evidenceList);
             HasResearchEvidence = ResearchEvidence.Count > 0;
 
-            var downloads = await _apiClient.ListQuarantinedDownloadsAsync(CurrentTask.TaskId);
-            QuarantinedDownloads.Clear();
-            foreach (var dl in downloads)
-            {
-                QuarantinedDownloads.Add(dl);
-            }
+            var downloads = await _researchApi.ListQuarantinedDownloadsAsync(CurrentTask.TaskId);
+            QuarantinedDownloads.ReplaceAll(downloads);
             HasQuarantinedDownloads = QuarantinedDownloads.Count > 0;
         }
         catch
@@ -263,10 +213,7 @@ public partial class TaskDetailViewModel : ObservableObject
         }
     }
 
-    private void OnTaskUpdated(AgentTask updatedTask)
-    {
-        CurrentTask = updatedTask;
-    }
+    private void OnTaskUpdated(AgentTask updatedTask) => CurrentTask = updatedTask;
 
     private void OnApprovalRequired(AgentTask task)
     {
@@ -277,16 +224,10 @@ public partial class TaskDetailViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ApprovePendingAsync()
-    {
-        await DecidePendingAsync(approved: true);
-    }
+    private Task ApprovePendingAsync() => DecidePendingAsync(approved: true);
 
     [RelayCommand]
-    private async Task RejectPendingAsync()
-    {
-        await DecidePendingAsync(approved: false);
-    }
+    private Task RejectPendingAsync() => DecidePendingAsync(approved: false);
 
     private async Task DecidePendingAsync(bool approved)
     {
@@ -299,11 +240,10 @@ public partial class TaskDetailViewModel : ObservableObject
         ErrorMessage = null;
         try
         {
-            var updated = await _apiClient.DecideApprovalAsync(
+            var updated = await _taskApi.DecideApprovalAsync(
                 CurrentTask.TaskId,
                 CurrentTask.PendingApproval.ApprovalId,
-                approved
-            );
+                approved);
             LoadTask(updated);
         }
         catch (Exception ex)
@@ -326,10 +266,9 @@ public partial class TaskDetailViewModel : ObservableObject
 
         IsCancelling = true;
         ErrorMessage = null;
-
         try
         {
-            var cancelled = await _apiClient.CancelTaskAsync(CurrentTask.TaskId);
+            var cancelled = await _taskApi.CancelTaskAsync(CurrentTask.TaskId);
             CurrentTask = cancelled;
             _taskPoller.StopPolling();
         }

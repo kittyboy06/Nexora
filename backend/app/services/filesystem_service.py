@@ -9,8 +9,8 @@ from typing import Any
 from backend.app.core.exceptions import (
     FileAlreadyExistsException,
     FileTooLargeException,
-    PathTraversalException,
 )
+from backend.app.core.paths import resolve_workspace_path
 
 logger = logging.getLogger("nexora.filesystem")
 
@@ -44,47 +44,13 @@ class FilesystemService:
         return str(target)
 
     def resolve_path(self, user_path: str, must_exist: bool = False) -> Path:
-        """
-        Resolve and canonicalize a path.
-        When allow_unrestricted_paths is True, absolute drive paths (e.g. D:\\, C:\\Users) resolve directly.
-        Otherwise confines paths strictly inside workspace_root.
-        """
-        if self.allow_unrestricted_paths:
-            cleaned = (user_path or ".").strip() or "."
-            if len(cleaned) == 2 and cleaned[1] == ":" and cleaned[0].isalpha():
-                cleaned = f"{cleaned}\\"
-            if os.name == "nt" and cleaned.startswith("/") and not cleaned.startswith("//"):
-                # On Windows, a bare leading slash without a drive (e.g. "/inv_raw.txt")
-                # from an LLM usually denotes a workspace-relative path unless it exists at drive root.
-                drive_target = Path(cleaned).resolve()
-                ws_candidate = (self.workspace_root / (cleaned.lstrip("/") or ".")).resolve()
-                target = drive_target if drive_target.exists() else ws_candidate
-            else:
-                candidate = Path(cleaned).expanduser()
-                target = candidate.resolve() if candidate.is_absolute() else (self.workspace_root / candidate).resolve()
-            if must_exist and not target.exists():
-                raise FileNotFoundError(f"File or directory '{user_path}' does not exist.")
-            return target
-
-        # Strip Windows drive letters or leading slashes to prevent root-relative jumping
-        clean_path = user_path.lstrip("\\/ ")
-        if ":" in clean_path:
-            # Handle drive letter attempts like 'C:\evil'
-            clean_path = clean_path.split(":", 1)[1].lstrip("\\/ ")
-
-        target = (self.workspace_root / clean_path).resolve()
-
-        if not target.is_relative_to(self.workspace_root):
-            logger.warning("Path traversal attempt blocked: '%s' -> '%s'", user_path, target)
-            raise PathTraversalException(
-                message=f"Access denied: path '{user_path}' escapes workspace sandbox.",
-                details={"requested_path": user_path, "resolved_path": str(target)},
-            )
-
-        if must_exist and not target.exists():
-            raise FileNotFoundError(f"File or directory '{user_path}' does not exist.")
-
-        return target
+        """Resolve and canonicalize a path using shared workspace boundary guards."""
+        return resolve_workspace_path(
+            self.workspace_root,
+            user_path,
+            allow_unrestricted=self.allow_unrestricted_paths,
+            must_exist=must_exist,
+        )
 
     def list_dir(self, path: str = ".") -> dict[str, Any]:
         """List files and directories at the target path."""
@@ -206,20 +172,16 @@ class FilesystemService:
         end_target = start_line + num_lines - 1
 
         collected: list[str] = []
-        total_lines = 0
         has_more = False
         with target.open("r", encoding="utf-8", errors="replace") as fh:
             for line_no, line in enumerate(fh, 1):
-                total_lines = line_no
                 if line_no < start_line:
                     continue
                 if line_no <= end_target:
                     collected.append(line.rstrip("\r\n"))
                 else:
                     has_more = True
-                    # Count remaining lines cheaply if small, or stop once we know there are more
-                    if line_no > end_target + 50_000:
-                        break
+                    break
 
         rag_doc_id = None
         if index_in_rag and self.rag_service is not None:
@@ -270,19 +232,30 @@ class FilesystemService:
         if not target_path.is_file():
             raise IsADirectoryError(f"Target '{path}' is not a file.")
 
+        size = target_path.stat().st_size
+        if size > self.max_file_size_bytes:
+            raise FileTooLargeException(
+                message=f"File size ({size} bytes) exceeds maximum limit ({self.max_file_size_bytes} bytes)."
+            )
+
         original = target_path.read_text(encoding="utf-8")
         if target_text not in original:
             raise ValueError(f"Target text not found in '{path}'.")
 
         occurrences = original.count(target_text)
         updated = original.replace(target_text, replacement_text)
+        updated_bytes = updated.encode("utf-8")
+        if len(updated_bytes) > self.max_file_size_bytes:
+            raise FileTooLargeException(
+                message=f"Edited content size ({len(updated_bytes)} bytes) exceeds limit ({self.max_file_size_bytes} bytes)."
+            )
         target_path.write_text(updated, encoding="utf-8")
         logger.info("Edited file: %s (%d occurrences replaced)", target_path, occurrences)
 
         return {
             "path": self.format_display_path(target_path),
             "replacements_count": occurrences,
-            "new_size_bytes": len(updated.encode("utf-8")),
+            "new_size_bytes": len(updated_bytes),
         }
 
     def rename_file(self, source: str, target_name: str) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -26,7 +27,8 @@ class CacheStatsTool(BaseTool):
         self.cache = cache_service
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
-        return self.cache.get_stats().model_dump(mode="json")
+        stats = await asyncio.to_thread(self.cache.get_stats)
+        return stats.model_dump(mode="json")
 
 
 class CacheClearArgs(BaseModel):
@@ -47,7 +49,7 @@ class CacheClearTool(BaseTool):
         self.cache = cache_service
 
     async def execute(self, namespace: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
-        cleared = self.cache.clear_namespace(namespace)
+        cleared = await asyncio.to_thread(self.cache.clear_namespace, namespace)
         return {"status": "ok", "namespace": namespace or "all", "cleared_entries": cleared}
 
 

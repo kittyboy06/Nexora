@@ -92,7 +92,9 @@ async def test_local_model_service_lazy_load_gpu_fallback_and_switch(tmp_path: P
             self.closed = True
 
     fake_mod = SimpleNamespace(Llama=FakeLlama)
-    with patch.dict(sys.modules, {"llama_cpp": fake_mod}):
+    with patch.dict(sys.modules, {"llama_cpp": fake_mod}), patch.object(
+        service, "_query_gpu_vram_mb", return_value=(8192.0, 8192.0)
+    ):
         resp1 = await service.generate_chat(
             ChatRequest(messages=[ChatMessage(role="user", content="Hello")])
         )

@@ -2,21 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
-import logging
 from pathlib import Path
-import sqlite3
-from typing import Generator, Optional
+from typing import Optional
 
-logger = logging.getLogger("nexora.rag.database")
+from backend.app.core.sqlite import BaseSqliteDatabase
 
 CURRENT_RAG_SCHEMA_VERSION = 1
 
 _INIT_SQL = """
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS rag_schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -87,60 +80,15 @@ END;
 """
 
 
-class RagDatabase:
+class RagDatabase(BaseSqliteDatabase):
     """Manages SQLite WAL + FTS5 + float32 vector BLOB persistence for RAG."""
 
     def __init__(self, db_path: Optional[Path] = None) -> None:
-        self.db_path = (db_path or Path("data/rag/nexora_rag.db")).resolve()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.initialize_schema()
-
-    def get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
-
-    @contextlib.contextmanager
-    def transaction(self) -> Generator[sqlite3.Connection, None, None]:
-        conn = self.get_connection()
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-    def initialize_schema(self) -> None:
-        conn = self.get_connection()
-        try:
-            conn.executescript(_INIT_SQL)
-            cur = conn.execute(
-                "SELECT version FROM rag_schema_migrations WHERE version = ?",
-                (CURRENT_RAG_SCHEMA_VERSION,),
-            )
-            if not cur.fetchone():
-                import time
-
-                now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                conn.execute(
-                    "INSERT INTO rag_schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (CURRENT_RAG_SCHEMA_VERSION, now_iso),
-                )
-                conn.commit()
-            logger.info("RAG database initialized at %s (schema v%d)", self.db_path, CURRENT_RAG_SCHEMA_VERSION)
-        finally:
-            conn.close()
-
-    def check_integrity(self) -> bool:
-        conn = self.get_connection()
-        try:
-            row = conn.execute("PRAGMA integrity_check;").fetchone()
-            return bool(row and row[0] == "ok")
-        finally:
-            conn.close()
+        super().__init__(
+            db_path=(db_path or Path("data/rag/nexora_rag.db")),
+            init_sql=_INIT_SQL,
+            schema_version=CURRENT_RAG_SCHEMA_VERSION,
+            migration_table="rag_schema_migrations",
+            timeout=15.0,
+            log_name="nexora.rag.database",
+        )

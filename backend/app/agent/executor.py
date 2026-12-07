@@ -45,6 +45,31 @@ class Executor:
         # Any unexpected or ambiguous error is treated as UNCERTAIN
         return RetryClassification.UNCERTAIN
 
+    async def _fail_step(
+        self,
+        task: AgentTask,
+        step: PlanStep,
+        error: str,
+        *,
+        duration_ms: float = 0.0,
+        classification: RetryClassification = RetryClassification.PERMANENT,
+        tool: Any | None = None,
+    ) -> tuple[StepResult, bool]:
+        tool_name = tool.name if tool is not None else step.tool_call.tool_name
+        res = StepResult(
+            step_id=step.step_id,
+            tool_name=tool_name,
+            status=StepStatus.FAILED,
+            error=error,
+            duration_ms=duration_ms,
+            retry_classification=classification,
+        )
+        step.status = StepStatus.FAILED
+        await self.state_manager.append_step_result(task.task_id, res)
+        if tool is not None:
+            self._record_ledger(task.task_id, tool, "FAILED", duration_ms, error=error)
+        return res, False
+
     async def execute_step(
         self,
         task: AgentTask,
@@ -58,32 +83,10 @@ class Executor:
         # 1. Resolve Tool & Enabled Policy
         tool = self.registry.get(step.tool_call.tool_name)
         if not tool:
-            res = StepResult(
-                step_id=step.step_id,
-                tool_name=step.tool_call.tool_name,
-                status=StepStatus.FAILED,
-                error=f"Tool '{step.tool_call.tool_name}' not registered",
-                duration_ms=0.0,
-                retry_classification=RetryClassification.PERMANENT,
-            )
-            step.status = StepStatus.FAILED
-            await self.state_manager.append_step_result(task.task_id, res)
-            return res, False
+            return await self._fail_step(task, step, f"Tool '{step.tool_call.tool_name}' not registered")
 
         if hasattr(self.registry, "is_enabled") and not self.registry.is_enabled(tool.name):
-            err_msg = f"Tool '{tool.name}' is disabled by operator policy."
-            res = StepResult(
-                step_id=step.step_id,
-                tool_name=tool.name,
-                status=StepStatus.FAILED,
-                error=err_msg,
-                duration_ms=0.0,
-                retry_classification=RetryClassification.PERMANENT,
-            )
-            step.status = StepStatus.FAILED
-            await self.state_manager.append_step_result(task.task_id, res)
-            self._record_ledger(task.task_id, tool, "FAILED", 0.0, error=err_msg)
-            return res, False
+            return await self._fail_step(task, step, f"Tool '{tool.name}' is disabled by operator policy.", tool=tool)
 
         # 2. Immediate Pre-Execution Permission Gate (with dynamic argument-aware risk evaluation)
         if not pre_authorized:
@@ -143,19 +146,14 @@ class Executor:
                     await asyncio.sleep(0.1)  # Brief backoff
                     continue
 
-                # For PERMANENT, UNCERTAIN, or exhausted TRANSIENT retries:
-                res = StepResult(
-                    step_id=step.step_id,
-                    tool_name=tool.name,
-                    status=StepStatus.FAILED,
-                    error=str(exc),
+                return await self._fail_step(
+                    task,
+                    step,
+                    str(exc),
                     duration_ms=duration_ms,
-                    retry_classification=classification,
+                    classification=classification,
+                    tool=tool,
                 )
-                step.status = StepStatus.FAILED
-                await self.state_manager.append_step_result(task.task_id, res)
-                self._record_ledger(task.task_id, tool, "FAILED", duration_ms, error=str(exc))
-                return res, False
 
         return None, False
 

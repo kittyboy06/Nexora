@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from typing import Any, Optional
+
 import psutil
 from pydantic import BaseModel, Field
 
@@ -26,7 +27,6 @@ class SystemGpuVramTool(BaseTool):
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
         vm = psutil.virtual_memory()
-        gpus: list[dict[str, Any]] = []
 
         def _query_nvidia() -> list[dict[str, Any]]:
             found: list[dict[str, Any]] = []
@@ -83,20 +83,24 @@ class SystemProcessesTool(BaseTool):
         limit: int = 20,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        needle = (filter_name or "").strip().lower()
-        procs: list[dict[str, Any]] = []
-        for p in psutil.process_iter(["pid", "name", "memory_info"]):
-            try:
-                name = p.info.get("name") or ""
-                if needle and needle not in name.lower():
+        def _collect() -> list[dict[str, Any]]:
+            needle = (filter_name or "").strip().lower()
+            procs: list[dict[str, Any]] = []
+            for p in psutil.process_iter(["pid", "name", "memory_info"]):
+                try:
+                    name = p.info.get("name") or ""
+                    if needle and needle not in name.lower():
+                        continue
+                    mem_info = p.info.get("memory_info")
+                    mem_mb = round((mem_info.rss if mem_info else 0) / (1024 * 1024), 1)
+                    procs.append({"pid": p.info["pid"], "name": name, "memory_mb": mem_mb})
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
-                mem_mb = round((p.info["memory_info"].rss if p.info.get("memory_info") else 0) / (1024 * 1024), 1)
-                procs.append({"pid": p.info["pid"], "name": name, "memory_mb": mem_mb})
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
+            procs.sort(key=lambda x: x["memory_mb"], reverse=True)
+            return procs[:limit]
 
-        procs.sort(key=lambda x: x["memory_mb"], reverse=True)
-        return {"count": len(procs[:limit]), "processes": procs[:limit]}
+        top = await asyncio.to_thread(_collect)
+        return {"count": len(top), "processes": top}
 
 
 class SystemNetworkStatusTool(BaseTool):
@@ -107,23 +111,21 @@ class SystemNetworkStatusTool(BaseTool):
     args_schema = EmptyArgs
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
-        interfaces: list[str] = []
-        for name, stats in psutil.net_if_stats().items():
-            if stats.isup:
-                interfaces.append(name)
+        def _collect() -> dict[str, Any]:
+            interfaces = [name for name, stats in psutil.net_if_stats().items() if stats.isup]
+            listening_ports: set[int] = set()
+            try:
+                for conn in psutil.net_connections(kind="tcp"):
+                    if conn.status == "LISTEN" and conn.laddr:
+                        listening_ports.add(int(conn.laddr.port))
+            except Exception:
+                pass
+            return {
+                "active_interfaces": interfaces[:20],
+                "listening_tcp_ports": sorted(listening_ports)[:30],
+            }
 
-        listening_ports: set[int] = set()
-        try:
-            for conn in psutil.net_connections(kind="tcp"):
-                if conn.status == "LISTEN" and conn.laddr:
-                    listening_ports.add(int(conn.laddr.port))
-        except Exception:
-            pass
-
-        return {
-            "active_interfaces": interfaces[:20],
-            "listening_tcp_ports": sorted(listening_ports)[:30],
-        }
+        return await asyncio.to_thread(_collect)
 
 
 def register_system_tools(registry: ToolRegistry) -> list[str]:

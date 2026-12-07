@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import hashlib
 import inspect
-import json
 import logging
-import os
 from pathlib import Path
-import queue
 import re
 import shutil
 import threading
@@ -19,212 +14,31 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
-# Enable high-performance multi-connection Xet transfers before huggingface_hub initializes XetSession.
-os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
-
 from huggingface_hub import HfApi, get_hf_file_metadata, hf_hub_download, hf_hub_url
-import huggingface_hub.constants as hf_constants
-import httpx
 
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import HuggingFaceDownloadException, PathTraversalException
+from backend.app.core.json_utils import write_json_atomic
 from backend.app.models.local_models import (
     HuggingFaceFileEntry,
     HuggingFaceRepoFilesResponse,
     ModelDownloadJob,
     ModelDownloadStatus,
 )
+from backend.app.services.hf_transport import (
+    PARALLEL_HTTP_THRESHOLD_BYTES,
+    DownloadCancelledError as _DownloadCancelledError,
+    ensure_high_performance_hf as _ensure_high_performance_hf,
+    make_progress_tqdm_class as _make_progress_tqdm_class,
+    sha256_file as _sha256_file,
+    try_parallel_http_download as _try_parallel_http_download,
+)
 from backend.app.services.model_scanner import SHARD_PATTERN, infer_quantization, is_valid_gguf_file
 
 logger = logging.getLogger("nexora.models.hf_downloader")
 
 REPO_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
-PARALLEL_HTTP_THRESHOLD_BYTES = 16 * 1024 * 1024  # 16 MB
-PARALLEL_HTTP_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per range chunk
-PARALLEL_HTTP_MAX_WORKERS = 12
-STREAM_WRITE_BUFFER_BYTES = 512 * 1024
-
-
-class _DownloadCancelledError(Exception):
-    """Raised internally when an active download job is cancelled."""
-
-
-def _ensure_high_performance_hf() -> None:
-    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
-    hf_constants.HF_XET_HIGH_PERFORMANCE = True
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _make_progress_tqdm_class(
-    on_progress: Callable[[int, int | None], None],
-    cancel_event: threading.Event,
-) -> type:
-    """Build a tqdm-compatible progress class tracking both disk and Xet network transfer bytes."""
-
-    class _JobProgressTqdm:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            initial = int(kwargs.get("initial") or 0)
-            total = kwargs.get("total")
-            self.n = initial
-            self._transfer_n = initial
-            self.total = int(total) if total is not None else None
-            self.disable = bool(kwargs.get("disable", False))
-            on_progress(max(self.n, self._transfer_n), self.total)
-
-        def update(self, n: int | float = 1) -> None:
-            if cancel_event.is_set():
-                raise _DownloadCancelledError("Cancelled by operator")
-            self.n = max(0, int(self.n + n))
-            on_progress(max(self.n, self._transfer_n), self.total)
-
-        def update_transfer(self, n: int | float = 1) -> None:
-            if cancel_event.is_set():
-                raise _DownloadCancelledError("Cancelled by operator")
-            self._transfer_n = max(0, int(self._transfer_n + n))
-            on_progress(max(self.n, self._transfer_n), self.total)
-
-        def set_postfix_str(self, s: str = "", refresh: bool = True) -> None:
-            pass
-
-        def set_transfer_postfix_str(self, s: str = "", refresh: bool = True) -> None:
-            pass
-
-        def refresh(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-        def close(self) -> None:
-            pass
-
-        def __enter__(self) -> "_JobProgressTqdm":
-            return self
-
-        def __exit__(self, *args: Any) -> None:
-            self.close()
-
-    return _JobProgressTqdm
-
-
-def _try_parallel_http_download(
-    url: str,
-    dest_path: Path,
-    headers: dict[str, str],
-    on_progress: Callable[[int, int | None], None],
-    cancel_event: threading.Event,
-    expected_size: int | None = None,
-    max_workers: int = PARALLEL_HTTP_MAX_WORKERS,
-    chunk_size: int = PARALLEL_HTTP_CHUNK_SIZE,
-) -> Path | None:
-    """Download a large file at maximum speed via concurrent HTTP Range requests.
-
-    Returns the completed ``dest_path``, or ``None`` if the upstream server does not
-    advertise ``Accept-Ranges: bytes`` with a known content length.
-    """
-    if cancel_event.is_set():
-        raise _DownloadCancelledError("Cancelled by operator")
-
-    limits = httpx.Limits(
-        max_connections=max(max_workers + 4, 16),
-        max_keepalive_connections=max(max_workers + 2, 12),
-    )
-    timeout = httpx.Timeout(connect=15.0, read=60.0, write=30.0, pool=30.0)
-
-    with httpx.Client(headers=headers, follow_redirects=True, timeout=timeout, limits=limits) as client:
-        head = client.head(url)
-        head.raise_for_status()
-        final_url = str(head.url)
-        accept_ranges = (head.headers.get("Accept-Ranges") or "").lower()
-        cl_header = head.headers.get("Content-Length")
-        total_size = int(cl_header) if cl_header and cl_header.isdigit() else expected_size
-
-        if "bytes" not in accept_ranges or not total_size or total_size < chunk_size:
-            return None
-
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = dest_path.with_name(f"{dest_path.name}.part")
-
-        # Pre-allocate the file cleanly so workers write disjoint byte offsets in parallel.
-        with tmp_path.open("wb") as prealloc:
-            prealloc.seek(total_size - 1)
-            prealloc.write(b"\0")
-
-        ranges: queue.Queue[tuple[int, int]] = queue.Queue()
-        for start in range(0, total_size, chunk_size):
-            end = min(start + chunk_size - 1, total_size - 1)
-            ranges.put((start, end))
-
-        downloaded_lock = threading.Lock()
-        bytes_written = 0
-
-        def _add_progress(delta: int) -> None:
-            nonlocal bytes_written
-            with downloaded_lock:
-                bytes_written += delta
-                snap = bytes_written
-            on_progress(snap, total_size)
-
-        def _worker() -> None:
-            with tmp_path.open("r+b") as fh:
-                while True:
-                    if cancel_event.is_set():
-                        raise _DownloadCancelledError("Cancelled by operator")
-                    try:
-                        start, end = ranges.get_nowait()
-                    except queue.Empty:
-                        return
-
-                    expected_slice = end - start + 1
-                    for attempt in range(4):
-                        if cancel_event.is_set():
-                            raise _DownloadCancelledError("Cancelled by operator")
-                        slice_offset = 0
-                        try:
-                            fh.seek(start)
-                            range_headers = {"Range": f"bytes={start}-{end}"}
-                            with client.stream("GET", final_url, headers=range_headers) as resp:
-                                if resp.status_code not in (200, 206):
-                                    resp.raise_for_status()
-                                for data in resp.iter_bytes(chunk_size=STREAM_WRITE_BUFFER_BYTES):
-                                    if cancel_event.is_set():
-                                        raise _DownloadCancelledError("Cancelled by operator")
-                                    if not data:
-                                        continue
-                                    # Guard against non-206 servers ignoring Range headers
-                                    if resp.status_code == 200 and expected_slice < total_size:
-                                        raise RuntimeError("Upstream ignored Range header on range worker")
-                                    fh.write(data)
-                                    chunk_len = len(data)
-                                    slice_offset += chunk_len
-                                    _add_progress(chunk_len)
-                            if slice_offset != expected_slice:
-                                raise IOError(f"Short range read: {slice_offset}/{expected_slice}")
-                            break
-                        except _DownloadCancelledError:
-                            raise
-                        except Exception:
-                            if slice_offset > 0:
-                                _add_progress(-slice_offset)
-                            if attempt >= 3:
-                                raise
-                            time.sleep(0.4 * (attempt + 1))
-
-        worker_count = min(max_workers, max(1, (total_size + chunk_size - 1) // chunk_size))
-        try:
-            with ThreadPoolExecutor(max_workers=worker_count) as pool:
-                futures = [pool.submit(_worker) for _ in range(worker_count)]
-                for fut in futures:
-                    fut.result()
-            tmp_path.replace(dest_path)
-            return dest_path
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+MAX_FINISHED_JOBS = 50
 
 
 class HuggingFaceDownloader:
@@ -274,7 +88,11 @@ class HuggingFaceDownloader:
             )
         return cleaned
 
-    def _fetch_repo_files_sync(self, repo_id: str, revision: str) -> HuggingFaceRepoFilesResponse:
+    def _fetch_repo_listing_and_hashes_sync(
+        self,
+        repo_id: str,
+        revision: str,
+    ) -> tuple[HuggingFaceRepoFilesResponse, dict[str, str]]:
         token = self._get_hf_token()
         api = HfApi(token=token)
         try:
@@ -287,20 +105,22 @@ class HuggingFaceDownloader:
 
         siblings = getattr(info, "siblings", None) or []
         gguf_entries: list[dict[str, Any]] = []
+        expected_hashes: dict[str, str] = {}
         for s in siblings:
             rfilename = getattr(s, "rfilename", "") or ""
+            lfs = getattr(s, "lfs", None)
+            sha256 = getattr(lfs, "sha256", None) if lfs is not None else None
+            if rfilename and sha256:
+                expected_hashes[rfilename] = sha256
             if not rfilename.lower().endswith(".gguf"):
                 continue
-            lfs = getattr(s, "lfs", None)
             size = getattr(lfs, "size", None) if lfs is not None else getattr(s, "size", None)
-            sha256 = getattr(lfs, "sha256", None) if lfs is not None else None
             gguf_entries.append({
                 "filename": rfilename,
                 "size": int(size) if size is not None else None,
                 "sha256": sha256,
             })
 
-        # Group split-shard GGUF files under shard 1
         shard_groups: dict[tuple[str, str], list[tuple[int, dict[str, Any]]]] = {}
         results: list[HuggingFaceFileEntry] = []
 
@@ -338,7 +158,11 @@ class HuggingFaceDownloader:
             )
 
         results.sort(key=lambda f: f.filename.casefold())
-        return HuggingFaceRepoFilesResponse(repo_id=repo_id, revision=revision, files=results)
+        return HuggingFaceRepoFilesResponse(repo_id=repo_id, revision=revision, files=results), expected_hashes
+
+    def _fetch_repo_files_sync(self, repo_id: str, revision: str) -> HuggingFaceRepoFilesResponse:
+        listing, _ = self._fetch_repo_listing_and_hashes_sync(repo_id, revision)
+        return listing
 
     async def list_repo_gguf_files(self, repo_id: str, revision: str = "main") -> HuggingFaceRepoFilesResponse:
         """List downloadable .gguf files (and shard groups) in a Hugging Face repo."""
@@ -353,13 +177,28 @@ class HuggingFaceDownloader:
     def get_job(self, job_id: str) -> ModelDownloadJob | None:
         return self._jobs.get(job_id)
 
+    def _prune_finished_jobs(self) -> None:
+        finished_statuses = (
+            ModelDownloadStatus.READY,
+            ModelDownloadStatus.FAILED,
+            ModelDownloadStatus.CANCELLED,
+        )
+        finished = [j for j in self._jobs.values() if j.status in finished_statuses]
+        if len(finished) <= MAX_FINISHED_JOBS:
+            return
+        finished.sort(key=lambda j: j.updated_at)
+        for job in finished[: len(finished) - MAX_FINISHED_JOBS]:
+            self._jobs.pop(job.job_id, None)
+
     async def start_download(self, repo_id: str, filename: str, revision: str = "main") -> ModelDownloadJob:
         """Start a background quarantine-staged download for a Hugging Face GGUF model."""
         valid_repo = self.validate_repo_id(repo_id)
         valid_file = self.validate_filename(filename)
         rev = revision.strip() or "main"
 
-        repo_listing = await self.list_repo_gguf_files(valid_repo, rev)
+        repo_listing, expected_hashes = await asyncio.to_thread(
+            self._fetch_repo_listing_and_hashes_sync, valid_repo, rev
+        )
         matched = next((f for f in repo_listing.files if f.filename == valid_file), None)
         if not matched:
             raise HuggingFaceDownloadException(
@@ -367,6 +206,7 @@ class HuggingFaceDownloader:
                 status_code=404,
             )
 
+        self._prune_finished_jobs()
         job_id = f"dl_{uuid4().hex[:10]}"
         job = ModelDownloadJob(
             job_id=job_id,
@@ -379,7 +219,9 @@ class HuggingFaceDownloader:
         self._jobs[job_id] = job
         cancel_event = threading.Event()
         self._cancel_events[job_id] = cancel_event
-        task = asyncio.create_task(self._run_download_job(job, matched, cancel_event))
+        task = asyncio.create_task(
+            self._run_download_job(job, matched, cancel_event, expected_hashes=expected_hashes)
+        )
         self._tasks[job_id] = task
         return job
 
@@ -426,15 +268,11 @@ class HuggingFaceDownloader:
             and getattr(download_fn, "__module__", "").startswith("huggingface_hub")
         )
 
-        # For large HTTP-only (non-Xet) artifacts, accelerate via multi-connection range requests.
         if is_real_hf:
             try:
                 file_url = hf_hub_url(repo_id=repo_id, filename=shard_name, revision=revision)
                 meta = get_hf_file_metadata(file_url, token=token)
-                if (
-                    meta.xet_file_data is None
-                    and (meta.size or 0) >= PARALLEL_HTTP_THRESHOLD_BYTES
-                ):
+                if meta.xet_file_data is None and (meta.size or 0) >= PARALLEL_HTTP_THRESHOLD_BYTES:
                     target_path = (stage_dir / shard_name).resolve()
                     if not target_path.is_relative_to(stage_dir):
                         raise PathTraversalException("Downloaded artifact escaped quarantine directory.")
@@ -461,30 +299,24 @@ class HuggingFaceDownloader:
                     exc,
                 )
 
+        kwargs: dict[str, Any] = {
+            "repo_id": repo_id,
+            "filename": shard_name,
+            "revision": revision,
+            "local_dir": str(stage_dir),
+            "token": token,
+        }
         if supports_tqdm:
-            progress_tqdm = _make_progress_tqdm_class(on_shard_bytes, cancel_event)
-            return download_fn(
-                repo_id=repo_id,
-                filename=shard_name,
-                revision=revision,
-                local_dir=str(stage_dir),
-                token=token,
-                tqdm_class=progress_tqdm,
-            )
-
-        return download_fn(
-            repo_id=repo_id,
-            filename=shard_name,
-            revision=revision,
-            local_dir=str(stage_dir),
-            token=token,
-        )
+            kwargs["tqdm_class"] = _make_progress_tqdm_class(on_shard_bytes, cancel_event)
+        return download_fn(**kwargs)
 
     async def _run_download_job(
         self,
         job: ModelDownloadJob,
         entry: HuggingFaceFileEntry,
         cancel_event: threading.Event,
+        *,
+        expected_hashes: dict[str, str] | None = None,
     ) -> None:
         stage_dir = (self.settings.get_quarantine_data_dir() / "models" / job.job_id).resolve()
         stage_dir.mkdir(parents=True, exist_ok=True)
@@ -509,12 +341,10 @@ class HuggingFaceDownloader:
                     last_sample_bytes = total_downloaded
                 job.bytes_downloaded = total_downloaded
                 if job.total_bytes and job.total_bytes > 0:
-                    pct = (total_downloaded / job.total_bytes) * 92.0
-                    job.progress_percent = min(92.0, round(pct, 1))
+                    job.progress_percent = min(92.0, round((total_downloaded / job.total_bytes) * 92.0, 1))
                 elif shard_total and shard_total > 0:
                     shard_frac = min(1.0, shard_bytes / shard_total)
-                    pct = ((shard_index - 1 + shard_frac) / len(shard_files)) * 92.0
-                    job.progress_percent = min(92.0, round(pct, 1))
+                    job.progress_percent = min(92.0, round(((shard_index - 1 + shard_frac) / len(shard_files)) * 92.0, 1))
                 job.speed_bps = round(ema_speed, 1)
                 job.updated_at = datetime.now(timezone.utc)
 
@@ -522,17 +352,10 @@ class HuggingFaceDownloader:
             job.status = ModelDownloadStatus.DOWNLOADING
             job.updated_at = datetime.now(timezone.utc)
 
-            # Query individual shard hashes for verification
-            api = HfApi(token=token)
-            repo_info = await asyncio.to_thread(
-                api.repo_info, repo_id=job.repo_id, revision=job.revision, files_metadata=True
-            )
-            expected_hashes: dict[str, str] = {}
-            for s in getattr(repo_info, "siblings", None) or []:
-                rfilename = getattr(s, "rfilename", "")
-                lfs = getattr(s, "lfs", None)
-                if rfilename and lfs is not None and getattr(lfs, "sha256", None):
-                    expected_hashes[rfilename] = lfs.sha256
+            if expected_hashes is None:
+                _, expected_hashes = await asyncio.to_thread(
+                    self._fetch_repo_listing_and_hashes_sync, job.repo_id, job.revision
+                )
 
             downloaded_paths: list[tuple[str, Path]] = []
             for idx, shard_name in enumerate(shard_files, start=1):
@@ -562,7 +385,6 @@ class HuggingFaceDownloader:
                         job.progress_percent = round((idx / len(shard_files)) * 92.0, 1)
                     job.updated_at = datetime.now(timezone.utc)
 
-            # Verify GGUF header & SHA-256 before leaving quarantine
             job.status = ModelDownloadStatus.VERIFYING
             job.speed_bps = 0.0
             job.progress_percent = max(job.progress_percent, 93.0)
@@ -583,11 +405,9 @@ class HuggingFaceDownloader:
                 job.progress_percent = min(97.0, round(93.0 + (idx / len(downloaded_paths)) * 4.0, 1))
                 job.updated_at = datetime.now(timezone.utc)
 
-            # Promote verified artifact(s) atomically into MODELS_DIR/<owner>--<repo>/
             models_root = self._models_dir_provider().resolve()
             models_root.mkdir(parents=True, exist_ok=True)
-            repo_slug = job.repo_id.replace("/", "--")
-            target_repo_dir = (models_root / repo_slug).resolve()
+            target_repo_dir = (models_root / job.repo_id.replace("/", "--")).resolve()
             if not target_repo_dir.is_relative_to(models_root):
                 raise PathTraversalException("Target repository directory escapes models root.")
             target_repo_dir.mkdir(parents=True, exist_ok=True)
@@ -613,7 +433,7 @@ class HuggingFaceDownloader:
                     "downloaded_at": datetime.now(timezone.utc).isoformat(),
                 }
                 meta_path = primary_target.with_name(f"{primary_target.name}.meta.json")
-                meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+                await asyncio.to_thread(write_json_atomic, meta_path, meta)
                 job.model_name = primary_target.relative_to(models_root).as_posix()
 
             job.progress_percent = 100.0

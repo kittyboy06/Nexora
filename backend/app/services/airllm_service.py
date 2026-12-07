@@ -7,7 +7,6 @@ from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timezone
 import gc
 import importlib.util
-import json
 import logging
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ import threading
 import time
 from typing import Any
 
+from backend.app.core.concurrency import async_thread_stream
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import (
     InferenceTimeoutException,
@@ -23,8 +23,10 @@ from backend.app.core.exceptions import (
     ModelNotFoundException,
     ModelNotInstalledException,
 )
+from backend.app.core.json_utils import read_json_file, write_json_atomic
 from backend.app.models.chat import ChatMessage, ChatRequest, ChatResponse
 from backend.app.models.local_models import ModelItem
+from backend.app.services.model_provider import is_auto_model_alias
 
 logger = logging.getLogger("nexora.airllm")
 
@@ -82,26 +84,17 @@ class AirLLMService:
         return env_tok or None
 
     def _load_registry(self) -> None:
-        if not self._registry_file.exists():
-            return
-        try:
-            data = json.loads(self._registry_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                models = data.get("models")
-                if isinstance(models, dict):
-                    self._entries = {
-                        str(k): dict(v) for k, v in models.items() if isinstance(v, dict)
-                    }
-        except Exception as exc:
-            logger.warning("Could not load AirLLM registry %s: %s", self._registry_file, exc)
+        data = read_json_file(self._registry_file)
+        if isinstance(data, dict):
+            models = data.get("models")
+            if isinstance(models, dict):
+                self._entries = {
+                    str(k): dict(v) for k, v in models.items() if isinstance(v, dict)
+                }
 
     def _save_registry(self) -> None:
         try:
-            self._registry_file.parent.mkdir(parents=True, exist_ok=True)
-            payload = {"models": self._entries}
-            tmp = self._registry_file.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            tmp.replace(self._registry_file)
+            write_json_atomic(self._registry_file, {"models": self._entries})
         except Exception as exc:
             logger.warning("Could not save AirLLM registry %s: %s", self._registry_file, exc)
 
@@ -156,7 +149,7 @@ class AirLLMService:
     @classmethod
     def model_matches(cls, target: str, available_models: list[str]) -> bool:
         """Match a target repo_id or leaf name against registered AirLLM models."""
-        if not target or target.strip().lower() in ("auto", "*", "any", "default"):
+        if is_auto_model_alias(target):
             return len(available_models) > 0
         norm = target.strip().casefold()
         for m in available_models:
@@ -207,7 +200,7 @@ class AirLLMService:
             "registered_at": datetime.now(timezone.utc).isoformat(),
         }
         self._save_registry()
-        warning = self._preflight_warning()
+        warning = await asyncio.to_thread(self._preflight_warning)
         return self._entry_to_item(clean_id, self._entries[clean_id], self._active_model), warning
 
     async def delete_model(self, model_name: str) -> bool:
@@ -282,45 +275,42 @@ class AirLLMService:
                 details={"repo_id": repo_id, "compression": compression},
             ) from exc
 
+    async def _load_repo_locked(self, repo_id: str) -> str:
+        """Load repo_id under self._load_lock, returning the active acceleration backend."""
+        if self._model is not None and self._loaded_model_id == repo_id:
+            return self._accel_backend
+        self._unload_locked()
+        model, tokenizer, backend = await asyncio.to_thread(
+            self._instantiate_airllm_sync, repo_id, self._entries[repo_id]
+        )
+        self._model = model
+        self._tokenizer = tokenizer
+        self._loaded_model_id = repo_id
+        self._accel_backend = backend
+        return backend
+
     async def activate_and_load(self, model_name: str) -> tuple[str, bool, str]:
         """Set the active AirLLM model and load its layer-wise runner."""
         repo_id = self._resolve_repo_id(model_name)
         if not repo_id:
             raise ModelNotFoundException(model_name)
-        self._active_model = repo_id
         async with self._load_lock:
-            if self._model is not None and self._loaded_model_id == repo_id:
-                return repo_id, True, self._accel_backend
-            self._unload_locked()
-            model, tokenizer, backend = await asyncio.to_thread(
-                self._instantiate_airllm_sync, repo_id, self._entries[repo_id]
-            )
-            self._model = model
-            self._tokenizer = tokenizer
-            self._loaded_model_id = repo_id
-            self._accel_backend = backend
+            backend = await self._load_repo_locked(repo_id)
+            self._active_model = repo_id
             return repo_id, True, backend
 
     async def _ensure_model_loaded(self, model_name: str | None) -> tuple[str, Any, Any, dict[str, Any]]:
         if not self._entries:
             raise ModelNotInstalledException("No AirLLM models are registered.")
         target = model_name
-        if not target or target.strip().lower() in ("auto", "*", "any", "default"):
+        if is_auto_model_alias(target):
             target = await self.resolve_active_model()
         repo_id = self._resolve_repo_id(target)
         if not repo_id:
             raise ModelNotFoundException(target)
 
         async with self._load_lock:
-            if self._model is None or self._loaded_model_id != repo_id:
-                self._unload_locked()
-                model, tokenizer, backend = await asyncio.to_thread(
-                    self._instantiate_airllm_sync, repo_id, self._entries[repo_id]
-                )
-                self._model = model
-                self._tokenizer = tokenizer
-                self._loaded_model_id = repo_id
-                self._accel_backend = backend
+            await self._load_repo_locked(repo_id)
             return repo_id, self._model, self._tokenizer, self._entries[repo_id]
 
     @staticmethod
@@ -436,58 +426,74 @@ class AirLLMService:
                 yield text[i : i + 24]
             return
 
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         streamer = streamer_cls(tokenizer, skip_prompt=True, skip_special_tokens=True)
+        stopped = threading.Event()
 
-        def _worker() -> None:
-            try:
-                self._run_generate_sync(model, tokenizer, meta, request, streamer=streamer)
-                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
-            except TypeError:
-                # Fallback if AirLLM wrapper rejects streamer kwarg
+        def _end_streamer() -> None:
+            stopped.set()
+            end_fn = getattr(streamer, "end", None)
+            if callable(end_fn):
                 try:
-                    text, _ = self._run_generate_sync(model, tokenizer, meta, request, streamer=None)
-                    loop.call_soon_threadsafe(queue.put_nowait, ("fallback", text))
-                    loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
-                except Exception as inner_exc:
-                    loop.call_soon_threadsafe(queue.put_nowait, ("error", inner_exc))
-            except Exception as exc:
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+                    end_fn()
+                except Exception:
+                    pass
 
-        def _pump_streamer() -> None:
+        def _worker(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue[tuple[str, Any]]) -> None:
+            gen_error: list[Exception] = []
+            fallback_text: list[str] = []
+
+            def _run_gen() -> None:
+                try:
+                    self._run_generate_sync(model, tokenizer, meta, request, streamer=streamer)
+                except TypeError:
+                    # Fallback if AirLLM wrapper rejects streamer kwarg
+                    try:
+                        text, _ = self._run_generate_sync(model, tokenizer, meta, request, streamer=None)
+                        fallback_text.append(text)
+                    except Exception as inner_exc:
+                        gen_error.append(inner_exc)
+                except Exception as exc:
+                    gen_error.append(exc)
+                finally:
+                    _end_streamer()
+
+            gen_thread = threading.Thread(target=_run_gen, daemon=True, name="nexora-airllm-gen")
+            gen_thread.start()
             try:
                 for token in streamer:
-                    if cancel_event is not None and cancel_event.is_set():
+                    if stopped.is_set() or (cancel_event is not None and cancel_event.is_set()):
                         break
                     if token:
                         loop.call_soon_threadsafe(queue.put_nowait, ("token", str(token)))
             except Exception:
                 pass
+            finally:
+                _end_streamer()
+                gen_thread.join(timeout=0.1 if (cancel_event is not None and cancel_event.is_set()) else None)
 
-        gen_thread = threading.Thread(target=_worker, daemon=True, name="nexora-airllm-gen")
-        pump_thread = threading.Thread(target=_pump_streamer, daemon=True, name="nexora-airllm-pump")
-        gen_thread.start()
-        pump_thread.start()
-
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                break
-            try:
-                kind, payload = await asyncio.wait_for(queue.get(), timeout=timeout)
-            except TimeoutError as exc:
-                raise InferenceTimeoutException(timeout) from exc
-            if kind == "token":
-                yield payload
-            elif kind == "fallback":
-                for i in range(0, len(payload), 24):
+            for text in fallback_text:
+                for i in range(0, len(text), 24):
                     if cancel_event is not None and cancel_event.is_set():
                         break
-                    yield payload[i : i + 24]
-            elif kind == "done":
-                break
-            elif kind == "error":
-                raise ModelLoadException(
-                    f"AirLLM streaming inference failed for '{repo_id}': {payload}",
+                    loop.call_soon_threadsafe(queue.put_nowait, ("token", text[i : i + 24]))
+
+            if gen_error:
+                err = gen_error[0]
+                wrapped = ModelLoadException(
+                    f"AirLLM streaming inference failed for '{repo_id}': {err}",
                     details={"repo_id": repo_id},
-                ) from payload
+                )
+                wrapped.__cause__ = err
+                loop.call_soon_threadsafe(queue.put_nowait, ("error", wrapped))
+            else:
+                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+        async for chunk in async_thread_stream(
+            _worker,
+            timeout=timeout,
+            timeout_exc_factory=lambda: InferenceTimeoutException(timeout),
+            thread_name="nexora-airllm-pump",
+            cancel_event=cancel_event,
+            on_cleanup=_end_streamer,
+        ):
+            yield chunk

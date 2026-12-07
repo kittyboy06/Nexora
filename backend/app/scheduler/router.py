@@ -1,10 +1,10 @@
 """REST API router exposing management endpoints for NEXORA Scheduler."""
 
-import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from backend.app.api.dependencies import require_app_state
 from backend.app.core.exceptions import TaskRunnerBusyException
 from backend.app.scheduler.models import (
     RunStatus,
@@ -16,20 +16,9 @@ from backend.app.scheduler.models import (
 )
 from backend.app.scheduler.service import SchedulerService
 
-logger = logging.getLogger("nexora.scheduler.router")
-
 router = APIRouter(prefix="/api/scheduler", tags=["Scheduler"])
 
-
-def get_scheduler_service(request: Request) -> SchedulerService:
-    """FastAPI dependency resolving the active SchedulerService."""
-    service = getattr(request.app.state, "scheduler_service", None)
-    if not service:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Scheduler service is not initialized.",
-        )
-    return service
+get_scheduler_service = require_app_state("scheduler_service", "Scheduler service is not initialized.")
 
 
 @router.get("/schedules", response_model=List[Schedule])

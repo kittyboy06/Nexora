@@ -94,9 +94,11 @@ async def register_airllm_model(
 async def delete_local_model(
     model: str = Query(..., min_length=1, description="Logical model name to delete"),
     service: ModelRouterService = Depends(get_model_router_service),
+    guard: InferenceGuard = Depends(get_inference_guard),
 ) -> dict[str, str]:
     """Unload (if loaded) and remove a local GGUF or AirLLM model."""
-    deleted = await service.delete_model(model)
+    async with guard.acquire():
+        deleted = await service.delete_model(model)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Model '{model}' not found.")
     return {"status": "deleted", "model": model}
@@ -106,9 +108,11 @@ async def delete_local_model(
 async def set_models_directory(
     payload: SetModelsDirectoryRequest,
     service: ModelRouterService = Depends(get_model_router_service),
+    guard: InferenceGuard = Depends(get_inference_guard),
 ) -> SetModelsDirectoryResponse:
     """Change the directory scanned for local GGUF models and rescan immediately."""
-    new_dir, models = await service.set_models_directory(payload.models_dir)
+    async with guard.acquire():
+        new_dir, models = await service.set_models_directory(payload.models_dir)
     return SetModelsDirectoryResponse(
         status="ok",
         models_dir=str(new_dir),

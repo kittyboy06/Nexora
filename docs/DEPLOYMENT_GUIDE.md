@@ -18,10 +18,9 @@
 | **Storage** | 20 GB free space on NVMe SSD | 50 GB+ free space on PCIe 4.0 NVMe SSD |
 
 ### 1.2. Software Prerequisites
-* **Python:** Version 3.14+ (64-bit). Ensure `python` and `pip` are on the system `PATH`.
+* **Python:** Version 3.13+ (64-bit). Ensure `python` and `pip` are on the system `PATH`.
 * **.NET 8 SDK:** Version 8.0.x (x64). Ensure `dotnet` is installed.
-* **Ollama for Windows:** Latest version running locally on `http://127.0.0.1:11434`.
-* **Primary LLM Model:** `qwen3.5:9b` (or `llama3.1:8b`). Pull via `ollama pull qwen3.5:9b`.
+* **Local GGUF Model:** At least one `.gguf` quantization placed in `data/models/` (or downloaded via Hugging Face inside the desktop app's **Models** workspace). No external Ollama daemon is required.
 
 ---
 
@@ -61,14 +60,12 @@ copy backend\.env.example .env
 python -m pip install -r backend/requirements.txt
 ```
 
-### 3.3. Pull Ollama Model
-```powershell
-ollama pull qwen3.5:9b
-```
+### 3.3. Provision Local GGUF Model
+Place one or more `.gguf` model files inside `data/models/`, or download a model directly from Hugging Face using the **Models** view or `POST /api/models/download`.
 
 ### 3.4. Build WinUI 3 Desktop Application
 ```powershell
-dotnet build desktop/Nexora.sln -c Debug -p:Platform=x64
+dotnet build desktop/Nexora.Desktop/Nexora.Desktop.csproj -c Debug -p:Platform=x64
 ```
 
 ---
@@ -92,14 +89,14 @@ In a separate terminal or shortcut:
 ```powershell
 dotnet run --project desktop/Nexora.Desktop/Nexora.Desktop.csproj
 ```
-The desktop host connects via loopback IPC to `http://127.0.0.1:8000` and displays the modern 7-pill control plane:
-1. **Agent Tasks** (Task Composer, Live Step Progress, Human Approvals)
-2. **Fleet Coordination** (Multi-agent DAG graphs and role status)
-3. **Skills & Plugins** (Installed catalog & GitHub discovery)
-4. **Universal MCP** (Server connections & encrypted vault)
-5. **Research Lab** (Web evidence citations & quarantine)
-6. **Desktop Vision** (UI automation, window focus & screen shield)
-7. **Scheduler & Automation** (Recurring schedules & cron triggers)
+The desktop host connects via loopback IPC to `http://127.0.0.1:8000` and presents the Chat-First navigation rail:
+1. **Chat** (`ChatView`: Persistent conversations, streaming responses, history drawer, and work-item cards)
+2. **Tasks** (`TasksView`: Task composer, live step progress, research evidence, and human approvals)
+3. **MCP** (`McpView`: Universal MCP stdio/HTTP/SSE server connections, onboarding wizard, and encrypted vault)
+4. **Skills** (`SkillsView`: Installed skill catalog, SKILL.md viewer, folder/paste import, and GitHub discovery)
+5. **Models** (`ModelsView`: Local GGUF inventory, `MODELS_DIR` configuration, Hugging Face downloader, and AirLLM registration)
+6. **Tools Marketplace** (`ToolsView`: Built-in & sandboxed generated tool catalog, permissions, and execution ledger)
+7. **Settings** (`SettingsView`: Theme selection, RAG document indexing & cache stats, diagnostics, and runtime logs)
 
 ---
 
@@ -131,5 +128,5 @@ This produces `diagnostics/nexora-diagnostics-TIMESTAMP.zip` containing system m
 
 ### 6.2. Common Issues
 * **Port 8000 Conflict:** If port 8000 is occupied by another application, set `PORT=8001` in `.env` and configure the desktop host endpoint.
-* **Ollama Model Missing:** If `doctor.ps1` warns of a missing model, run `ollama pull qwen3.5:9b` or update `OLLAMA_MODEL` in `.env`.
+* **Local GGUF Model Missing:** If `doctor.ps1` warns that `data/models/` contains no `.gguf` files, place a quantization in `data/models/` or download one from the **Models** view, or set `MODELS_DIR` / `ACTIVE_MODEL` in `.env`.
 * **SQLite File Lock on Windows:** Ensure no third-party database viewers have exclusive locks on `nexora_memory.db` or `nexora_scheduler.db`.

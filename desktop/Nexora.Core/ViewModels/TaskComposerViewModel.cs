@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -10,7 +11,8 @@ namespace Nexora.Desktop.ViewModels;
 
 public partial class TaskComposerViewModel : ObservableObject
 {
-    private readonly INexoraApiClient _apiClient;
+    private readonly ITaskApi _taskApi;
+    private readonly IHealthAndModelsApi _modelsApi;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSubmit))]
@@ -36,23 +38,23 @@ public partial class TaskComposerViewModel : ObservableObject
     public event Action<AgentTask>? TaskCreated;
 
     public TaskComposerViewModel(INexoraApiClient apiClient)
+        : this(apiClient, apiClient)
     {
-        _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+    }
+
+    public TaskComposerViewModel(ITaskApi taskApi, IHealthAndModelsApi modelsApi)
+    {
+        _taskApi = taskApi ?? throw new ArgumentNullException(nameof(taskApi));
+        _modelsApi = modelsApi ?? throw new ArgumentNullException(nameof(modelsApi));
     }
 
     public async Task LoadProfilesAsync()
     {
         try
         {
-            var response = await _apiClient.GetModelProfilesAsync();
-            AvailableProfiles.Clear();
-            foreach (var profile in response.Profiles)
-            {
-                if (profile.Enabled && profile.Installed && profile.Role != "router")
-                {
-                    AvailableProfiles.Add(profile);
-                }
-            }
+            var response = await _modelsApi.GetModelProfilesAsync();
+            AvailableProfiles.ReplaceAll(
+                response.Profiles.Where(p => p.Enabled && p.Installed && p.Role != "router"));
         }
         catch (Exception ex)
         {
@@ -70,10 +72,9 @@ public partial class TaskComposerViewModel : ObservableObject
 
         IsSubmitting = true;
         ErrorMessage = null;
-
         try
         {
-            var task = await _apiClient.CreateTaskAsync(Prompt.Trim(), profileId: null, executionMode: "auto");
+            var task = await _taskApi.CreateTaskAsync(Prompt.Trim(), profileId: null, executionMode: "auto");
             Prompt = string.Empty;
             TaskCreated?.Invoke(task);
         }

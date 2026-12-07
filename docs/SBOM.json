@@ -3,20 +3,20 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
   "serialNumber": "urn:uuid:b5e7d9b2-3c1a-4c28-98e6-7b83d1c10001",
-  "version": 1,
+  "version": 2,
   "metadata": {
-    "timestamp": "2026-11-07T12:00:00Z",
+    "timestamp": "2026-12-06T00:00:00Z",
     "tools": [
       {
         "vendor": "NEXORA Engineering",
         "name": "Nexora-SBOM-Generator",
-        "version": "1.0.0"
+        "version": "1.2.0"
       }
     ],
     "component": {
       "type": "application",
       "name": "NEXORA",
-      "version": "1.0.0",
+      "version": "1.2.0",
       "description": "Production Autonomous Intelligence Platform on Windows",
       "licenses": [
         {
@@ -34,6 +34,14 @@
       "version": "0.139.2",
       "purl": "pkg:pypi/fastapi@0.139.2",
       "licenses": [{"license": {"id": "MIT"}}],
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "name": "uvicorn",
+      "version": "0.51.0",
+      "purl": "pkg:pypi/uvicorn@0.51.0",
+      "licenses": [{"license": {"id": "BSD-3-Clause"}}],
       "scope": "required"
     },
     {
@@ -62,17 +70,25 @@
     },
     {
       "type": "library",
-      "name": "uvicorn",
-      "version": "0.51.0",
-      "purl": "pkg:pypi/uvicorn@0.51.0",
-      "licenses": [{"license": {"id": "BSD-3-Clause"}}],
+      "name": "huggingface-hub",
+      "version": "1.24.0",
+      "purl": "pkg:pypi/huggingface-hub@1.24.0",
+      "licenses": [{"license": {"id": "Apache-2.0"}}],
       "scope": "required"
     },
     {
       "type": "library",
-      "name": "aiosqlite",
-      "version": "0.22.1",
-      "purl": "pkg:pypi/aiosqlite@0.22.1",
+      "name": "llama-cpp-python",
+      "version": "0.3.38",
+      "purl": "pkg:pypi/llama-cpp-python@0.3.38",
+      "licenses": [{"license": {"id": "MIT"}}],
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "name": "PyYAML",
+      "version": "6.0.3",
+      "purl": "pkg:pypi/PyYAML@6.0.3",
       "licenses": [{"license": {"id": "MIT"}}],
       "scope": "required"
     },
@@ -86,25 +102,9 @@
     },
     {
       "type": "library",
-      "name": "pywin32",
-      "version": "312",
-      "purl": "pkg:pypi/pywin32@312",
-      "licenses": [{"license": {"id": "PSF-2.0"}}],
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "mcp",
-      "version": "1.28.1",
-      "purl": "pkg:pypi/mcp@1.28.1",
-      "licenses": [{"license": {"id": "MIT"}}],
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "croniter",
-      "version": "6.2.4",
-      "purl": "pkg:pypi/croniter@6.2.4",
+      "name": "beautifulsoup4",
+      "version": "4.15.0",
+      "purl": "pkg:pypi/beautifulsoup4@4.15.0",
       "licenses": [{"license": {"id": "MIT"}}],
       "scope": "required"
     },
@@ -126,6 +126,22 @@
     },
     {
       "type": "library",
+      "name": "numpy",
+      "version": "2.5.1",
+      "purl": "pkg:pypi/numpy@2.5.1",
+      "licenses": [{"license": {"id": "BSD-3-Clause"}}],
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "name": "pypdf",
+      "version": "6.14.2",
+      "purl": "pkg:pypi/pypdf@6.14.2",
+      "licenses": [{"license": {"id": "BSD-3-Clause"}}],
+      "scope": "required"
+    },
+    {
+      "type": "library",
       "name": "pytest",
       "version": "9.1.1",
       "purl": "pkg:pypi/pytest@9.1.1",
@@ -138,6 +154,14 @@
       "version": "1.4.0",
       "purl": "pkg:pypi/pytest-asyncio@1.4.0",
       "licenses": [{"license": {"id": "Apache-2.0"}}],
+      "scope": "optional"
+    },
+    {
+      "type": "library",
+      "name": "pyinstaller",
+      "version": "6.22.3",
+      "purl": "pkg:pypi/pyinstaller@6.22.3",
+      "licenses": [{"license": {"id": "GPL-2.0-or-later"}}],
       "scope": "optional"
     },
     {

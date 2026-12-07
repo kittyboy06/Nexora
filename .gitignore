@@ -29,6 +29,7 @@ data/workspace/*
 *.log
 backups/
 diagnostics/
+scratch/
 
 # IDE
 .vscode/
@@ -47,4 +48,5 @@ dist/
 publish/
 build/
 *.spec
+!nexora-server.spec
 desktop/Nexora.Desktop/Resources/*.exe

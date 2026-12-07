@@ -1,22 +1,25 @@
 from collections import deque
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
-from logging.handlers import RotatingFileHandler
+import threading
+
 from backend.app.core.config import Settings
 
 _RECENT_LOGS: deque[str] = deque(maxlen=500)
+_LOG_LOCK = threading.Lock()
 
 
 class _ColorConsoleFormatter(logging.Formatter):
     """Clean, readable console formatter with ANSI colors when attached to a TTY."""
 
     _COLORS = {
-        logging.DEBUG: "\033[36m",     # Cyan
-        logging.INFO: "\033[32m",      # Green
-        logging.WARNING: "\033[33m",   # Yellow
-        logging.ERROR: "\033[31m",     # Red
-        logging.CRITICAL: "\033[35m",  # Magenta
+        logging.DEBUG: "\033[36m",
+        logging.INFO: "\033[32m",
+        logging.WARNING: "\033[33m",
+        logging.ERROR: "\033[31m",
+        logging.CRITICAL: "\033[35m",
     }
     _RESET = "\033[0m"
     _DIM = "\033[90m"
@@ -43,16 +46,19 @@ class _RingBufferHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            _RECENT_LOGS.append(self.format(record))
+            formatted = self.format(record)
+            with _LOG_LOCK:
+                _RECENT_LOGS.append(formatted)
         except Exception:
             pass
 
 
 def get_recent_logs(limit: int = 200) -> list[str]:
-    """Return the most recent in-memory log lines."""
+    """Return the most recent in-memory log lines safely across concurrent loggers."""
     if limit <= 0:
         return []
-    items = list(_RECENT_LOGS)
+    with _LOG_LOCK:
+        items = list(_RECENT_LOGS)
     return items[-limit:]
 
 
@@ -70,7 +76,6 @@ def setup_logging(settings: Settings) -> logging.Logger:
 
     has_console = any(getattr(h, "_nexora_console", False) for h in root_logger.handlers)
     if not has_console:
-        # Remove default uvicorn/root StreamHandlers to prevent duplicate messy lines
         for existing in list(root_logger.handlers):
             if isinstance(existing, logging.StreamHandler) and not isinstance(existing, RotatingFileHandler):
                 root_logger.removeHandler(existing)
@@ -85,21 +90,19 @@ def setup_logging(settings: Settings) -> logging.Logger:
         console_handler._nexora_console = True  # type: ignore[attr-defined]
         root_logger.addHandler(console_handler)
 
-    has_ring = any(isinstance(h, _RingBufferHandler) for h in root_logger.handlers)
-    if not has_ring:
+    if not any(isinstance(h, _RingBufferHandler) for h in root_logger.handlers):
         ring_handler = _RingBufferHandler()
         ring_handler.setLevel(log_level)
         ring_handler.setFormatter(file_format)
         root_logger.addHandler(ring_handler)
 
-    has_file = any(isinstance(h, RotatingFileHandler) for h in root_logger.handlers)
-    if not has_file:
+    if not any(isinstance(h, RotatingFileHandler) for h in root_logger.handlers):
         log_file = settings.get_log_file_path()
         try:
             log_file.parent.mkdir(parents=True, exist_ok=True)
             file_handler = RotatingFileHandler(
                 filename=str(log_file),
-                maxBytes=10 * 1024 * 1024,  # 10 MB per Phase 14 specification
+                maxBytes=10 * 1024 * 1024,
                 backupCount=5,
                 encoding="utf-8",
             )
@@ -109,7 +112,6 @@ def setup_logging(settings: Settings) -> logging.Logger:
         except OSError as e:
             root_logger.warning("Could not initialize file log handler at %s: %s", log_file, e)
 
-    # Suppress noisy third-party startup/polling loggers (even if uvicorn attached its own handlers)
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.setLevel(logging.WARNING)
     access_logger.handlers.clear()
@@ -119,6 +121,4 @@ def setup_logging(settings: Settings) -> logging.Logger:
     logging.getLogger("watchfiles").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    logger = logging.getLogger("nexora")
-    logger.info("Structured logging initialized (level=%s)", settings.LOG_LEVEL)
-    return logger
+    return logging.getLogger("nexora")

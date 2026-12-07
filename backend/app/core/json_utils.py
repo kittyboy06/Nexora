@@ -1,22 +1,115 @@
-"""Robust JSON extraction utilities for diverse local LLM outputs."""
+"""Robust JSON, frontmatter, schema, and atomic file persistence utilities."""
 
 from __future__ import annotations
 
+import ast
 import json
+from pathlib import Path
 import re
 from typing import Any
+from uuid import uuid4
 
 
 def clean_llm_text(text: str) -> str:
     """Strip reasoning/thought tags (<think>...</think>) from model outputs."""
     if not text:
         return ""
-    # Strip <think>...</think> blocks (case-insensitive, multiline)
     cleaned = re.sub(r"(?is)<think>.*?</think>", "", text)
-    # Also handle unclosed <think> if the model got cut off or omitted closing tag
     if "<think>" in cleaned.lower():
         cleaned = re.sub(r"(?is)<think>.*", "", cleaned)
     return cleaned.strip()
+
+
+def read_json_file(path: Path, default: Any = None) -> Any:
+    """Read and parse a JSON file, returning `default` if missing or invalid."""
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def write_json_atomic(
+    path: Path,
+    payload: Any,
+    *,
+    indent: int | None = 2,
+    ensure_ascii: bool = False,
+    default: Any = str,
+) -> None:
+    """Atomically write JSON payload to `path` using a temporary sibling file and replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
+    try:
+        serialized = json.dumps(payload, indent=indent, ensure_ascii=ensure_ascii, default=default)
+        tmp_path.write_text(serialized, encoding="utf-8")
+        tmp_path.replace(path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def parse_markdown_frontmatter(raw_text: str) -> tuple[dict[str, Any], str]:
+    """Extract YAML frontmatter metadata and Markdown body from a document."""
+    text = raw_text or ""
+    if not text.startswith("---"):
+        return {}, text
+
+    lines = text.splitlines()
+    end_idx = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return {}, text
+
+    import yaml
+
+    fm_raw = "\n".join(lines[1:end_idx])
+    try:
+        meta = yaml.safe_load(fm_raw) or {}
+    except yaml.YAMLError:
+        try:
+            docs = [doc for doc in yaml.safe_load_all(fm_raw) if isinstance(doc, dict)]
+            meta = docs[0] if docs else {}
+        except yaml.YAMLError:
+            meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    body = "\n".join(lines[end_idx + 1 :]).lstrip()
+    return meta, body
+
+
+def extract_schema_type(prop_schema: dict[str, Any], default: str = "any") -> str:
+    """Extract a readable type name from JSON Schema property definitions (supporting anyOf)."""
+    if not isinstance(prop_schema, dict):
+        return default
+    direct = prop_schema.get("type")
+    if direct:
+        return str(direct)
+    any_of = prop_schema.get("anyOf")
+    if isinstance(any_of, list):
+        types = [str(sub["type"]) for sub in any_of if isinstance(sub, dict) and sub.get("type") and sub.get("type") != "null"]
+        if types:
+            return "|".join(types)
+    return default
+
+
+def parse_json_or_literal(raw_text: str) -> Any:
+    """Parse JSON or Python literal strings safely, returning None when neither parses."""
+    stripped = (raw_text or "").strip()
+    if not stripped:
+        return None
+    try:
+        return json.loads(stripped)
+    except Exception:
+        pass
+    try:
+        return ast.literal_eval(stripped)
+    except Exception:
+        return None
 
 
 def _repair_json_strings(candidate: str) -> str:
@@ -27,7 +120,7 @@ def _repair_json_strings(candidate: str) -> str:
     in_str = False
     is_key = False
     prev_sig = ""
-    stack: list[str] = []  # tracks '{' or '['
+    stack: list[str] = []
 
     def _next_non_ws(pos: int) -> tuple[int, str]:
         while pos < n and candidate[pos].isspace():
@@ -40,7 +133,6 @@ def _repair_json_strings(candidate: str) -> str:
             out.append(ch)
             if ch == '"':
                 in_str = True
-                # Inside an object after '{' or ',', a quoted token is a key; after ':' or '[' it is a value.
                 is_key = (not stack or stack[-1] == "{") and prev_sig in ("{", ",", "")
             elif ch in "{[":
                 stack.append(ch)
@@ -61,18 +153,16 @@ def _repair_json_strings(candidate: str) -> str:
                 npos, nch = _next_non_ws(i + 1)
                 if is_key:
                     looks_like_end = nch == ":"
-                else:
-                    if nch in ("}", "]") or nch == "":
-                        looks_like_end = True
-                    elif nch == ",":
-                        # After a comma separating object members, the next token must start with '"', '}' or ']'.
-                        if not stack or stack[-1] == "{":
-                            _, nnch = _next_non_ws(npos + 1)
-                            looks_like_end = nnch in ('"', "}", "")
-                        else:
-                            looks_like_end = True
+                elif nch in ("}", "]") or nch == "":
+                    looks_like_end = True
+                elif nch == ",":
+                    if not stack or stack[-1] == "{":
+                        _, nnch = _next_non_ws(npos + 1)
+                        looks_like_end = nnch in ('"', "}", "")
                     else:
-                        looks_like_end = False
+                        looks_like_end = True
+                else:
+                    looks_like_end = False
 
                 if looks_like_end:
                     out.append('"')
@@ -110,34 +200,25 @@ def _try_parse_dict(candidate: str) -> dict[str, Any] | None:
 def extract_json_object(raw_text: str) -> dict[str, Any]:
     """
     Extract and parse a JSON dictionary from arbitrary LLM output.
-    
-    Handles:
-    - Pure JSON strings
-    - Markdown fenced blocks (```json ... ``` or ``` ... ```)
-    - Reasoning model outputs (<think> tags from DeepSeek R1, etc.)
-    - Conversational text preceding or trailing the JSON
-    - Trailing commas before closing braces/brackets
-    - Unescaped double quotes inside string values
+
+    Handles pure JSON, markdown fences, <think> tags, surrounding prose,
+    trailing commas, and unescaped double quotes inside string values.
     """
     if not raw_text or not raw_text.strip():
         raise ValueError("Cannot extract JSON from empty text")
 
     text = clean_llm_text(raw_text)
 
-    # 1. Try direct parsing first
     val = _try_parse_dict(text)
     if val is not None:
         return val
 
-    # 2. Extract from markdown code fences ```json ... ``` or ``` ... ```
     fence_pattern = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
-    matches = fence_pattern.findall(text)
-    for block in matches:
+    for block in fence_pattern.findall(text):
         val = _try_parse_dict(block.strip())
         if val is not None:
             return val
 
-    # 3. Search for outermost { ... }
     first_brace = text.find("{")
     last_brace = text.rfind("}")
     if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
@@ -146,7 +227,6 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
         if val is not None:
             return val
 
-    # 4. Fallback: report the exact json.loads error on cleaned text
     try:
         val = json.loads(text)
         if isinstance(val, dict):

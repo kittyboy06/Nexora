@@ -9,6 +9,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from backend.app.scheduler.models import TriggerType
 
 
+_INTERVAL_UNIT_SECONDS: dict[str, int] = {
+    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
+    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
+    "d": 86400, "day": 86400, "days": 86400,
+}
+
+
 class RecurrenceEngine:
     """Calculates future recurrence timestamps across timezones and DST shifts."""
 
@@ -242,20 +250,13 @@ class RecurrenceEngine:
 
         value = int(match.group(1))
         unit = match.group(2).lower()
-
         if value <= 0:
             raise ValueError(f"Interval value must be > 0, got {value}")
 
-        if unit in ("s", "sec", "secs", "second", "seconds"):
-            return value
-        elif unit in ("m", "min", "mins", "minute", "minutes"):
-            return value * 60
-        elif unit in ("h", "hr", "hrs", "hour", "hours"):
-            return value * 3600
-        elif unit in ("d", "day", "days"):
-            return value * 86400
-        else:
+        multiplier = _INTERVAL_UNIT_SECONDS.get(unit)
+        if multiplier is None:
             raise ValueError(f"Unsupported interval unit: '{unit}'")
+        return value * multiplier
 
     @classmethod
     def _calculate_next_interval(

@@ -1,12 +1,13 @@
 """Research Evidence Store for Immutable Provenance Records."""
 
 from datetime import datetime, timezone
-import json
 import logging
 from pathlib import Path
 from typing import Optional
 import uuid
 
+from backend.app.core.json_utils import read_json_file, write_json_atomic
+from backend.app.core.paths import sanitize_identifier_segment
 from backend.app.research.models import FetchResult, ResearchEvidence
 
 logger = logging.getLogger(__name__)
@@ -19,17 +20,16 @@ class ResearchEvidenceStore:
         self.base_dir = base_dir or (Path("data") / "research")
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _task_dir(self, task_id: str) -> Path:
-        p = self.base_dir / task_id
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+    def _task_dir(self, task_id: str, *, create: bool = True) -> Path:
+        safe_task = sanitize_identifier_segment(task_id, label="task_id")
+        path = self.base_dir / safe_task
+        if create:
+            path.mkdir(parents=True, exist_ok=True)
+        return path
 
-    def record_evidence(
-        self,
-        task_id: str,
-        fetch_result: FetchResult,
-    ) -> ResearchEvidence:
+    def record_evidence(self, task_id: str, fetch_result: FetchResult) -> ResearchEvidence:
         """Create and persist an immutable evidence record from a FetchResult."""
+        safe_task = sanitize_identifier_segment(task_id, label="task_id")
         evidence_id = f"ev_{uuid.uuid4().hex[:12]}"
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -39,7 +39,7 @@ class ResearchEvidenceStore:
 
         evidence = ResearchEvidence(
             evidence_id=evidence_id,
-            task_id=task_id,
+            task_id=safe_task,
             url=fetch_result.url,
             title=fetch_result.title,
             timestamp=now_iso,
@@ -50,36 +50,38 @@ class ResearchEvidenceStore:
             screenshot_path=fetch_result.screenshot_path,
         )
 
-        dest_file = self._task_dir(task_id) / f"{evidence_id}.json"
-        dest_file.write_text(json.dumps(evidence.model_dump(), indent=2), encoding="utf-8")
-        logger.info("Recorded research evidence '%s' for task '%s' (source: %s)", evidence_id, task_id, fetch_result.url)
+        dest_file = self._task_dir(safe_task, create=True) / f"{evidence_id}.json"
+        write_json_atomic(dest_file, evidence.model_dump())
+        logger.info("Recorded research evidence '%s' for task '%s' (source: %s)", evidence_id, safe_task, fetch_result.url)
         return evidence
 
     def list_evidence(self, task_id: str) -> list[ResearchEvidence]:
         """List all recorded research evidence artifacts for a given task."""
-        tdir = self.base_dir / task_id
+        tdir = self._task_dir(task_id, create=False)
         if not tdir.exists():
             return []
 
         results: list[ResearchEvidence] = []
-        for f in tdir.glob("ev_*.json"):
+        for path in tdir.glob("ev_*.json"):
+            data = read_json_file(path)
+            if not isinstance(data, dict):
+                continue
             try:
-                data = json.loads(f.read_text(encoding="utf-8"))
                 results.append(ResearchEvidence.model_validate(data))
-            except Exception as e:
-                logger.warning("Failed to load evidence file '%s': %s", f, e)
+            except Exception as exc:
+                logger.warning("Failed to load evidence file '%s': %s", path, exc)
 
-        # Sort descending by timestamp
         results.sort(key=lambda r: r.timestamp, reverse=True)
         return results
 
     def get_evidence(self, task_id: str, evidence_id: str) -> Optional[ResearchEvidence]:
         """Load a specific evidence record."""
-        target = self.base_dir / task_id / f"{evidence_id}.json"
-        if not target.exists():
+        tdir = self._task_dir(task_id, create=False)
+        safe_evidence = sanitize_identifier_segment(evidence_id, label="evidence_id")
+        data = read_json_file(tdir / f"{safe_evidence}.json")
+        if not isinstance(data, dict):
             return None
         try:
-            data = json.loads(target.read_text(encoding="utf-8"))
             return ResearchEvidence.model_validate(data)
         except Exception:
             return None

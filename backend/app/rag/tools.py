@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -27,7 +28,8 @@ class RagIngestFileTool(BaseTool):
         self.rag = rag_service
 
     async def execute(self, path: str, force: bool = False, **kwargs: Any) -> dict[str, Any]:
-        return self.rag.ingest_file(path=path, force=force).model_dump(mode="json")
+        res = await asyncio.to_thread(self.rag.ingest_file, path=path, force=force)
+        return res.model_dump(mode="json")
 
 
 class RagIngestDirectoryArgs(BaseModel):
@@ -57,13 +59,15 @@ class RagIngestDirectoryTool(BaseTool):
         force: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        return self.rag.ingest_directory(
+        res = await asyncio.to_thread(
+            self.rag.ingest_directory,
             path=path,
             file_glob=file_glob,
             recursive=recursive,
             max_files=max_files,
             force=force,
-        ).model_dump(mode="json")
+        )
+        return res.model_dump(mode="json")
 
 
 class RagQueryArgs(BaseModel):
@@ -94,12 +98,14 @@ class RagQueryTool(BaseTool):
         max_tokens: int = 1600,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        return self.rag.query(
+        res = await asyncio.to_thread(
+            self.rag.query,
             query_text=query,
             top_k=top_k,
             source_types=source_types,
             max_tokens=max_tokens,
-        ).model_dump(mode="json")
+        )
+        return res.model_dump(mode="json")
 
 
 class RagListDocumentsArgs(BaseModel):
@@ -125,7 +131,7 @@ class RagListDocumentsTool(BaseTool):
         limit: int = 50,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        docs = self.rag.list_documents(source_type=source_type, query=query, limit=limit)
+        docs = await asyncio.to_thread(self.rag.list_documents, source_type=source_type, query=query, limit=limit)
         return {
             "count": len(docs),
             "documents": [d.model_dump(mode="json") for d in docs],
@@ -147,7 +153,7 @@ class RagRemoveDocumentTool(BaseTool):
         self.rag = rag_service
 
     async def execute(self, doc_id: str, **kwargs: Any) -> dict[str, Any]:
-        deleted = self.rag.delete_document(doc_id)
+        deleted = await asyncio.to_thread(self.rag.delete_document, doc_id)
         return {"deleted": deleted, "doc_id": doc_id}
 
 

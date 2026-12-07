@@ -21,14 +21,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "common.ps1")
+$repoRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location $repoRoot
 
-$pythonExe = "python"
-if (Test-Path "$repoRoot\.venv\Scripts\python.exe") {
-    $pythonExe = "$repoRoot\.venv\Scripts\python.exe"
-}
-
+$pythonExe = Resolve-NexoraPython $repoRoot
 $argsList = @("-m", "backend.app.cli.doctor", "--export")
 if ($OutFile) {
     $argsList += @("--out", $OutFile)

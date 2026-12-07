@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from bs4 import BeautifulSoup
 import httpx
 
+from backend.app.core.http_client import DEFAULT_WEB_HEADERS as DEFAULT_HEADERS
 from backend.app.research.models import SearchResult
 from backend.app.research.search.base import SearchProvider
 
@@ -12,15 +13,6 @@ logger = logging.getLogger(__name__)
 
 DDG_HTML_URL = "https://html.duckduckgo.com/html/"
 DDG_LITE_URL = "https://lite.duckduckgo.com/lite/"
-DEFAULT_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
 
 
 def _unwrap_ddg_url(raw_href: str) -> str:

@@ -62,7 +62,12 @@ def isolated_conv_service(tmp_path):
     )
 
     skill_importer = MagicMock()
-    skill_importer.import_paste = MagicMock(return_value=SimpleNamespace(skill_id="skill_demo"))
+    skill_importer.import_from_paste = MagicMock(
+        return_value=SimpleNamespace(manifest=SimpleNamespace(id="skill_demo"))
+    )
+    skill_importer.import_from_folder = MagicMock(
+        return_value=SimpleNamespace(manifest=SimpleNamespace(id="skill_demo"))
+    )
 
     mcp_onboarding = MagicMock()
     mcp_onboarding.inspect_manifest = MagicMock(return_value=SimpleNamespace(fingerprint="fp_1234567890abcdef"))
@@ -75,7 +80,7 @@ def isolated_conv_service(tmp_path):
 
     scheduler_service = MagicMock()
     scheduler_service.create_schedule = MagicMock(
-        return_value=SimpleNamespace(schedule_id="sched_demo", name="Daily check")
+        return_value=SimpleNamespace(id="sched_demo", name="Daily check")
     )
 
     service = ConversationService(
@@ -143,6 +148,7 @@ async def test_confirm_work_item_cross_module_dispatch_and_idempotency(isolated_
         )
         assert msg is not None
         assert updated.status != WorkItemStatus.DRAFT
+        assert updated.status != WorkItemStatus.FAILED
 
     # Rejection flow
     reject_wi = ConversationWorkItem(

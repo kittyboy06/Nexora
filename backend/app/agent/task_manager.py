@@ -1,5 +1,11 @@
+"""Manages single-tenant active agent task execution and FIFO queue draining."""
+
+from __future__ import annotations
+
 import asyncio
 import logging
+from typing import Any
+
 from fastapi import BackgroundTasks
 
 from backend.app.agent.orchestrator import AgentOrchestrator
@@ -12,6 +18,8 @@ from backend.app.models.agent import AgentTask, TaskStatus
 from backend.app.permissions.manager import PermissionManager
 
 logger = logging.getLogger("nexora.task_manager")
+
+_TERMINAL_STATES = (TaskStatus.CANCELLED, TaskStatus.COMPLETED, TaskStatus.FAILED)
 
 
 class TaskManager:
@@ -28,8 +36,9 @@ class TaskManager:
         self.permissions = permissions
         self._task_lock = asyncio.Lock()
         self._active_task_id: str | None = None
-        self._running_task: asyncio.Task | None = None
+        self._running_task: asyncio.Task[Any] | None = None
         self._pending_queue: list[str] = []
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def is_busy(self) -> bool:
@@ -51,6 +60,18 @@ class TaskManager:
         except ValueError:
             return 0
 
+    def _spawn_tracked(self, coro: Any) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        return task
+
+    async def _wait_for_lock_release(self, timeout: float = 0.5) -> bool:
+        deadline = asyncio.get_running_loop().time() + timeout
+        while self._task_lock.locked() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.02)
+        return not self._task_lock.locked()
+
     async def _execute_with_lock(self, task_id: str, pre_authorized_step_id: int | None = None) -> None:
         """Background wrapper acquiring the single-task execution lock."""
         async with self._task_lock:
@@ -63,7 +84,7 @@ class TaskManager:
                 logger.info("Task %s background execution was cancelled.", task_id)
                 try:
                     current = await self.state_manager.get_task(task_id)
-                    if current.status not in (TaskStatus.CANCELLED, TaskStatus.FAILED, TaskStatus.COMPLETED):
+                    if current.status not in _TERMINAL_STATES:
                         await self.state_manager.transition_state(
                             task_id,
                             TaskStatus.CANCELLED,
@@ -76,7 +97,7 @@ class TaskManager:
                 logger.exception("Unexpected exception in background orchestrator for %s: %s", task_id, exc)
                 try:
                     current = await self.state_manager.get_task(task_id)
-                    if current.status not in (TaskStatus.CANCELLED, TaskStatus.FAILED, TaskStatus.COMPLETED):
+                    if current.status not in _TERMINAL_STATES:
                         await self.state_manager.transition_state(
                             task_id,
                             TaskStatus.FAILED,
@@ -89,7 +110,7 @@ class TaskManager:
                 self._running_task = None
                 logger.info("Released task execution lock for %s", task_id)
                 if self._pending_queue:
-                    asyncio.create_task(self._drain_next_queued())
+                    self._spawn_tracked(self._drain_next_queued())
 
     async def _drain_next_queued(self) -> None:
         """Start the next non-cancelled queued task after the current lock is released."""
@@ -106,6 +127,26 @@ class TaskManager:
             await self._execute_with_lock(next_id)
             return
 
+    async def _reclaim_if_terminal_locked(self) -> None:
+        if not self._task_lock.locked():
+            return
+        if self._active_task_id:
+            try:
+                active = await self.state_manager.get_task(self._active_task_id)
+                if active.status in _TERMINAL_STATES:
+                    logger.warning(
+                        "Lock held for terminal task %s (%s). Cancelling runner to release cleanly...",
+                        self._active_task_id,
+                        active.status,
+                    )
+                    if self._running_task and not self._running_task.done():
+                        self._running_task.cancel()
+                    await self._wait_for_lock_release(timeout=0.5)
+            except Exception as exc:
+                logger.warning("Error checking active task terminal status: %s", exc)
+        elif self._running_task is None or self._running_task.done():
+            await self._wait_for_lock_release(timeout=0.1)
+
     async def create_and_start_task(
         self,
         prompt: str,
@@ -114,40 +155,7 @@ class TaskManager:
         queue_if_busy: bool = False,
     ) -> AgentTask:
         """Create a new task and dispatch background execution (or enqueue if queue_if_busy=True)."""
-        # If lock is held, verify if the currently active task has already terminated or been cancelled
-        if self._task_lock.locked():
-            if self._active_task_id:
-                try:
-                    active = await self.state_manager.get_task(self._active_task_id)
-                    if active.status in (TaskStatus.CANCELLED, TaskStatus.COMPLETED, TaskStatus.FAILED):
-                        logger.warning(
-                            "Lock held for %s but task status is terminal (%s). Forcing background cleanup...",
-                            self._active_task_id, active.status
-                        )
-                        if self._running_task and not self._running_task.done():
-                            self._running_task.cancel()
-                        # Yield to let lock release
-                        for _ in range(10):
-                            if not self._task_lock.locked():
-                                break
-                            await asyncio.sleep(0.05)
-                        # Fail-safe: if lock is STILL held for a terminal task, break the dead lock
-                        if self._task_lock.locked():
-                            logger.warning(
-                                "Lock deadlocked for terminal task %s (%s). Force-resetting task lock.",
-                                self._active_task_id, active.status
-                            )
-                            self._task_lock = asyncio.Lock()
-                            self._active_task_id = None
-                            self._running_task = None
-                except Exception as exc:
-                    logger.warning("Error checking active task terminal status: %s", exc)
-            else:
-                # Orphaned lock with no active task ID
-                logger.warning("Lock held with no active task ID. Force-resetting task lock.")
-                self._task_lock = asyncio.Lock()
-                self._active_task_id = None
-                self._running_task = None
+        await self._reclaim_if_terminal_locked()
 
         if self._task_lock.locked():
             if not queue_if_busy:
@@ -163,12 +171,12 @@ class TaskManager:
             if self._active_task_id:
                 try:
                     active_task = await self.state_manager.get_task(self._active_task_id)
-                    active_desc = f"\"{active_task.prompt[:60]}\" ({self._active_task_id})"
+                    active_desc = f'"{active_task.prompt[:60]}" ({self._active_task_id})'
                 except Exception:
                     pass
             await self.state_manager.update_live_thinking(
                 task.task_id,
-                f"Queued at position #{pos}.\nWaiting for active task: {active_desc}\nNext up: \"{prompt[:80]}\"",
+                f'Queued at position #{pos}.\nWaiting for active task: {active_desc}\nNext up: "{prompt[:80]}"',
                 persist=False,
             )
             logger.info("Queued task %s at position #%d behind %s", task.task_id, pos, self._active_task_id)
@@ -190,30 +198,23 @@ class TaskManager:
         if task.status != TaskStatus.WAITING_APPROVAL or not task.pending_approval:
             raise ApprovalInvalidatedException("Task is not currently waiting for approval.")
 
-        # Find the pending step
         step_id = task.pending_approval.step_id
         step = next((s for s in task.plan.steps if s.step_id == step_id), None) if task.plan else None
         if not step:
             raise ApprovalInvalidatedException(f"Step {step_id} associated with approval not found in plan.")
 
-        # Check approval expiration
         if await self.state_manager.check_approval_expired(task_id):
             raise ApprovalInvalidatedException("Approval window of 10 minutes has expired.")
 
-        # Verify decision and argument integrity
         self.permissions.verify_decision(task, step, approval_id, approved)
 
         if not approved:
             await self.state_manager.clear_pending_approval(task_id)
             await self.state_manager.transition_state(task_id, TaskStatus.REJECTED, error_message="User rejected tool execution.")
-            task = await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message="Step rejected by user.")
-            return task
+            return await self.state_manager.transition_state(task_id, TaskStatus.FAILED, error_message="Step rejected by user.")
 
-        # Decision is approved
         await self.state_manager.clear_pending_approval(task_id)
         task = await self.state_manager.transition_state(task_id, TaskStatus.APPROVED)
-
-        # Dispatch resumption via background task
         background_tasks.add_task(self._execute_with_lock, task_id, step_id)
         return task
 
@@ -226,21 +227,9 @@ class TaskManager:
         except Exception:
             task = await self.state_manager.get_task(task_id)
 
-        # Immediately cancel the background task if active
         if self._active_task_id == task_id and self._running_task and not self._running_task.done():
             logger.info("Immediately cancelling running background asyncio task for %s", task_id)
             self._running_task.cancel()
-            # Wait briefly for cancellation to propagate and release the lock
-            for _ in range(10):
-                if not self._task_lock.locked():
-                    break
-                await asyncio.sleep(0.05)
-
-        # Fail-safe: if the lock is STILL held by this cancelled task or orphaned, reset it immediately
-        if self._task_lock.locked() and (self._active_task_id == task_id or self._active_task_id is None):
-            logger.warning("Force-resetting task lock after cancellation of %s", task_id)
-            self._task_lock = asyncio.Lock()
-            self._active_task_id = None
-            self._running_task = None
+            await self._wait_for_lock_release(timeout=0.5)
 
         return task

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -8,12 +7,13 @@ using System.Threading.Tasks;
 using Nexora.Desktop.Models;
 using Nexora.Desktop.Services;
 using Xunit;
+using TaskStatus = Nexora.Desktop.Models.TaskStatus;
 
 namespace Nexora.Desktop.Tests;
 
 public class NexoraApiClientTests
 {
-    private class MockHttpMessageHandler : HttpMessageHandler
+    private sealed class MockHttpMessageHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _handler;
 
@@ -23,15 +23,13 @@ public class NexoraApiClientTests
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            return Task.FromResult(_handler(request));
-        }
+            => Task.FromResult(_handler(request));
     }
 
     [Fact]
     public async Task GetHealthAsync_ReturnsParsedHealth()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Get, req.Method);
             Assert.Equal("/api/health", req.RequestUri?.AbsolutePath);
@@ -41,7 +39,8 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var health = await client.GetHealthAsync();
 
         Assert.Equal("ok", health.Status);
@@ -52,7 +51,7 @@ public class NexoraApiClientTests
     [Fact]
     public async Task CreateTaskAsync_SendsRequestAndReturnsTask()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Post, req.Method);
             Assert.Equal("/api/agent/tasks", req.RequestUri?.AbsolutePath);
@@ -61,9 +60,7 @@ public class NexoraApiClientTests
                 Task: new AgentTask(
                     TaskId: "task_123",
                     Prompt: "Build app",
-                    Status: Models.TaskStatus.SUBMITTED
-                )
-            ));
+                    Status: TaskStatus.SUBMITTED)));
 
             return new HttpResponseMessage(HttpStatusCode.Created)
             {
@@ -71,18 +68,19 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var task = await client.CreateTaskAsync("Build app", "coding-planner");
 
         Assert.Equal("task_123", task.TaskId);
         Assert.Equal("Build app", task.Prompt);
-        Assert.Equal(Models.TaskStatus.SUBMITTED, task.Status);
+        Assert.Equal(TaskStatus.SUBMITTED, task.Status);
     }
 
     [Fact]
     public async Task ListTasksAsync_ParsesBackendArrayResponse()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Get, req.Method);
             Assert.Equal("/api/agent/tasks", req.RequestUri?.AbsolutePath);
@@ -92,7 +90,8 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var tasks = await client.ListTasksAsync();
 
         var task = Assert.Single(tasks);
@@ -102,7 +101,7 @@ public class NexoraApiClientTests
     [Fact]
     public async Task DecideApprovalAsync_SendsExactApprovalPayload()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Post, req.Method);
             Assert.Equal("/api/agent/tasks/task_abc/approve", req.RequestUri?.AbsolutePath);
@@ -111,9 +110,7 @@ public class NexoraApiClientTests
                 Task: new AgentTask(
                     TaskId: "task_abc",
                     Prompt: "Delete temp file",
-                    Status: Models.TaskStatus.EXECUTING
-                )
-            ));
+                    Status: TaskStatus.EXECUTING)));
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -121,26 +118,24 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var updated = await client.DecideApprovalAsync("task_abc", "appr_999", approved: true);
 
         Assert.Equal("task_abc", updated.TaskId);
-        Assert.Equal(Models.TaskStatus.EXECUTING, updated.Status);
+        Assert.Equal(TaskStatus.EXECUTING, updated.Status);
     }
 
     [Fact]
     public async Task ApiError_ThrowsNexoraApiException()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)
         {
-            var errorPayload = "{\"error\":{\"code\":\"MODEL_NOT_FOUND\",\"message\":\"Model not found\",\"details\":null}}";
-            return new HttpResponseMessage(HttpStatusCode.NotFound)
-            {
-                Content = new StringContent(errorPayload)
-            };
+            Content = new StringContent("{\"error\":{\"code\":\"MODEL_NOT_FOUND\",\"message\":\"Model not found\",\"details\":null}}")
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var ex = await Assert.ThrowsAsync<NexoraApiException>(() => client.GetTaskAsync("task_missing"));
 
         Assert.Equal("MODEL_NOT_FOUND", ex.Code);
@@ -149,28 +144,9 @@ public class NexoraApiClientTests
     }
 
     [Fact]
-    public async Task GetActiveModelAsync_ReturnsModel()
-    {
-        var handler = new MockHttpMessageHandler(req =>
-        {
-            Assert.Equal(HttpMethod.Get, req.Method);
-            Assert.Equal("/api/models/active", req.RequestUri?.AbsolutePath);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("{\"status\":\"ok\",\"active_model\":\"qwen2.5-3b-q4_k_m.gguf\"}")
-            };
-        });
-
-        var client = new NexoraApiClient(new HttpClient(handler));
-        var active = await client.GetActiveModelAsync();
-
-        Assert.Equal("qwen2.5-3b-q4_k_m.gguf", active);
-    }
-
-    [Fact]
     public async Task SetActiveModelAsync_SendsRequest()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Post, req.Method);
             Assert.Equal("/api/models/active", req.RequestUri?.AbsolutePath);
@@ -180,16 +156,15 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
-        var success = await client.SetActiveModelAsync("mistral-7b.gguf");
-
-        Assert.True(success);
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
+        Assert.True(await client.SetActiveModelAsync("mistral-7b.gguf"));
     }
 
     [Fact]
     public async Task GetModelsStatusAsync_ParsesLocalModelStatus()
     {
-        var handler = new MockHttpMessageHandler(req =>
+        using var handler = new MockHttpMessageHandler(req =>
         {
             Assert.Equal(HttpMethod.Get, req.Method);
             Assert.Equal("/api/models/status", req.RequestUri?.AbsolutePath);
@@ -199,12 +174,66 @@ public class NexoraApiClientTests
             };
         });
 
-        var client = new NexoraApiClient(new HttpClient(handler));
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
         var status = await client.GetModelsStatusAsync();
 
         Assert.True(status.Ready);
         Assert.True(status.ModelAvailable);
         Assert.Equal("model.gguf", status.ActiveModel);
         Assert.Equal("gpu", status.AccelBackend);
+    }
+
+    [Fact]
+    public async Task TriggerEmergencyStopAsync_PostsReasonAndReturnsTrue()
+    {
+        string? capturedBody = null;
+        using var handler = new MockHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Post, req.Method);
+            Assert.Equal("/api/desktop/emergency-stop", req.RequestUri?.AbsolutePath);
+            capturedBody = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"stopped\":true}") };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
+        Assert.True(await client.TriggerEmergencyStopAsync("Operator stop"));
+        Assert.Contains("Operator stop", capturedBody);
+    }
+
+    [Fact]
+    public async Task DeleteMcpServerAsync_ReturnsFalseOnNotFound()
+    {
+        using var handler = new MockHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Delete, req.Method);
+            Assert.Equal("/api/mcp/servers/missing", req.RequestUri?.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new NexoraApiClient(http);
+        Assert.False(await client.DeleteMcpServerAsync("missing"));
+    }
+
+    [Fact]
+    public void SnakeCaseEnumConverter_RoundTripsConversationEnums()
+    {
+        var req = new ConversationMessageRequest("hello", ChatMode.AnswerOnly, null);
+        var json = JsonSerializer.Serialize(req);
+        Assert.Contains("\"mode\":\"answer_only\"", json);
+
+        var parsedMode = JsonSerializer.Deserialize<ChatMode>("\"desktop_vision\"");
+        Assert.Equal(ChatMode.DesktopVision, parsedMode);
+
+        var parsedIntent = JsonSerializer.Deserialize<WorkItemIntent>("\"mcp_onboard\"");
+        Assert.Equal(WorkItemIntent.McpOnboard, parsedIntent);
+
+        var parsedStatus = JsonSerializer.Deserialize<WorkItemStatus>("\"awaiting_confirmation\"");
+        Assert.Equal(WorkItemStatus.AwaitingConfirmation, parsedStatus);
+
+        var parsedAuth = JsonSerializer.Deserialize<AuthorizationState>("\"approval_pending\"");
+        Assert.Equal(AuthorizationState.ApprovalPending, parsedAuth);
     }
 }

@@ -30,33 +30,6 @@ public class CitationItemDto
     public int CharOffset { get; set; }
 }
 
-public class FetchResultDto
-{
-    [JsonPropertyName("url")]
-    public string Url { get; set; } = string.Empty;
-
-    [JsonPropertyName("title")]
-    public string Title { get; set; } = string.Empty;
-
-    [JsonPropertyName("content")]
-    public string Content { get; set; } = string.Empty;
-
-    [JsonPropertyName("citations")]
-    public List<CitationItemDto> Citations { get; set; } = new();
-
-    [JsonPropertyName("content_hash")]
-    public string ContentHash { get; set; } = string.Empty;
-
-    [JsonPropertyName("http_status")]
-    public int HttpStatus { get; set; } = 200;
-
-    [JsonPropertyName("engine")]
-    public string Engine { get; set; } = "http";
-
-    [JsonPropertyName("screenshot_path")]
-    public string? ScreenshotPath { get; set; }
-}
-
 public class ResearchEvidenceDto
 {
     [JsonPropertyName("evidence_id")]
@@ -124,16 +97,4 @@ public class ResearchSearchRequestDto
 
     [JsonPropertyName("max_results")]
     public int MaxResults { get; set; } = 5;
-}
-
-public class ResearchFetchRequestDto
-{
-    [JsonPropertyName("url")]
-    public string Url { get; set; } = string.Empty;
-
-    [JsonPropertyName("render_js")]
-    public bool RenderJs { get; set; }
-
-    [JsonPropertyName("take_screenshot")]
-    public bool TakeScreenshot { get; set; }
 }

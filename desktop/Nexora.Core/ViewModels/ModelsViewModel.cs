@@ -11,11 +11,11 @@ using Nexora.Desktop.Services;
 
 namespace Nexora.Desktop.ViewModels;
 
-public partial class ModelsViewModel : ObservableObject
+public partial class ModelsViewModel : ViewModelBase, IDisposable
 {
-    private readonly INexoraApiClient _apiClient;
+    private readonly IHealthAndModelsApi _apiClient;
     private readonly HashSet<string> _promotedJobIds = new(StringComparer.Ordinal);
-    private CancellationTokenSource? _pollCts;
+    private readonly AsyncPollingController _downloadPoller = new();
 
     public ObservableCollection<LocalModelItemDto> LocalModels { get; } = new();
     public ObservableCollection<HuggingFaceFileEntryDto> HfFiles { get; } = new();
@@ -31,8 +31,7 @@ public partial class ModelsViewModel : ObservableObject
         {
             var active = DownloadJobs.Where(j => j.IsActive).ToList();
             if (active.Count == 0) return string.Empty;
-            if (active.Count == 1) return $"{active[0].ProgressPercent:0}%";
-            return $"{active.Count}";
+            return active.Count == 1 ? $"{active[0].ProgressPercent:0}%" : $"{active.Count}";
         }
     }
 
@@ -47,9 +46,7 @@ public partial class ModelsViewModel : ObservableObject
                 var speedText = totalSpeed > 0 ? $" · {ByteFormat.FormatSize((long)totalSpeed)}/s" : string.Empty;
                 return $"{active.Count} active{speedText}";
             }
-            return DownloadJobs.Count > 0
-                ? $"{DownloadJobs.Count} recent"
-                : "No downloads yet";
+            return DownloadJobs.Count > 0 ? $"{DownloadJobs.Count} recent" : "No downloads yet";
         }
     }
 
@@ -70,7 +67,7 @@ public partial class ModelsViewModel : ObservableObject
     {
         get
         {
-            long total = LocalModels.Where(m => m.SizeBytes is > 0).Sum(m => m.SizeBytes!.Value);
+            var total = LocalModels.Where(m => m.SizeBytes is > 0).Sum(m => m.SizeBytes!.Value);
             return total > 0 ? ByteFormat.FormatSize(total) : "0 B";
         }
     }
@@ -96,17 +93,21 @@ public partial class ModelsViewModel : ObservableObject
 
     public IReadOnlyList<string> AirLlmCompressionOptions { get; } = new[] { "none", "4bit", "8bit" };
 
-    [ObservableProperty]
-    private bool _isBusy;
-
-    [ObservableProperty]
-    private string _statusMessage = "Ready";
+    public bool IsBusy => IsLoading;
 
     public event Action? InventoryChanged;
 
-    public ModelsViewModel(INexoraApiClient apiClient)
+    public ModelsViewModel(IHealthAndModelsApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(IsLoading))
+            {
+                OnPropertyChanged(nameof(IsBusy));
+            }
+        };
+        StatusMessage = "Ready";
     }
 
     [RelayCommand]
@@ -116,31 +117,19 @@ public partial class ModelsViewModel : ObservableObject
         {
             var resp = await _apiClient.ListLocalModelsAsync();
             ModelsDir = resp.ModelsDir;
-            LocalModels.Clear();
-            string? activeName = null;
-            LocalModelItemDto? activeItem = null;
-            foreach (var item in resp.Models)
-            {
-                LocalModels.Add(item);
-                if (item.IsLoaded)
-                {
-                    activeName = item.Name;
-                    activeItem = item;
-                }
-                else if (item.IsActive && activeItem == null)
-                {
-                    activeName = item.Name;
-                    activeItem = item;
-                }
-            }
+            LocalModels.ReplaceAll(resp.Models);
+
+            var activeItem = LocalModels.FirstOrDefault(m => m.IsLoaded)
+                ?? LocalModels.FirstOrDefault(m => m.IsActive);
+            var activeName = activeItem?.Name;
+
             ActiveModelItem = activeItem ?? LocalModels.FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(activeName))
             {
                 ActiveModel = activeName;
             }
-            OnPropertyChanged(nameof(HasNoLocalModels));
-            OnPropertyChanged(nameof(TotalStorageDisplay));
-            OnPropertyChanged(nameof(ModelsCountPill));
+
+            NotifyInventoryPropertiesChanged();
             StatusMessage = string.IsNullOrWhiteSpace(activeName)
                 ? $"{LocalModels.Count} model(s) configured (GGUF dir: '{ModelsDir}')"
                 : $"{LocalModels.Count} model(s) · Active: '{activeName}' (dir: '{ModelsDir}')";
@@ -159,103 +148,95 @@ public partial class ModelsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task RegisterAirLlmModelAsync()
+    public Task RegisterAirLlmModelAsync()
     {
-        if (string.IsNullOrWhiteSpace(AirLlmRepoId) || IsBusy)
+        if (string.IsNullOrWhiteSpace(AirLlmRepoId))
         {
-            if (string.IsNullOrWhiteSpace(AirLlmRepoId))
+            StatusMessage = "Enter a Hugging Face repo ID (e.g. meta-llama/Meta-Llama-3-70B-Instruct).";
+            return Task.CompletedTask;
+        }
+        if (IsLoading)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunBusyAsync(
+            busyMessage: null,
+            async () =>
             {
-                StatusMessage = "Enter a Hugging Face repo ID (e.g. meta-llama/Meta-Llama-3-70B-Instruct).";
-            }
-            return;
-        }
-        IsBusy = true;
-        try
-        {
-            var resp = await _apiClient.RegisterAirLlmModelAsync(
-                AirLlmRepoId.Trim(),
-                string.IsNullOrWhiteSpace(AirLlmCompression) ? "none" : AirLlmCompression.Trim());
-            AirLlmRepoId = string.Empty;
-            await LoadLocalModelsAsync();
-            StatusMessage = string.IsNullOrWhiteSpace(resp.Warning)
-                ? $"Registered AirLLM model '{resp.Model.Name}'."
-                : $"Registered '{resp.Model.Name}' ({resp.Warning})";
-            InventoryChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed registering AirLLM model: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+                var compression = string.IsNullOrWhiteSpace(AirLlmCompression) ? "none" : AirLlmCompression.Trim();
+                var resp = await _apiClient.RegisterAirLlmModelAsync(AirLlmRepoId.Trim(), compression);
+                AirLlmRepoId = string.Empty;
+                await LoadLocalModelsAsync();
+                StatusMessage = string.IsNullOrWhiteSpace(resp.Warning)
+                    ? $"Registered AirLLM model '{resp.Model.Name}'."
+                    : $"Registered '{resp.Model.Name}' ({resp.Warning})";
+                InventoryChanged?.Invoke();
+            },
+            ex => $"Failed registering AirLLM model: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task ApplyModelsDirectoryAsync()
+    public Task ApplyModelsDirectoryAsync()
     {
-        if (string.IsNullOrWhiteSpace(ModelsDir)) return;
-        IsBusy = true;
-        try
+        if (string.IsNullOrWhiteSpace(ModelsDir))
         {
-            var res = await _apiClient.SetModelsDirectoryAsync(ModelsDir.Trim());
-            ModelsDir = res.ModelsDir;
-            await LoadLocalModelsAsync();
-            InventoryChanged?.Invoke();
+            return Task.CompletedTask;
         }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed updating models directory: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
 
-    [RelayCommand]
-    public async Task ActivateModelAsync(LocalModelItemDto? item)
-    {
-        if (item == null || IsBusy) return;
-        IsBusy = true;
-        StatusMessage = $"Loading '{item.Name}'...";
-        try
-        {
-            var ok = await _apiClient.SetActiveModelAsync(item.Name);
-            if (ok)
+        return RunBusyAsync(
+            busyMessage: null,
+            async () =>
             {
-                ActiveModel = item.Name;
+                var res = await _apiClient.SetModelsDirectoryAsync(ModelsDir.Trim());
+                ModelsDir = res.ModelsDir;
                 await LoadLocalModelsAsync();
                 InventoryChanged?.Invoke();
-                StatusMessage = $"Active & loaded: '{item.Name}'";
-            }
-        }
-        catch (Exception ex)
+            },
+            ex => $"Failed updating models directory: {ex.Message}");
+    }
+
+    [RelayCommand]
+    public Task ActivateModelAsync(LocalModelItemDto? item)
+    {
+        if (item == null || IsLoading)
         {
-            StatusMessage = $"Failed activating model: {ex.Message}";
+            return Task.CompletedTask;
         }
-        finally
-        {
-            IsBusy = false;
-        }
+
+        return RunBusyAsync(
+            $"Loading '{item.Name}'...",
+            async () =>
+            {
+                if (await _apiClient.SetActiveModelAsync(item.Name))
+                {
+                    ActiveModel = item.Name;
+                    await LoadLocalModelsAsync();
+                    InventoryChanged?.Invoke();
+                    StatusMessage = $"Active & loaded: '{item.Name}'";
+                }
+            },
+            ex => $"Failed activating model: {ex.Message}");
     }
 
     [RelayCommand]
     public async Task DeleteModelAsync(LocalModelItemDto? item)
     {
-        if (item == null) return;
+        if (item == null)
+        {
+            return;
+        }
+
         try
         {
-            var deleted = await _apiClient.DeleteLocalModelAsync(item.Name);
-            if (deleted)
+            if (await _apiClient.DeleteLocalModelAsync(item.Name))
             {
                 var existing = LocalModels.FirstOrDefault(m => string.Equals(m.Name, item.Name, StringComparison.Ordinal)) ?? item;
                 LocalModels.Remove(existing);
-                ActiveModelItem = LocalModels.FirstOrDefault(m => m.IsLoaded) ?? LocalModels.FirstOrDefault(m => m.IsActive) ?? LocalModels.FirstOrDefault();
-                OnPropertyChanged(nameof(HasNoLocalModels));
-                OnPropertyChanged(nameof(TotalStorageDisplay));
-                OnPropertyChanged(nameof(ModelsCountPill));
+                ActiveModelItem = LocalModels.FirstOrDefault(m => m.IsLoaded)
+                    ?? LocalModels.FirstOrDefault(m => m.IsActive)
+                    ?? LocalModels.FirstOrDefault();
+                NotifyInventoryPropertiesChanged();
                 StatusMessage = $"Deleted '{item.Name}'";
                 InventoryChanged?.Invoke();
             }
@@ -267,41 +248,35 @@ public partial class ModelsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task BrowseHuggingFaceRepoAsync()
+    public Task BrowseHuggingFaceRepoAsync()
     {
         if (string.IsNullOrWhiteSpace(HfRepoId))
         {
             StatusMessage = "Enter a Hugging Face repository ID (e.g. owner/repo-GGUF).";
-            return;
+            return Task.CompletedTask;
         }
 
-        IsBusy = true;
-        StatusMessage = $"Querying Hugging Face repo '{HfRepoId.Trim()}'...";
-        try
-        {
-            var rev = string.IsNullOrWhiteSpace(HfRevision) ? "main" : HfRevision.Trim();
-            var res = await _apiClient.ListHuggingFaceFilesAsync(HfRepoId.Trim(), rev);
-            HfFiles.Clear();
-            foreach (var f in res.Files)
+        var repoId = HfRepoId.Trim();
+        var rev = string.IsNullOrWhiteSpace(HfRevision) ? "main" : HfRevision.Trim();
+        return RunBusyAsync(
+            $"Querying Hugging Face repo '{repoId}'...",
+            async () =>
             {
-                HfFiles.Add(f);
-            }
-            StatusMessage = $"Found {HfFiles.Count} GGUF artifact(s) in '{res.RepoId}'.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Hugging Face lookup failed: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+                var res = await _apiClient.ListHuggingFaceFilesAsync(repoId, rev);
+                HfFiles.ReplaceAll(res.Files);
+                StatusMessage = $"Found {HfFiles.Count} GGUF artifact(s) in '{res.RepoId}'.";
+            },
+            ex => $"Hugging Face lookup failed: {ex.Message}");
     }
 
     [RelayCommand]
     public async Task DownloadHfFileAsync(HuggingFaceFileEntryDto? file)
     {
-        if (file == null || string.IsNullOrWhiteSpace(HfRepoId)) return;
+        if (file == null || string.IsNullOrWhiteSpace(HfRepoId))
+        {
+            return;
+        }
+
         try
         {
             var rev = string.IsNullOrWhiteSpace(HfRevision) ? "main" : HfRevision.Trim();
@@ -318,22 +293,25 @@ public partial class ModelsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task RefreshDownloadsAsync()
+    public Task RefreshDownloadsAsync() => RefreshDownloadsCoreAsync(CancellationToken.None);
+
+    private async Task<bool> RefreshDownloadsCoreAsync(CancellationToken cancellationToken)
     {
         try
         {
-            var jobs = await _apiClient.ListModelDownloadsAsync();
-            bool newlyReady = false;
+            var jobs = await _apiClient.ListModelDownloadsAsync(cancellationToken);
+            var newlyReady = false;
             DownloadJobs.Clear();
-            foreach (var j in jobs)
+            foreach (var job in jobs)
             {
-                DownloadJobs.Add(j);
-                if (string.Equals(j.Status, "ready", StringComparison.OrdinalIgnoreCase)
-                    && _promotedJobIds.Add(j.JobId))
+                DownloadJobs.Add(job);
+                if (string.Equals(job.Status, "ready", StringComparison.OrdinalIgnoreCase)
+                    && _promotedJobIds.Add(job.JobId))
                 {
                     newlyReady = true;
                 }
             }
+
             NotifyDownloadPropertiesChanged();
             if (HasActiveDownloads)
             {
@@ -344,17 +322,27 @@ public partial class ModelsViewModel : ObservableObject
                 await LoadLocalModelsAsync();
                 InventoryChanged?.Invoke();
             }
+            return HasActiveDownloads;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
             StatusMessage = $"Failed refreshing downloads: {ex.Message}";
+            return HasActiveDownloads;
         }
     }
 
     [RelayCommand]
     public async Task CancelDownloadAsync(ModelDownloadJobDto? job)
     {
-        if (job == null) return;
+        if (job == null)
+        {
+            return;
+        }
+
         try
         {
             await _apiClient.CancelModelDownloadAsync(job.JobId);
@@ -364,6 +352,13 @@ public partial class ModelsViewModel : ObservableObject
         {
             StatusMessage = $"Failed cancelling download: {ex.Message}";
         }
+    }
+
+    private void NotifyInventoryPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HasNoLocalModels));
+        OnPropertyChanged(nameof(TotalStorageDisplay));
+        OnPropertyChanged(nameof(ModelsCountPill));
     }
 
     private void NotifyDownloadPropertiesChanged()
@@ -377,37 +372,15 @@ public partial class ModelsViewModel : ObservableObject
 
     private void StartDownloadPollingIfNeeded()
     {
-        if (!HasActiveDownloads || _pollCts is { IsCancellationRequested: false })
+        if (HasActiveDownloads)
         {
-            return;
+            _downloadPoller.StartIfNotRunning(RefreshDownloadsCoreAsync, TimeSpan.FromMilliseconds(600));
         }
-
-        _pollCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _pollCts = cts;
-        _ = PollDownloadsLoopAsync(cts);
     }
 
-    private async Task PollDownloadsLoopAsync(CancellationTokenSource cts)
+    public void Dispose()
     {
-        try
-        {
-            while (!cts.IsCancellationRequested && HasActiveDownloads)
-            {
-                await Task.Delay(600, cts.Token);
-                await RefreshDownloadsAsync();
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_pollCts, cts))
-            {
-                _pollCts = null;
-            }
-            cts.Dispose();
-        }
+        _downloadPoller.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

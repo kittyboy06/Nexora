@@ -13,13 +13,15 @@ public partial class App : Application
     public static MainWindow? MainWindowInstance { get; private set; }
     public static CompanionWindow? CompanionWindowInstance { get; private set; }
     public static MainViewModel? MainViewModelInstance { get; private set; }
+
     private TrayIconService? _trayIconService;
     private BackendSupervisor? _supervisor;
+    private HttpClient? _httpClient;
 
     public App()
     {
-        this.InitializeComponent();
-        this.UnhandledException += (sender, args) =>
+        InitializeComponent();
+        UnhandledException += (_, args) =>
         {
             var msg = $"[{DateTimeOffset.Now:O}] UnhandledException: {args.Message}\n{args.Exception}\n";
             try
@@ -28,15 +30,16 @@ public partial class App : Application
             }
             catch
             {
+                // Ignore log write failures
             }
         };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var httpClient = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:8000") };
-        var apiClient = new NexoraApiClient(httpClient);
-        _supervisor = new BackendSupervisor(httpClient);
+        _httpClient = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:8000") };
+        var apiClient = new NexoraApiClient(_httpClient);
+        _supervisor = new BackendSupervisor(_httpClient);
         var poller = new TaskPoller(apiClient);
 
         var composer = new TaskComposerViewModel(apiClient);
@@ -45,8 +48,6 @@ public partial class App : Application
         var chat = new ChatViewModel(apiClient);
         var skills = new SkillsViewModel(apiClient);
         var mcp = new McpViewModel(apiClient);
-
-        taskDetail.ApprovalRequested += approval => approvalDialog.SetApproval(approval);
 
         var mainViewModel = new MainViewModel(
             apiClient,
@@ -67,8 +68,7 @@ public partial class App : Application
         _trayIconService = new TrayIconService(
             window,
             onShowCompanion: ShowCompanionWindow,
-            onExit: ExitApplication
-        );
+            onExit: ExitApplication);
         _trayIconService.Initialize();
 
         var repoRoot = Directory.GetCurrentDirectory();
@@ -77,12 +77,24 @@ public partial class App : Application
 
     public static void ShowCompanionWindow()
     {
-        if (MainViewModelInstance == null) return;
+        if (MainViewModelInstance == null)
+        {
+            return;
+        }
 
         if (CompanionWindowInstance == null)
         {
-            CompanionWindowInstance = new CompanionWindow(MainViewModelInstance);
-            CompanionWindowInstance.Closed += (s, e) => CompanionWindowInstance = null;
+            var companion = new CompanionWindow(MainViewModelInstance);
+            void OnClosed(object sender, WindowEventArgs args)
+            {
+                companion.Closed -= OnClosed;
+                if (ReferenceEquals(CompanionWindowInstance, companion))
+                {
+                    CompanionWindowInstance = null;
+                }
+            }
+            companion.Closed += OnClosed;
+            CompanionWindowInstance = companion;
         }
         CompanionWindowInstance.Activate();
     }
@@ -91,6 +103,8 @@ public partial class App : Application
     {
         _trayIconService?.Dispose();
         _supervisor?.Dispose();
+        MainViewModelInstance?.Dispose();
+        _httpClient?.Dispose();
         CompanionWindowInstance?.Close();
         MainWindowInstance?.Close();
         Exit();

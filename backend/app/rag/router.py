@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import logging
+import asyncio
 from typing import Any, Optional
-from fastapi import APIRouter, HTTPException, Query, Request
 
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from backend.app.api.dependencies import require_app_state
 from backend.app.rag.models import (
     RagDirectoryIngestResult,
     RagDocumentRecord,
@@ -20,68 +22,70 @@ from backend.app.rag.models import (
     RagStatusResponse,
 )
 
-logger = logging.getLogger("nexora.rag.router")
-
 router = APIRouter(prefix="/api/rag", tags=["rag"])
 
-
-def _get_rag_service(request: Request):
-    svc = getattr(request.app.state, "rag_service", None)
-    if svc is None:
-        raise HTTPException(status_code=503, detail="RAG service is not initialized")
-    return svc
+_get_rag_service = require_app_state("rag_service", "RAG service is not initialized")
+_get_conv_service = require_app_state("conversation_service", "Conversation service is not initialized")
 
 
 @router.get("/status", response_model=RagStatusResponse, summary="Get RAG index status and statistics")
-async def get_rag_status(request: Request) -> RagStatusResponse:
-    return _get_rag_service(request).get_status()
+async def get_rag_status(svc: Any = Depends(_get_rag_service)) -> RagStatusResponse:
+    return await asyncio.to_thread(svc.get_status)
 
 
 @router.get("/model", response_model=RagModelConfigResponse, summary="Get optional RAG embedding model configuration")
-async def get_rag_model(request: Request) -> RagModelConfigResponse:
-    return _get_rag_service(request).get_model_config()
+async def get_rag_model(svc: Any = Depends(_get_rag_service)) -> RagModelConfigResponse:
+    return await asyncio.to_thread(svc.get_model_config)
 
 
 @router.post("/model", response_model=RagModelConfigResponse, summary="Select or clear optional GGUF RAG embedding model")
-async def set_rag_model(payload: RagModelConfigRequest, request: Request) -> RagModelConfigResponse:
-    svc = _get_rag_service(request)
+async def set_rag_model(
+    payload: RagModelConfigRequest,
+    svc: Any = Depends(_get_rag_service),
+) -> RagModelConfigResponse:
     try:
-        return svc.set_embedding_model(
+        return await asyncio.to_thread(
+            svc.set_embedding_model,
             model=payload.model,
             reembed_existing=payload.reembed_existing,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/documents", response_model=list[RagDocumentRecord], summary="List indexed RAG documents")
 async def list_rag_documents(
-    request: Request,
+    svc: Any = Depends(_get_rag_service),
     source_type: Optional[str] = Query(default=None),
     query: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[RagDocumentRecord]:
-    return _get_rag_service(request).list_documents(source_type=source_type, query=query, limit=limit)
+    return await asyncio.to_thread(svc.list_documents, source_type=source_type, query=query, limit=limit)
 
 
 @router.post("/ingest/file", response_model=RagIngestResult, summary="Ingest and index a file into RAG")
-async def ingest_rag_file(payload: RagIngestFileRequest, request: Request) -> RagIngestResult:
-    svc = _get_rag_service(request)
+async def ingest_rag_file(
+    payload: RagIngestFileRequest,
+    svc: Any = Depends(_get_rag_service),
+) -> RagIngestResult:
     try:
-        return svc.ingest_file(payload.path, force=payload.force)
+        return await asyncio.to_thread(svc.ingest_file, payload.path, force=payload.force)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, IsADirectoryError, PermissionError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/ingest/directory", response_model=RagDirectoryIngestResult, summary="Ingest matching files in a directory into RAG")
-async def ingest_rag_directory(payload: RagIngestDirectoryRequest, request: Request) -> RagDirectoryIngestResult:
-    svc = _get_rag_service(request)
+async def ingest_rag_directory(
+    payload: RagIngestDirectoryRequest,
+    svc: Any = Depends(_get_rag_service),
+) -> RagDirectoryIngestResult:
     try:
-        return svc.ingest_directory(
+        return await asyncio.to_thread(
+            svc.ingest_directory,
             path=payload.path,
             file_glob=payload.file_glob,
             recursive=payload.recursive,
@@ -89,13 +93,16 @@ async def ingest_rag_directory(payload: RagIngestDirectoryRequest, request: Requ
             force=payload.force,
         )
     except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/ingest/text", response_model=RagIngestResult, summary="Ingest raw text note into RAG")
-async def ingest_rag_text(payload: RagIngestTextRequest, request: Request) -> RagIngestResult:
-    svc = _get_rag_service(request)
-    return svc.ingest_text(
+async def ingest_rag_text(
+    payload: RagIngestTextRequest,
+    svc: Any = Depends(_get_rag_service),
+) -> RagIngestResult:
+    return await asyncio.to_thread(
+        svc.ingest_text,
         source_type=payload.source_type,
         source_id=payload.source_id,
         title=payload.title,
@@ -106,9 +113,12 @@ async def ingest_rag_text(payload: RagIngestTextRequest, request: Request) -> Ra
 
 
 @router.post("/query", response_model=RagQueryResponse, summary="Query hybrid FTS5 + vector RAG index")
-async def query_rag(payload: RagQueryRequest, request: Request) -> RagQueryResponse:
-    svc = _get_rag_service(request)
-    return svc.query(
+async def query_rag(
+    payload: RagQueryRequest,
+    svc: Any = Depends(_get_rag_service),
+) -> RagQueryResponse:
+    return await asyncio.to_thread(
+        svc.query,
         query_text=payload.query,
         top_k=payload.top_k,
         source_types=payload.source_types,
@@ -119,43 +129,53 @@ async def query_rag(payload: RagQueryRequest, request: Request) -> RagQueryRespo
 
 
 @router.delete("/documents/{doc_id}", summary="Remove an indexed document from RAG")
-async def delete_rag_document(doc_id: str, request: Request) -> dict[str, Any]:
-    svc = _get_rag_service(request)
-    deleted = svc.delete_document(doc_id)
+async def delete_rag_document(
+    doc_id: str,
+    svc: Any = Depends(_get_rag_service),
+) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(svc.delete_document, doc_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"RAG document '{doc_id}' not found")
     return {"deleted": True, "doc_id": doc_id}
 
 
 @router.post("/reindex/conversations", summary="Index all persisted conversations into RAG")
-async def reindex_conversations(request: Request) -> dict[str, Any]:
-    rag = _get_rag_service(request)
-    conv_svc = getattr(request.app.state, "conversation_service", None)
-    if conv_svc is None:
-        raise HTTPException(status_code=503, detail="Conversation service is not initialized")
-
+async def reindex_conversations(
+    rag: Any = Depends(_get_rag_service),
+    conv_svc: Any = Depends(_get_conv_service),
+) -> dict[str, Any]:
     convs = await conv_svc.list_conversations()
-    indexed = 0
-    skipped = 0
-    for conv in convs:
-        if not conv.messages:
-            continue
-        res = rag.ingest_conversation(conv)
-        if res.skipped_unchanged:
-            skipped += 1
-        else:
-            indexed += 1
-    return {"total_conversations": len(convs), "indexed": indexed, "skipped_unchanged": skipped}
+
+    def _index_all() -> dict[str, Any]:
+        indexed = 0
+        skipped = 0
+        for conv in convs:
+            if not conv.messages:
+                continue
+            res = rag.ingest_conversation(conv)
+            if res.skipped_unchanged:
+                skipped += 1
+            else:
+                indexed += 1
+        return {"total_conversations": len(convs), "indexed": indexed, "skipped_unchanged": skipped}
+
+    return await asyncio.to_thread(_index_all)
 
 
 @router.post("/reindex/capabilities", summary="Sync registered tools, MCP servers, and enabled skills into RAG")
-async def reindex_capabilities(request: Request) -> dict[str, Any]:
-    rag = _get_rag_service(request)
+async def reindex_capabilities(
+    request: Request,
+    rag: Any = Depends(_get_rag_service),
+) -> dict[str, Any]:
     tool_reg = getattr(request.app.state, "tool_registry", None)
     mcp_reg = getattr(request.app.state, "mcp_registry", None)
     skill_mgr = getattr(request.app.state, "skill_manager", None)
-    return {
-        "tools": rag.sync_tools(tool_reg),
-        "mcp_servers": rag.sync_mcp_servers(mcp_reg),
-        "skills": rag.sync_skills(skill_mgr),
-    }
+
+    def _sync() -> dict[str, Any]:
+        return {
+            "tools": rag.sync_tools(tool_reg),
+            "mcp_servers": rag.sync_mcp_servers(mcp_reg),
+            "skills": rag.sync_skills(skill_mgr),
+        }
+
+    return await asyncio.to_thread(_sync)

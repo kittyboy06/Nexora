@@ -129,7 +129,7 @@ class InteractiveBrowserSession:
             html = await page.content()
             title = await page.title()
             _, text, _ = extract_clean_text_from_html(html)
-            fenced = wrap_untrusted_evidence(text[:max_chars], source_url=page.url)
+            fenced = wrap_untrusted_evidence(text[:max_chars], url=page.url)
             return {"url": page.url, "title": title, "snapshot": fenced}
 
         return await self._run_coro(_op())

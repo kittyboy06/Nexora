@@ -2,19 +2,19 @@
 
 NEXORA is a local-first autonomous AI computer agent engineered for Windows 11.
 
-It combines **FastAPI**, **Pydantic v2**, and locally hosted **Ollama (`qwen3.5:9b`)** using a **Hybrid Planning Architecture**:
-* **Local LLM (`qwen3.5:9b`)**: Cognitive reasoning, structured JSON task planning, tool selection, failure log evaluation.
+It combines **FastAPI**, **Pydantic v2**, and an **in-process local GGUF runtime (`llama-cpp-python` + optional AirLLM)** using a **Hybrid Planning Architecture**:
+* **Local GGUF Models**: Cognitive reasoning, structured JSON task planning, tool selection, and failure log evaluation loaded from `MODELS_DIR` (`data/models/`) or downloaded via Hugging Face.
 * **Deterministic Python Engine**: Strict plan validation, execution limit enforcement, permission authorization, tri-state retries, state machine management, and atomic persistence.
 
-> **Execution Rule**: NEXORA never allows the LLM to execute code or tools directly. **Qwen proposes; Python validates, authorizes, and executes.**
+> **Execution Rule**: NEXORA never allows the LLM to execute code or tools directly. **Local models propose; Python validates, authorizes, and executes.**
 
 ---
 
 ## 1. System Requirements
 
 * **Operating System**: Windows 11
-* **Python**: 3.10+ (tested on Python 3.13)
-* **Local LLM Runtime**: [Ollama](https://ollama.ai) with `qwen3.5:9b` installed and running
+* **Python**: 3.13+
+* **Local LLM Runtime**: In-process `llama-cpp-python` with at least one `.gguf` quantization in `data/models/` (no external daemon required)
 
 ---
 
@@ -48,13 +48,16 @@ Key configuration parameters (`backend/.env`):
 |---|---|---|
 | `HOST` | `127.0.0.1` | Bind address |
 | `PORT` | `8000` | Port for the FastAPI server |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | URL of local Ollama daemon |
-| `OLLAMA_MODEL` | `qwen3.5:9b` | Default reasoning model |
-| `MODEL_ROUTER_MODEL` | `qwen3.5:9b` | Model used for first-pass task classification; set to an installed lightweight model for hybrid routing |
-| `MODEL_ROUTER_CONFIDENCE_THRESHOLD` | `0.65` | Confidence below which routing escalates to `OLLAMA_MODEL` |
+| `MODELS_DIR` | `data/models` | Directory scanned for local `.gguf` models |
+| `ACTIVE_MODEL` | `""` | Active GGUF model name (empty = auto-discover) |
+| `MODEL_N_CTX` | `8192` | Context window size for local GGUF inference |
+| `MODEL_N_GPU_LAYERS` | `-1` | GPU layer offload count (`-1` = auto/all) |
+| `MODEL_INFERENCE_TIMEOUT_SECONDS` | `180.0` | Per-inference timeout in seconds |
+| `MODEL_ROUTER_MODEL` | `""` | Optional lightweight routing model identifier |
+| `MODEL_ROUTER_CONFIDENCE_THRESHOLD` | `0.65` | Confidence below which routing escalates to the primary model |
 | `MODEL_PROFILES_FILE` | `data/model_profiles.json` | Specialist profile catalogue (multiple profiles may share a model) |
-| `INFERENCE_CONCURRENCY_LIMIT` | `1` | Max concurrent model generations (GPU guard) |
-| `INFERENCE_SEMAPHORE_TIMEOUT_SECONDS` | `5.0` | Max wait time before returning HTTP 503 `INFERENCE_BUSY` |
+| `INFERENCE_CONCURRENCY_LIMIT` | `4` | Max concurrent model generations |
+| `INFERENCE_SEMAPHORE_TIMEOUT_SECONDS` | `30.0` | Max wait time before returning HTTP 503 `INFERENCE_BUSY` |
 | `MAX_PLAN_STEPS` | `10` | Maximum steps permitted in a generated plan |
 | `MAX_EXECUTION_ITERATIONS` | `15` | Maximum tool execution iterations per task |
 | `MAX_RETRIES_PER_STEP` | `2` | Maximum transient retries per step |
@@ -85,7 +88,7 @@ Interactive OpenAPI Swagger documentation:
 
 ## 4. Running the Automated Test Suite
 
-All tests execute completely offline without requiring Ollama or a GPU:
+All tests execute completely offline without requiring a live model file or GPU:
 
 ```powershell
 $env:PYTHONPATH="."
@@ -96,12 +99,17 @@ python -m pytest backend/tests -v
 
 ## 5. API Endpoints
 
-### 5.1 Diagnostics & Chat
-* **`GET /api/health`**: Fast health check (independent of Ollama status).
-* **`GET /api/ollama/status`**: Detailed reachability and model availability.
-* **`GET /api/ollama/models`**: List installed local models.
-* **`GET /api/ollama/profiles`**: List configured specialist profiles and whether their models are installed.
-* **`POST /api/chat`**: Stateless conversational completion.
+### 5.1 Health, Models & Conversations
+* **`GET /api/health`**: Fast health check (independent of model loading state).
+* **`GET /api/models/status`**: Local GGUF and optional AirLLM runtime readiness and inventory.
+* **`GET /api/models`**: List installed local GGUF and registered AirLLM models.
+* **`POST /api/models/active`**: Activate and load a local model.
+* **`GET /api/models/profiles`**: List configured specialist profiles and local model availability.
+* **`POST /api/models/download`**: Start a quarantine-staged, SHA-256-verified Hugging Face `.gguf` download.
+* **`POST /api/conversations/{id}/messages/stream`**: Stateful Chat-First conversation turn with SSE token streaming and work-item drafting.
+* **`POST /api/conversations/{id}/cancel`**: Cancel an active in-flight generation.
+* **`POST /api/conversations/{id}/work-items/{work_item_id}/confirm`**: Confirm or reject a draft work item across Tasks, Research, Skills, MCP, Desktop Vision, and Scheduler.
+* **`GET /api/conversations/{id}/export`**: Export a secret-scrubbed Markdown transcript.
 
 ### 5.2 Autonomous Agent Engine (Phase 2)
 * **`POST /api/agent/tasks`**:

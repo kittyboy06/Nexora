@@ -1,13 +1,15 @@
-"""Agent tool wrapping Phase 10 SandboxOrchestrationService for isolated Python tool execution."""
+"""Agent tools wrapping Phase 10 SandboxOrchestrationService for isolated Python tool execution."""
 
 import ast
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
+
 from pydantic import BaseModel, Field
 
 from backend.app.models.agent import RiskLevel
 from backend.app.sandbox.bridge import GeneratedToolBridgeManager
 from backend.app.sandbox.models import (
     GeneratedToolProposal,
+    SandboxRunResult,
     SandboxRunStatus,
     TestCase,
 )
@@ -15,6 +17,44 @@ from backend.app.sandbox.registry import GeneratedToolRegistry
 from backend.app.sandbox.service import SandboxOrchestrationService
 from backend.app.tools.base import BaseTool
 from backend.app.tools.registry import ToolRegistry
+
+
+def _raise_sandbox_failure(result: SandboxRunResult, prefix: str = "Sandbox execution failed") -> NoReturn:
+    """Format a sandbox trial failure (dict or object test_results) and raise the appropriate exception."""
+    detail = result.stderr.strip() if result.stderr else ""
+    if not detail and result.test_results:
+        errors: list[str] = []
+        for tr in result.test_results:
+            err = tr.get("error") if isinstance(tr, dict) else getattr(tr, "error", None)
+            if err:
+                errors.append(str(err))
+        detail = "; ".join(errors)
+    msg = detail or f"{prefix} with status {result.status.value}"
+    if result.stderr and result.stderr.startswith("AST Security Validation Failed"):
+        raise ValueError(msg)
+    raise RuntimeError(msg)
+
+
+def _validate_required_runtime_args(code: str, name: str, args: dict[str, Any]) -> None:
+    """Verify Python syntax and confirm required function parameters are supplied."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid Python syntax in sandbox code: {exc}") from exc
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            positional = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
+            num_defaults = len(node.args.defaults)
+            req_pos = positional[: len(positional) - num_defaults] if num_defaults else positional
+            req_kw = [a.arg for a, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is None]
+            missing = [param for param in req_pos + req_kw if param not in args]
+            if missing:
+                raise ValueError(
+                    f"Missing required runtime_arguments for '{name}': {missing}. "
+                    "Provide concrete values for every parameter in runtime_arguments."
+                )
+            return
 
 
 class SandboxRunCodeArgs(BaseModel):
@@ -55,26 +95,7 @@ class SandboxRunCodeTool(BaseTool):
         **kwargs: Any,
     ) -> dict[str, Any]:
         args = runtime_arguments or {}
-        try:
-            tree = ast.parse(code)
-        except SyntaxError as exc:
-            raise ValueError(f"Invalid Python syntax in sandbox code: {exc}") from exc
-
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-                positional = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
-                num_defaults = len(node.args.defaults)
-                req_pos = positional[: len(positional) - num_defaults] if num_defaults else positional
-                req_kw = [
-                    a.arg for a, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is None
-                ]
-                missing = [param for param in req_pos + req_kw if param not in args]
-                if missing:
-                    raise ValueError(
-                        f"Missing required runtime_arguments for '{name}': {missing}. "
-                        "Provide concrete values for every parameter in runtime_arguments."
-                    )
-                break
+        _validate_required_runtime_args(code, name, args)
 
         proposal = GeneratedToolProposal(
             name=name,
@@ -85,29 +106,13 @@ class SandboxRunCodeTool(BaseTool):
                 TestCase(name="invalid_args_negative", inputs={"__unexpected_arg__": None}, is_negative=True),
             ],
         )
-        result = await self.sandbox_service.run_trial(
-            proposal=proposal,
-            mode="run",
-            runtime_arguments=args,
-        )
+        result = await self.sandbox_service.run_trial(proposal=proposal, mode="run", runtime_arguments=args)
         if result.status != SandboxRunStatus.EXECUTION_SUCCESS:
-            detail = result.stderr.strip() if result.stderr else ""
-            if not detail and result.test_results:
-                detail = "; ".join(
-                    tr.error for tr in result.test_results if getattr(tr, "error", None)
-                )
-            msg = detail or f"Sandbox execution failed with status {result.status.value}"
-            if result.stderr and result.stderr.startswith("AST Security Validation Failed"):
-                raise ValueError(msg)
-            raise RuntimeError(msg)
+            _raise_sandbox_failure(result, prefix="Sandbox execution failed")
 
         promoted_name: Optional[str] = None
         if promote and self.generated_registry and self.bridge_manager:
-            record = self.generated_registry.promote(
-                proposal=proposal,
-                evidence=result,
-                reviewer="agent",
-            )
+            record = self.generated_registry.promote(proposal=proposal, evidence=result, reviewer="agent")
             self.bridge_manager.register_tool(record)
             promoted_name = f"gen__{name}"
 
@@ -125,10 +130,7 @@ class SandboxProposeToolArgs(BaseModel):
     description: str = Field(..., min_length=1, description="Clear description of the reusable tool")
     code: str = Field(..., min_length=1, description="Python source defining function matching `name`")
     test_inputs: dict[str, Any] = Field(default_factory=dict, description="Concrete test kwargs for sandbox trial")
-    args_schema_json: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Optional JSON Schema for tool parameters",
-    )
+    args_schema_json: dict[str, Any] = Field(default_factory=dict, description="Optional JSON Schema for tool parameters")
 
 
 class SandboxProposeTool(BaseTool):
@@ -162,9 +164,6 @@ class SandboxProposeTool(BaseTool):
     ) -> dict[str, Any]:
         if not self.generated_registry or not self.bridge_manager:
             raise RuntimeError("GeneratedToolRegistry and BridgeManager are required for sandbox_propose_tool.")
-        if self.bridge_manager.tool_registry.get(name) is not None and not name.startswith("gen__"):
-            # Native tools live under <name>; generated tools are safely namespaced as gen__<name>
-            pass
 
         inputs = test_inputs or {}
         try:
@@ -182,31 +181,16 @@ class SandboxProposeTool(BaseTool):
                 TestCase(name="trial_negative", inputs={"__unexpected_arg__": None}, is_negative=True),
             ],
         )
-        result = await self.sandbox_service.run_trial(
-            proposal=proposal,
-            mode="run",
-            runtime_arguments=inputs,
-        )
+        result = await self.sandbox_service.run_trial(proposal=proposal, mode="run", runtime_arguments=inputs)
         if result.status != SandboxRunStatus.EXECUTION_SUCCESS:
-            detail = result.stderr.strip() if result.stderr else ""
-            if not detail and result.test_results:
-                detail = "; ".join(tr.error for tr in result.test_results if getattr(tr, "error", None))
-            msg = detail or f"Sandbox trial failed with status {result.status.value}"
-            if result.stderr and result.stderr.startswith("AST Security Validation Failed"):
-                raise ValueError(msg)
-            raise RuntimeError(msg)
+            _raise_sandbox_failure(result, prefix="Sandbox trial failed")
 
-        record = self.generated_registry.promote(
-            proposal=proposal,
-            evidence=result,
-            reviewer="operator",
-        )
+        record = self.generated_registry.promote(proposal=proposal, evidence=result, reviewer="operator")
         self.bridge_manager.register_tool(record)
-        gen_name = f"gen__{name}"
         return {
             "run_id": result.run_id,
             "status": result.status.value,
-            "registered_tool": gen_name,
+            "registered_tool": f"gen__{name}",
             "output": result.output,
             "execution_time_ms": result.execution_time_ms,
         }
@@ -219,16 +203,10 @@ def register_sandbox_tools(
     bridge_manager: Optional[GeneratedToolBridgeManager] = None,
 ) -> list[str]:
     """Register Sandbox execution/proposal tools into ToolRegistry."""
-    run_tool = SandboxRunCodeTool(
-        sandbox_service=sandbox_service,
-        generated_registry=generated_registry,
-        bridge_manager=bridge_manager,
-    )
-    propose_tool = SandboxProposeTool(
-        sandbox_service=sandbox_service,
-        generated_registry=generated_registry,
-        bridge_manager=bridge_manager,
-    )
-    registry.register(run_tool)
-    registry.register(propose_tool)
-    return [run_tool.name, propose_tool.name]
+    tools = [
+        SandboxRunCodeTool(sandbox_service, generated_registry, bridge_manager),
+        SandboxProposeTool(sandbox_service, generated_registry, bridge_manager),
+    ]
+    for tool in tools:
+        registry.register(tool)
+    return [tool.name for tool in tools]

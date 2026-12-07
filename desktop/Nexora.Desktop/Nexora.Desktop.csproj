@@ -36,7 +36,7 @@
     </Content>
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('Resources\nexora-server.exe')">
+  <ItemGroup Condition="'$(Configuration)' == 'Release' And Exists('Resources\nexora-server.exe')">
     <EmbeddedResource Include="Resources\nexora-server.exe">
       <LogicalName>nexora-server.exe</LogicalName>
     </EmbeddedResource>

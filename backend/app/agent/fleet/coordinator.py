@@ -1,9 +1,9 @@
 """Sequential Fleet Coordinator executing DAG nodes under InferenceGuard with fail-fast safety."""
 
-import asyncio
-import logging
 from collections import defaultdict, deque
+import logging
 from typing import Any, Awaitable, Callable
+
 from backend.app.agent.fleet.catalog import SpecialistCatalog
 from backend.app.agent.fleet.models import (
     Artifact,
@@ -32,6 +32,7 @@ class FleetCoordinator:
         skill_composer: Any | None = None,
         rag_service: Any | None = None,
         cache_service: Any | None = None,
+        model_service: Any | None = None,
     ) -> None:
         self.catalog = catalog or SpecialistCatalog()
         self.tool_registry = tool_registry or ToolRegistry()
@@ -40,6 +41,7 @@ class FleetCoordinator:
         self.skill_composer = skill_composer
         self.rag_service = rag_service
         self.cache_service = cache_service
+        self.model_service = model_service
 
     async def execute_fleet(self, plan: FleetPlan) -> FleetResult:
         """Execute a fleet plan sequentially following topological order.
@@ -210,11 +212,30 @@ class FleetCoordinator:
                     queue.append(grandchild)
 
     async def _run_node_internal(self, runtime: AgentRuntime, node: FleetNode) -> Any:
-        """Internal dispatch invoking the provided node_runner or simulated completion."""
+        """Execute node via injected runner, live ModelProvider reasoning, or fallback ack."""
         if self.node_runner:
             return await self.node_runner(runtime, node)
-        
-        # Default fallback returns structured acknowledgment
+
+        if self.model_service is not None:
+            from backend.app.models.chat import ChatMessage, ChatRequest
+
+            resp = await self.model_service.generate_chat(
+                ChatRequest(
+                    messages=[
+                        ChatMessage(role="system", content=runtime.build_system_prompt()),
+                        ChatMessage(role="user", content=node.objective),
+                    ],
+                    temperature=0.2,
+                )
+            )
+            return {
+                "node_id": node.node_id,
+                "role": node.role,
+                "objective": node.objective,
+                "status": "completed",
+                "output": resp.message.content,
+            }
+
         return {
             "node_id": node.node_id,
             "role": node.role,

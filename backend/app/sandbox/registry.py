@@ -1,12 +1,13 @@
 """Versioned Catalog and Lifecycle Registry for Approved Generated Tools."""
 
 import hashlib
-import json
 import shutil
 import time
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.app.core.json_utils import read_json_file, write_json_atomic
+from backend.app.core.paths import sanitize_identifier_segment
 from backend.app.sandbox.models import (
     GeneratedToolManifest,
     GeneratedToolProposal,
@@ -24,24 +25,22 @@ class GeneratedToolRegistry:
         self.catalog_dir.mkdir(parents=True, exist_ok=True)
 
     def _tool_dir(self, tool_name: str) -> Path:
-        return self.catalog_dir / tool_name
+        return self.catalog_dir / sanitize_identifier_segment(tool_name, label="tool_name")
+
+    def _version_dir(self, tool_name: str, version: str) -> Path:
+        return self._tool_dir(tool_name) / sanitize_identifier_segment(version, label="version")
 
     def _meta_path(self, tool_name: str) -> Path:
         return self._tool_dir(tool_name) / "meta.json"
 
     def _read_meta(self, tool_name: str) -> dict[str, Any]:
-        meta_file = self._meta_path(tool_name)
-        if meta_file.exists():
-            try:
-                return json.loads(meta_file.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+        data = read_json_file(self._meta_path(tool_name))
+        if isinstance(data, dict):
+            return data
         return {"active_version": "1.0.0", "is_enabled": True}
 
     def _write_meta(self, tool_name: str, meta: dict[str, Any]) -> None:
-        meta_file = self._meta_path(tool_name)
-        meta_file.parent.mkdir(parents=True, exist_ok=True)
-        meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        write_json_atomic(self._meta_path(tool_name), meta)
 
     def promote(
         self,
@@ -51,13 +50,11 @@ class GeneratedToolRegistry:
         version: Optional[str] = None,
     ) -> GeneratedToolRecord:
         """Promote a validated proposal with proven sandbox trial evidence to the versioned catalog."""
-        # Verification 1: Evidence must prove sandbox test pass
         if evidence.status not in (SandboxRunStatus.TESTS_PASSED, SandboxRunStatus.EXECUTION_SUCCESS):
             raise ValueError(
                 f"Cannot promote tool '{proposal.name}': trial run status was '{evidence.status.value}', expected TESTS_PASSED"
             )
 
-        # Verification 2: Bit-for-bit SHA256 match
         current_sha256 = hashlib.sha256(proposal.code.encode("utf-8")).hexdigest()
         if evidence.source_sha256 != current_sha256:
             raise ValueError(
@@ -68,26 +65,23 @@ class GeneratedToolRegistry:
         tool_dir.mkdir(parents=True, exist_ok=True)
 
         meta = self._read_meta(proposal.name)
-        target_version = version or meta.get("active_version", "1.0.0")
+        target_version = sanitize_identifier_segment(
+            version or str(meta.get("active_version", "1.0.0")),
+            label="version",
+        )
+        version_dir = self._version_dir(proposal.name, target_version)
 
-        # If this version already exists, auto-increment patch version
-        version_dir = tool_dir / target_version
         if version_dir.exists() and not version:
             parts = target_version.split(".")
             if len(parts) == 3 and parts[-1].isdigit():
                 parts[-1] = str(int(parts[-1]) + 1)
                 target_version = ".".join(parts)
-                version_dir = tool_dir / target_version
+                version_dir = self._version_dir(proposal.name, target_version)
 
         version_dir.mkdir(parents=True, exist_ok=True)
-
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-        # Write tool.py
-        code_file = version_dir / "tool.py"
-        code_file.write_text(proposal.code, encoding="utf-8")
-
-        # Create Manifest
+        (version_dir / "tool.py").write_text(proposal.code, encoding="utf-8")
         manifest = GeneratedToolManifest(
             name=proposal.name,
             version=target_version,
@@ -98,23 +92,20 @@ class GeneratedToolRegistry:
             source_sha256=current_sha256,
             created_at=now_iso,
         )
-        manifest_file = version_dir / "manifest.json"
-        manifest_file.write_text(json.dumps(manifest.model_dump(), indent=2), encoding="utf-8")
+        write_json_atomic(version_dir / "manifest.json", manifest.model_dump())
 
-        # Audit History
-        audit_entry = {
-            "action": "PROMOTE",
-            "version": target_version,
-            "reviewer": reviewer,
-            "evidence_run_id": evidence.run_id,
-            "source_sha256": current_sha256,
-            "timestamp": now_iso,
-        }
-        audit_file = version_dir / "audit.json"
-        audit_history: list[dict[str, Any]] = [audit_entry]
-        audit_file.write_text(json.dumps(audit_history, indent=2), encoding="utf-8")
+        audit_history = [
+            {
+                "action": "PROMOTE",
+                "version": target_version,
+                "reviewer": reviewer,
+                "evidence_run_id": evidence.run_id,
+                "source_sha256": current_sha256,
+                "timestamp": now_iso,
+            }
+        ]
+        write_json_atomic(version_dir / "audit.json", audit_history)
 
-        # Update meta.json
         meta["active_version"] = target_version
         meta["is_enabled"] = True
         self._write_meta(proposal.name, meta)
@@ -133,31 +124,25 @@ class GeneratedToolRegistry:
             return None
 
         meta = self._read_meta(tool_name)
-        target_version = version or meta.get("active_version", "1.0.0")
-        version_dir = tool_dir / target_version
-
-        if not version_dir.exists():
-            return None
-
+        target_version = version or str(meta.get("active_version", "1.0.0"))
+        version_dir = self._version_dir(tool_name, target_version)
         manifest_file = version_dir / "manifest.json"
         code_file = version_dir / "tool.py"
-        audit_file = version_dir / "audit.json"
-
         if not manifest_file.exists() or not code_file.exists():
             return None
 
+        manifest_data = read_json_file(manifest_file)
+        if not isinstance(manifest_data, dict):
+            return None
         try:
-            manifest_data = json.loads(manifest_file.read_text(encoding="utf-8"))
             manifest = GeneratedToolManifest.model_validate(manifest_data)
             code = code_file.read_text(encoding="utf-8")
-            audit_history = []
-            if audit_file.exists():
-                audit_history = json.loads(audit_file.read_text(encoding="utf-8"))
-
+            raw_audit = read_json_file(version_dir / "audit.json", default=[])
+            audit_history = raw_audit if isinstance(raw_audit, list) else []
             return GeneratedToolRecord(
                 manifest=manifest,
                 code=code,
-                is_enabled=meta.get("is_enabled", True),
+                is_enabled=bool(meta.get("is_enabled", True)),
                 audit_history=audit_history,
             )
         except Exception:
@@ -165,16 +150,14 @@ class GeneratedToolRegistry:
 
     def list_tools(self) -> list[GeneratedToolRecord]:
         """List all registered generated tools with their currently active version."""
-        records: list[GeneratedToolRecord] = []
         if not self.catalog_dir.exists():
-            return records
-
+            return []
+        records: list[GeneratedToolRecord] = []
         for tool_path in self.catalog_dir.iterdir():
             if tool_path.is_dir():
                 tool_rec = self.get_tool(tool_path.name)
                 if tool_rec:
                     records.append(tool_rec)
-
         return sorted(records, key=lambda r: r.manifest.name)
 
     def list_versions(self, tool_name: str) -> list[str]:
@@ -182,20 +165,16 @@ class GeneratedToolRegistry:
         tool_dir = self._tool_dir(tool_name)
         if not tool_dir.exists():
             return []
-
-        versions: list[str] = []
-        for v_path in tool_dir.iterdir():
-            if v_path.is_dir() and (v_path / "manifest.json").exists():
-                versions.append(v_path.name)
-
-        return sorted(versions)
+        return sorted(
+            v_path.name
+            for v_path in tool_dir.iterdir()
+            if v_path.is_dir() and (v_path / "manifest.json").exists()
+        )
 
     def set_enabled(self, tool_name: str, is_enabled: bool) -> bool:
         """Enable or disable an existing generated tool."""
-        tool_dir = self._tool_dir(tool_name)
-        if not tool_dir.exists():
+        if not self._tool_dir(tool_name).exists():
             return False
-
         meta = self._read_meta(tool_name)
         meta["is_enabled"] = is_enabled
         self._write_meta(tool_name, meta)
@@ -203,8 +182,7 @@ class GeneratedToolRegistry:
 
     def rollback(self, tool_name: str, target_version: str) -> bool:
         """Roll back the active version of a generated tool to an earlier version."""
-        tool_dir = self._tool_dir(tool_name)
-        version_dir = tool_dir / target_version
+        version_dir = self._version_dir(tool_name, target_version)
         if not version_dir.exists() or not (version_dir / "manifest.json").exists():
             return False
 
@@ -213,23 +191,18 @@ class GeneratedToolRegistry:
         meta["active_version"] = target_version
         self._write_meta(tool_name, meta)
 
-        # Append rollback event to target version audit log
         audit_file = version_dir / "audit.json"
-        audit_history: list[dict[str, Any]] = []
-        if audit_file.exists():
-            try:
-                audit_history = json.loads(audit_file.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        audit_history.append({
-            "action": "ROLLBACK",
-            "from_version": old_version,
-            "to_version": target_version,
-            "timestamp": now_iso,
-        })
-        audit_file.write_text(json.dumps(audit_history, indent=2), encoding="utf-8")
+        raw_audit = read_json_file(audit_file, default=[])
+        audit_history = list(raw_audit) if isinstance(raw_audit, list) else []
+        audit_history.append(
+            {
+                "action": "ROLLBACK",
+                "from_version": old_version,
+                "to_version": target_version,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+        )
+        write_json_atomic(audit_file, audit_history)
         return True
 
     def delete_tool(self, tool_name: str) -> bool:

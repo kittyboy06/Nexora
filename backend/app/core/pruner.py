@@ -1,26 +1,17 @@
-"""Automated Quarantine and Ephemeral Data Pruner (Phase 14).
-
-Enforces strict 24-hour TTL data retention policies for:
-- Remote web download quarantines (`data/quarantine/*`).
-- Ephemeral inspection artifacts and temporary desktop captures.
-"""
+"""Automated Quarantine and Ephemeral Data Pruner (Phase 14)."""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 import logging
 import os
 from pathlib import Path
-import shutil
 import time
 from typing import Any, Optional
 
-from backend.app.core.config import Settings
-
 logger = logging.getLogger("nexora.core.pruner")
 
-DEFAULT_QUARANTINE_TTL_SECONDS = 24.0 * 3600.0  # 24 Hours
+DEFAULT_QUARANTINE_TTL_SECONDS = 24.0 * 3600.0
 
 
 class QuarantinePruner:
@@ -37,10 +28,7 @@ class QuarantinePruner:
         self._running = False
 
     def prune(self, max_age_seconds: Optional[float] = None) -> dict[str, Any]:
-        """
-        Scan quarantine directory and delete files older than max_age_seconds.
-        Safely purges empty directories following file removal.
-        """
+        """Scan quarantine directory and delete files older than max_age_seconds."""
         cutoff_age = max_age_seconds if max_age_seconds is not None else self.max_age_seconds
         now = time.time()
         scanned_count = 0
@@ -55,16 +43,14 @@ class QuarantinePruner:
                 "status": "directory_not_found",
             }
 
-        # Scan all regular files recursively
-        for root, dirs, files in os.walk(self.quarantine_dir, topdown=False):
+        for root, _dirs, files in os.walk(self.quarantine_dir, topdown=False):
             root_path = Path(root)
             for fname in files:
                 fpath = root_path / fname
                 try:
                     scanned_count += 1
                     stat = fpath.stat()
-                    file_age = now - stat.st_mtime
-                    if file_age >= cutoff_age:
+                    if (now - stat.st_mtime) >= cutoff_age:
                         f_size = stat.st_size
                         fpath.unlink(missing_ok=True)
                         pruned_count += 1
@@ -73,7 +59,6 @@ class QuarantinePruner:
                 except OSError as exc:
                     logger.warning("Error inspecting/deleting quarantine file %s: %s", fpath, exc)
 
-            # Clean empty directories (except root quarantine dir itself)
             if root_path != self.quarantine_dir:
                 try:
                     if not any(root_path.iterdir()):
@@ -97,10 +82,9 @@ class QuarantinePruner:
         }
 
     async def _loop(self, sweep_interval_seconds: float) -> None:
-        """Periodic background sweep loop."""
         while self._running:
             try:
-                self.prune()
+                await asyncio.to_thread(self.prune)
             except Exception as exc:
                 logger.error("Unexpected error during scheduled quarantine pruning: %s", exc)
             try:
@@ -126,4 +110,3 @@ class QuarantinePruner:
             except asyncio.CancelledError:
                 pass
         self._pruner_task = None
-        logger.info("Quarantine background pruner stopped.")

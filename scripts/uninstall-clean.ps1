@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Supports two operating modes:
-    - DataOnly: Purges state, logs, tasks, memories, and schedules inside data/. Preserves code, git, and configuration.
-    - FactoryReset: Performs full sanitization. Cleans data/, build artifacts (bin/obj), diagnostics, and test caches.
+    - DataOnly: Purges mutable state inside data/ while preserving .gitkeep markers and model_profiles.json.
+    - FactoryReset: Performs full sanitization including build artifacts (bin/obj/build), ephemeral diagnostics, and test caches.
 
 .PARAMETER Mode
     Reset mode: 'DataOnly' or 'FactoryReset'. Default is 'DataOnly'.
@@ -27,8 +27,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
@@ -47,35 +47,36 @@ if (-not $Force) {
 }
 
 $DataDir = Join-Path $ProjectRoot "data"
+$preservedNames = @(".gitkeep", "model_profiles.json")
 
-# -------------------------------------------------------------------------
-# Mode: DataOnly
-# -------------------------------------------------------------------------
 Write-Host "[1/2] Purging runtime state in $DataDir..." -ForegroundColor Yellow
 if (Test-Path $DataDir) {
     Get-ChildItem -Path $DataDir | ForEach-Object {
-        try {
-            Remove-Item -Path $_.FullName -Recurse -Force
+        if ($preservedNames -contains $_.Name) {
+            return
+        }
+        if ($_.PSIsContainer) {
+            Get-ChildItem -Path $_.FullName -Force | Where-Object { $_.Name -ne ".gitkeep" } | ForEach-Object {
+                Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "      [CLEANED] $($_.Name)" -ForegroundColor Green
+        } else {
+            Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue
             Write-Host "      [DELETED] $($_.Name)" -ForegroundColor Green
-        } catch {
-            Write-Host "      [WARN] Could not delete $($_.FullName): $_" -ForegroundColor DarkYellow
         }
     }
 } else {
     Write-Host "      [INFO] Data directory does not exist. Nothing to purge." -ForegroundColor Green
 }
 
-# -------------------------------------------------------------------------
-# Mode: FactoryReset
-# -------------------------------------------------------------------------
 if ($Mode -eq "FactoryReset") {
     Write-Host ""
-    Write-Host "[2/2] Performing Factory Reset (purging build artifacts, caches, and diagnostics)..." -ForegroundColor Yellow
+    Write-Host "[2/2] Performing Factory Reset (purging build artifacts and caches)..." -ForegroundColor Yellow
 
-    # Diagnostics and temporary backups
     $dirsToPurge = @(
         (Join-Path $ProjectRoot "diagnostics"),
-        (Join-Path $ProjectRoot ".pytest_cache")
+        (Join-Path $ProjectRoot ".pytest_cache"),
+        (Join-Path $ProjectRoot "build")
     )
 
     foreach ($d in $dirsToPurge) {
@@ -85,13 +86,11 @@ if ($Mode -eq "FactoryReset") {
         }
     }
 
-    # Clean __pycache__
     Get-ChildItem -Path $ProjectRoot -Recurse -Filter "__pycache__" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
     Write-Host "      [PURGED] Python __pycache__ directories." -ForegroundColor Green
 
-    # Clean .NET bin and obj
     $desktopDir = Join-Path $ProjectRoot "desktop"
     if (Test-Path $desktopDir) {
         Get-ChildItem -Path $desktopDir -Recurse -Include "bin", "obj" -Directory -ErrorAction SilentlyContinue | ForEach-Object {

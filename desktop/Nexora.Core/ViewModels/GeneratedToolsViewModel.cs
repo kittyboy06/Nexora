@@ -11,15 +11,9 @@ using Nexora.Desktop.Services;
 
 namespace Nexora.Desktop.ViewModels;
 
-public partial class GeneratedToolsViewModel : ObservableObject
+public partial class GeneratedToolsViewModel : ViewModelBase
 {
-    private readonly INexoraApiClient _apiClient;
-
-    [ObservableProperty]
-    private bool _isLoading;
-
-    [ObservableProperty]
-    private string _statusMessage = string.Empty;
+    private readonly IToolsAndSandboxApi _apiClient;
 
     [ObservableProperty]
     private GeneratedToolRecordDto? _selectedTool;
@@ -33,7 +27,6 @@ public partial class GeneratedToolsViewModel : ObservableObject
     [ObservableProperty]
     private SandboxRunResultDto? _latestTrialResult;
 
-    // Proposal Form Fields
     [ObservableProperty]
     private string _proposalName = string.Empty;
 
@@ -49,188 +42,134 @@ public partial class GeneratedToolsViewModel : ObservableObject
     [ObservableProperty]
     private string _proposalExpectedOutput = string.Empty;
 
+    [ObservableProperty]
+    private string _toolSearchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedSourceFilter = "All";
+
     public ObservableCollection<GeneratedToolRecordDto> Tools { get; } = new();
     public ObservableCollection<SandboxRunResultDto> EvidenceRuns { get; } = new();
     public ObservableCollection<string> ToolVersions { get; } = new();
-
-    // Central Tool Marketplace (Installed Tools, Permissions, Execution History)
     public ObservableCollection<CentralToolItemDto> RegisteredTools { get; } = new();
     public ObservableCollection<CentralToolItemDto> FilteredRegisteredTools { get; } = new();
     public ObservableCollection<ToolExecutionEntryDto> ExecutionHistory { get; } = new();
 
     public IReadOnlyList<string> SourceFilterOptions { get; } = new[] { "All", "Native", "MCP", "Generated" };
-
-    [ObservableProperty]
-    private string _toolSearchQuery = string.Empty;
+    public string MarketplaceSummaryLabel => $"{RegisteredTools.Count} tools · {RegisteredTools.Count(t => t.Enabled)} enabled";
 
     partial void OnToolSearchQueryChanged(string value) => ApplyToolFilters();
-
-    [ObservableProperty]
-    private string _selectedSourceFilter = "All";
-
     partial void OnSelectedSourceFilterChanged(string value) => ApplyToolFilters();
 
-    public GeneratedToolsViewModel(INexoraApiClient apiClient)
+    public GeneratedToolsViewModel(IToolsAndSandboxApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
     }
 
     [RelayCommand]
-    public async Task LoadAllAsync()
-    {
-        IsLoading = true;
-        StatusMessage = "Loading generated tools and sandbox evidence...";
-        try
+    public Task LoadAllAsync() => RunBusyAsync(
+        "Loading generated tools and sandbox evidence...",
+        async () =>
         {
-            var tools = await _apiClient.ListGeneratedToolsAsync();
-            Tools.Clear();
-            foreach (var t in tools)
-            {
-                Tools.Add(t);
-            }
-
-            var evidence = await _apiClient.ListSandboxEvidenceAsync(50);
-            EvidenceRuns.Clear();
-            foreach (var ev in evidence)
-            {
-                EvidenceRuns.Add(ev);
-            }
-
+            Tools.ReplaceAll(await _apiClient.ListGeneratedToolsAsync());
+            EvidenceRuns.ReplaceAll(await _apiClient.ListSandboxEvidenceAsync(50));
             await LoadMarketplaceInternalAsync();
             StatusMessage = $"Loaded {Tools.Count} tools, {EvidenceRuns.Count} evidence records.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to load data: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+        },
+        ex => $"Failed to load data: {ex.Message}");
 
     [RelayCommand]
-    public async Task LoadMarketplaceAsync()
-    {
-        IsLoading = true;
-        try
+    public Task LoadMarketplaceAsync() => RunBusyAsync(
+        busyMessage: null,
+        async () =>
         {
             await LoadMarketplaceInternalAsync();
             StatusMessage = $"Loaded {RegisteredTools.Count} tools and {ExecutionHistory.Count} execution entries.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to load tool marketplace: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+        },
+        ex => $"Failed to load tool marketplace: {ex.Message}");
 
     private async Task LoadMarketplaceInternalAsync()
     {
-        var registered = await _apiClient.GetRegisteredToolsAsync() ?? System.Array.Empty<CentralToolItemDto>();
-        RegisteredTools.Clear();
-        foreach (var item in registered)
-        {
-            RegisteredTools.Add(item);
-        }
+        RegisteredTools.ReplaceAll(await _apiClient.GetRegisteredToolsAsync());
         ApplyToolFilters();
-
-        var history = await _apiClient.GetToolExecutionHistoryAsync(limit: 100) ?? System.Array.Empty<ToolExecutionEntryDto>();
-        ExecutionHistory.Clear();
-        foreach (var entry in history)
-        {
-            ExecutionHistory.Add(entry);
-        }
+        ExecutionHistory.ReplaceAll(await _apiClient.GetToolExecutionHistoryAsync(limit: 100));
     }
-
-    public string MarketplaceSummaryLabel => $"{RegisteredTools.Count} tools · {RegisteredTools.Count(t => t.Enabled)} enabled";
 
     private void ApplyToolFilters()
     {
         var query = (ToolSearchQuery ?? string.Empty).Trim();
         var src = (SelectedSourceFilter ?? "All").Trim();
-        FilteredRegisteredTools.Clear();
-        foreach (var item in RegisteredTools)
-        {
-            if (!string.Equals(src, "All", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(item.Source, src, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            if (!string.IsNullOrEmpty(query)
-                && !item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !item.Category.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            FilteredRegisteredTools.Add(item);
-        }
+        var filtered = RegisteredTools.Where(item =>
+            (string.Equals(src, "All", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Source, src, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrEmpty(query)
+                || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Category.Contains(query, StringComparison.OrdinalIgnoreCase)));
+
+        FilteredRegisteredTools.ReplaceAll(filtered);
         OnPropertyChanged(nameof(MarketplaceSummaryLabel));
     }
 
     [RelayCommand]
-    public async Task ToggleRegisteredToolAsync(CentralToolItemDto? item)
-    {
-        if (item == null) return;
-        try
-        {
-            var updated = await _apiClient.PatchRegisteredToolAsync(
-                item.Name,
-                new CentralToolPatchRequestDto { Enabled = !item.Enabled });
-            if (updated != null)
-            {
-                ReplaceRegisteredTool(updated);
-                StatusMessage = $"Tool '{updated.Name}' is now {(updated.Enabled ? "enabled" : "disabled")}.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed updating tool '{item.Name}': {ex.Message}";
-        }
-    }
+    public Task ToggleRegisteredToolAsync(CentralToolItemDto? item) => item == null
+        ? Task.CompletedTask
+        : PatchRegisteredToolAsync(
+            item,
+            new CentralToolPatchRequestDto { Enabled = !item.Enabled },
+            updated => $"Tool '{updated.Name}' is now {(updated.Enabled ? "enabled" : "disabled")}.",
+            $"Failed updating tool '{item.Name}'");
 
     [RelayCommand]
-    public async Task CycleRegisteredToolRiskAsync(CentralToolItemDto? item)
+    public Task CycleRegisteredToolRiskAsync(CentralToolItemDto? item)
     {
-        if (item == null) return;
+        if (item == null)
+        {
+            return Task.CompletedTask;
+        }
+
         var nextRisk = item.RiskLevel switch
         {
             "SAFE" => "CONTROLLED",
             "CONTROLLED" => "SENSITIVE",
             _ => "SAFE"
         };
+        return PatchRegisteredToolAsync(
+            item,
+            new CentralToolPatchRequestDto { RiskLevel = nextRisk },
+            updated => $"Tool '{updated.Name}' risk level set to {updated.RiskLevel}.",
+            "Failed updating risk level");
+    }
+
+    private async Task PatchRegisteredToolAsync(
+        CentralToolItemDto item,
+        CentralToolPatchRequestDto patch,
+        Func<CentralToolItemDto, string> successMessage,
+        string errorPrefix)
+    {
         try
         {
-            var updated = await _apiClient.PatchRegisteredToolAsync(
-                item.Name,
-                new CentralToolPatchRequestDto { RiskLevel = nextRisk });
-            if (updated != null)
+            var updated = await _apiClient.PatchRegisteredToolAsync(item.Name, patch);
+            if (updated == null)
             {
-                ReplaceRegisteredTool(updated);
-                StatusMessage = $"Tool '{updated.Name}' risk level set to {updated.RiskLevel}.";
+                return;
             }
+
+            for (var i = 0; i < RegisteredTools.Count; i++)
+            {
+                if (RegisteredTools[i].Name == updated.Name)
+                {
+                    RegisteredTools[i] = updated;
+                    break;
+                }
+            }
+            ApplyToolFilters();
+            StatusMessage = successMessage(updated);
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Failed updating risk level: {ex.Message}";
+            StatusMessage = $"{errorPrefix}: {ex.Message}";
         }
-    }
-
-    private void ReplaceRegisteredTool(CentralToolItemDto updated)
-    {
-        for (var i = 0; i < RegisteredTools.Count; i++)
-        {
-            if (RegisteredTools[i].Name == updated.Name)
-            {
-                RegisteredTools[i] = updated;
-                break;
-            }
-        }
-        ApplyToolFilters();
     }
 
     [RelayCommand]
@@ -238,15 +177,14 @@ public partial class GeneratedToolsViewModel : ObservableObject
     {
         SelectedTool = tool;
         ToolVersions.Clear();
-        if (tool == null) return;
+        if (tool == null)
+        {
+            return;
+        }
 
         try
         {
-            var versions = await _apiClient.ListGeneratedToolVersionsAsync(tool.Manifest.Name);
-            foreach (var v in versions)
-            {
-                ToolVersions.Add(v);
-            }
+            ToolVersions.ReplaceAll(await _apiClient.ListGeneratedToolVersionsAsync(tool.Manifest.Name));
         }
         catch (Exception ex)
         {
@@ -254,214 +192,177 @@ public partial class GeneratedToolsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    public async Task ValidateProposalAsync()
+    private bool ValidateProposalInputs()
     {
-        if (string.IsNullOrWhiteSpace(ProposalName) || string.IsNullOrWhiteSpace(ProposalCode))
+        if (!string.IsNullOrWhiteSpace(ProposalName) && !string.IsNullOrWhiteSpace(ProposalCode))
         {
-            StatusMessage = "Tool Name and Code are required.";
-            return;
+            return true;
         }
 
-        IsLoading = true;
-        StatusMessage = "Validating proposal statically via AST...";
-        try
-        {
-            var proposal = BuildCurrentProposal();
-            LatestValidationReport = await _apiClient.ValidateToolProposalAsync(proposal);
-            if (LatestValidationReport != null && LatestValidationReport.IsValid)
-            {
-                StatusMessage = "AST Security Validation Passed cleanly.";
-            }
-            else
-            {
-                var errors = LatestValidationReport?.Errors != null ? string.Join(", ", LatestValidationReport.Errors) : "Validation failed";
-                StatusMessage = $"Validation Errors: {errors}";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Validation request failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+        StatusMessage = "Tool Name and Code are required.";
+        return false;
     }
 
     [RelayCommand]
-    public async Task RunTrialAsync()
+    public Task ValidateProposalAsync()
     {
-        if (string.IsNullOrWhiteSpace(ProposalName) || string.IsNullOrWhiteSpace(ProposalCode))
+        if (!ValidateProposalInputs())
         {
-            StatusMessage = "Tool Name and Code are required.";
-            return;
+            return Task.CompletedTask;
         }
 
-        IsLoading = true;
-        StatusMessage = "Executing trial in isolated Windows Job Object sandbox...";
-        try
-        {
-            var proposal = BuildCurrentProposal();
-            var trialReq = new TrialRunRequestDto
+        return RunBusyAsync(
+            "Validating proposal statically via AST...",
+            async () =>
             {
-                Proposal = proposal,
-                Mode = "test",
-            };
+                LatestValidationReport = await _apiClient.ValidateToolProposalAsync(BuildCurrentProposal());
+                StatusMessage = LatestValidationReport is { IsValid: true }
+                    ? "AST Security Validation Passed cleanly."
+                    : $"Validation Errors: {(LatestValidationReport?.Errors != null ? string.Join(", ", LatestValidationReport.Errors) : "Validation failed")}";
+            },
+            ex => $"Validation request failed: {ex.Message}");
+    }
 
-            LatestTrialResult = await _apiClient.RunSandboxTrialAsync(trialReq);
-            if (LatestTrialResult != null)
+    [RelayCommand]
+    public Task RunTrialAsync()
+    {
+        if (!ValidateProposalInputs())
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunBusyAsync(
+            "Executing trial in isolated Windows Job Object sandbox...",
+            async () =>
             {
-                StatusMessage = $"Trial Complete: {LatestTrialResult.Status} in {LatestTrialResult.ExecutionTimeMs}ms (Peak RAM: {LatestTrialResult.PeakMemoryBytes / 1024 / 1024}MB)";
-                // Refresh evidence
-                var evidence = await _apiClient.ListSandboxEvidenceAsync(50);
-                EvidenceRuns.Clear();
-                foreach (var ev in evidence)
+                var trialReq = new TrialRunRequestDto
                 {
-                    EvidenceRuns.Add(ev);
+                    Proposal = BuildCurrentProposal(),
+                    Mode = "test",
+                };
+
+                LatestTrialResult = await _apiClient.RunSandboxTrialAsync(trialReq);
+                if (LatestTrialResult != null)
+                {
+                    StatusMessage = $"Trial Complete: {LatestTrialResult.Status} in {LatestTrialResult.ExecutionTimeMs}ms (Peak RAM: {LatestTrialResult.PeakMemoryBytes / 1024 / 1024}MB)";
+                    EvidenceRuns.ReplaceAll(await _apiClient.ListSandboxEvidenceAsync(50));
                 }
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Sandbox trial execution failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+            },
+            ex => $"Sandbox trial execution failed: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task PromoteProposalAsync()
+    public Task PromoteProposalAsync()
     {
         if (LatestTrialResult == null)
         {
             StatusMessage = "Cannot promote: No successful trial run evidence available.";
-            return;
+            return Task.CompletedTask;
         }
-
         if (LatestTrialResult.Status != "TESTS_PASSED")
         {
             StatusMessage = $"Cannot promote: Trial status is '{LatestTrialResult.Status}', must be 'TESTS_PASSED'.";
-            return;
+            return Task.CompletedTask;
         }
 
-        IsLoading = true;
-        StatusMessage = "Promoting generated tool to catalog...";
-        try
-        {
-            var proposal = BuildCurrentProposal();
-            var promoteReq = new ToolPromotionRequestDto
+        return RunBusyAsync(
+            "Promoting generated tool to catalog...",
+            async () =>
             {
-                Proposal = proposal,
-                EvidenceRunId = LatestTrialResult.RunId,
-                Reviewer = "operator",
-            };
-
-            var promoted = await _apiClient.PromoteToolAsync(promoteReq);
-            if (promoted != null)
-            {
-                await LoadAllAsync();
-                SelectedTool = Tools.FirstOrDefault(t => t.Manifest.Name == promoted.Manifest.Name);
-                StatusMessage = $"Successfully promoted '{promoted.Manifest.Name}' v{promoted.Manifest.Version} to catalog.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Promotion failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                var promoted = await _apiClient.PromoteToolAsync(new ToolPromotionRequestDto
+                {
+                    Proposal = BuildCurrentProposal(),
+                    EvidenceRunId = LatestTrialResult.RunId,
+                    Reviewer = "operator",
+                });
+                if (promoted != null)
+                {
+                    await LoadAllAsync();
+                    SelectedTool = Tools.FirstOrDefault(t => t.Manifest.Name == promoted.Manifest.Name);
+                    StatusMessage = $"Successfully promoted '{promoted.Manifest.Name}' v{promoted.Manifest.Version} to catalog.";
+                }
+            },
+            ex => $"Promotion failed: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task ToggleToolEnabledAsync(GeneratedToolRecordDto? tool)
+    public Task ToggleToolEnabledAsync(GeneratedToolRecordDto? tool)
     {
         var target = tool ?? SelectedTool;
-        if (target == null) return;
+        if (target == null)
+        {
+            return Task.CompletedTask;
+        }
 
-        IsLoading = true;
         var newState = !target.IsEnabled;
-        StatusMessage = $"Updating tool {target.Manifest.Name} enabled state to {newState}...";
-        try
-        {
-            var updated = await _apiClient.UpdateGeneratedToolAsync(target.Manifest.Name, new ToolUpdateRequestDto { IsEnabled = newState });
-            if (updated != null)
+        return RunBusyAsync(
+            $"Updating tool {target.Manifest.Name} enabled state to {newState}...",
+            async () =>
             {
-                target.IsEnabled = updated.IsEnabled;
-                StatusMessage = $"Tool {target.Manifest.Name} is now {(updated.IsEnabled ? "Enabled" : "Disabled")}.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to update tool: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                var updated = await _apiClient.UpdateGeneratedToolAsync(
+                    target.Manifest.Name,
+                    new ToolUpdateRequestDto { IsEnabled = newState });
+                if (updated != null)
+                {
+                    target.IsEnabled = updated.IsEnabled;
+                    StatusMessage = $"Tool {target.Manifest.Name} is now {(updated.IsEnabled ? "Enabled" : "Disabled")}.";
+                }
+            },
+            ex => $"Failed to update tool: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task RollbackToolVersionAsync(string? targetVersion)
+    public Task RollbackToolVersionAsync(string? targetVersion)
     {
-        if (SelectedTool == null || string.IsNullOrWhiteSpace(targetVersion)) return;
+        if (SelectedTool == null || string.IsNullOrWhiteSpace(targetVersion))
+        {
+            return Task.CompletedTask;
+        }
 
-        IsLoading = true;
-        StatusMessage = $"Rolling back {SelectedTool.Manifest.Name} to version {targetVersion}...";
-        try
-        {
-            var updated = await _apiClient.UpdateGeneratedToolAsync(SelectedTool.Manifest.Name, new ToolUpdateRequestDto { TargetVersion = targetVersion });
-            if (updated != null)
+        var toolName = SelectedTool.Manifest.Name;
+        return RunBusyAsync(
+            $"Rolling back {toolName} to version {targetVersion}...",
+            async () =>
             {
-                await LoadAllAsync();
-                SelectedTool = updated;
-                StatusMessage = $"Rolled back {updated.Manifest.Name} to v{updated.Manifest.Version}.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Rollback failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                var updated = await _apiClient.UpdateGeneratedToolAsync(
+                    toolName,
+                    new ToolUpdateRequestDto { TargetVersion = targetVersion });
+                if (updated != null)
+                {
+                    await LoadAllAsync();
+                    SelectedTool = updated;
+                    StatusMessage = $"Rolled back {updated.Manifest.Name} to v{updated.Manifest.Version}.";
+                }
+            },
+            ex => $"Rollback failed: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task DeleteToolAsync(GeneratedToolRecordDto? tool)
+    public Task DeleteToolAsync(GeneratedToolRecordDto? tool)
     {
         var target = tool ?? SelectedTool;
-        if (target == null) return;
+        if (target == null)
+        {
+            return Task.CompletedTask;
+        }
 
-        IsLoading = true;
-        StatusMessage = $"Deleting generated tool {target.Manifest.Name}...";
-        try
-        {
-            var deleted = await _apiClient.DeleteGeneratedToolAsync(target.Manifest.Name);
-            if (deleted)
+        var toolName = target.Manifest.Name;
+        return RunBusyAsync(
+            $"Deleting generated tool {toolName}...",
+            async () =>
             {
-                SelectedTool = null;
-                await LoadAllAsync();
-                StatusMessage = $"Deleted tool {target.Manifest.Name}.";
-            }
-            else
-            {
-                StatusMessage = $"Failed to delete tool {target.Manifest.Name}.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Delete request failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                if (await _apiClient.DeleteGeneratedToolAsync(toolName))
+                {
+                    SelectedTool = null;
+                    await LoadAllAsync();
+                    StatusMessage = $"Deleted tool {toolName}.";
+                }
+                else
+                {
+                    StatusMessage = $"Failed to delete tool {toolName}.";
+                }
+            },
+            ex => $"Delete request failed: {ex.Message}");
     }
 
     private GeneratedToolProposalDto BuildCurrentProposal()
@@ -476,7 +377,7 @@ public partial class GeneratedToolsViewModel : ObservableObject
         }
         catch
         {
-            // fallback
+            // Fallback to empty input dictionary if user entered invalid JSON
         }
 
         return new GeneratedToolProposalDto
@@ -488,14 +389,14 @@ public partial class GeneratedToolsViewModel : ObservableObject
             OutputSchema = new Dictionary<string, object?> { ["type"] = "object" },
             TestCases = new List<TestCaseDto>
             {
-                new TestCaseDto
+                new()
                 {
                     Name = "pos_verification",
                     Inputs = parsedInputs,
                     ExpectedOutput = string.IsNullOrWhiteSpace(ProposalExpectedOutput) ? null : ProposalExpectedOutput,
                     IsNegative = false,
                 },
-                new TestCaseDto
+                new()
                 {
                     Name = "neg_verification",
                     Inputs = new Dictionary<string, object?>(),

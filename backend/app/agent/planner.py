@@ -11,7 +11,7 @@ from backend.app.agent.plan_validator import PlanValidator
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import PlanValidationException
 from backend.app.core.guard import InferenceGuard
-from backend.app.core.json_utils import extract_json_object
+from backend.app.core.json_utils import extract_json_object, extract_schema_type
 from backend.app.models.agent import TaskPlan
 from backend.app.models.model_profile import RouteSelection, TaskKind
 from backend.app.models.chat import ChatMessage, ChatRequest
@@ -58,26 +58,23 @@ Expected JSON Schema:
 """
 
 
-_RESEARCH_PROMPT_TOOLS = frozenset({
-    "web_search",
-    "web_fetch",
-    "web_extract_citations",
-    "web_download_quarantine",
-    "memory_query",
-})
-
-_RESEARCH_LOCAL_OUTPUT_TOOLS = frozenset({
-    "file_create",
-    "file_edit",
-    "file_read",
-    "file_list",
-    "memory_propose",
-})
-
-_MIXED_RESEARCH_LOCAL_CUES = (
-    "save ", "write ", "create ", "export ", "report", ".md", ".txt", ".json", ".csv",
-    "workspace", "local file", "disk",
-)
+def prioritize_specs_by_rag(
+    specs: list[dict[str, Any]],
+    rag_service: Any | None,
+    query: str,
+    *,
+    top_k: int = 15,
+) -> list[dict[str, Any]]:
+    """Order tool specs with RAG-matched tools first when RAG recommendations exist."""
+    if not query or rag_service is None or not hasattr(rag_service, "recommend_tools"):
+        return specs
+    try:
+        hits = rag_service.recommend_tools(query, top_k=top_k)
+        rank_map = {h.source_id: idx for idx, h in enumerate(hits)}
+        return sorted(specs, key=lambda s: (0, rank_map[s["name"]]) if s.get("name") in rank_map else (1, 0))
+    except Exception as exc:
+        logger.debug("Tool RAG prioritization skipped: %s", exc)
+        return specs
 
 
 def compact_tool_specs(specs: list[dict[str, Any]], max_chars: int = 14000) -> str:
@@ -87,14 +84,10 @@ def compact_tool_specs(specs: list[dict[str, Any]], max_chars: int = 14000) -> s
         params = spec.get("parameters") or {}
         props = params.get("properties") or {}
         required = set(params.get("required") or [])
-        args_summary: dict[str, str] = {}
-        for pname, pspec in props.items():
-            ptype = pspec.get("type")
-            if not ptype and "anyOf" in pspec:
-                types = [opt.get("type") for opt in pspec["anyOf"] if opt.get("type") and opt.get("type") != "null"]
-                ptype = types[0] if types else "any"
-            ptype = ptype or "any"
-            args_summary[pname] = f"{ptype}{'*' if pname in required else ''}"
+        args_summary = {
+            pname: f"{extract_schema_type(pspec)}{'*' if pname in required else ''}"
+            for pname, pspec in props.items()
+        }
         desc = (spec.get("description") or "").strip()
         if len(desc) > 80:
             desc = desc[:77].rstrip() + "..."
@@ -180,18 +173,9 @@ class Planner:
         return selected[:4]
 
     def _scoped_specs_for(self, task_kind: TaskKind | None, prompt: str) -> list[dict[str, Any]]:
-        # Decision D1: Always inject all enabled registered tools (Native + MCP + Generated),
+        # Always inject all enabled registered tools (Native + MCP + Generated),
         # ordered so RAG-matched tools appear first for reliable small-model pickup.
-        specs = self.registry.get_specs()
-        if not prompt or self.rag_service is None or not hasattr(self.rag_service, "recommend_tools"):
-            return specs
-        try:
-            hits = self.rag_service.recommend_tools(prompt, top_k=15)
-            rank_map = {h.source_id: idx for idx, h in enumerate(hits)}
-            return sorted(specs, key=lambda s: (0, rank_map[s["name"]]) if s.get("name") in rank_map else (1, 0))
-        except Exception as exc:
-            logger.debug("Tool RAG prioritization skipped: %s", exc)
-            return specs
+        return prioritize_specs_by_rag(self.registry.get_specs(), self.rag_service, prompt, top_k=15)
 
     def _build_system_prompt(
         self,

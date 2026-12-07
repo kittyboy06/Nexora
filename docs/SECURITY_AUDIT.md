@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-NEXORA is designed from the ground up as a **fail-closed, local-first autonomous intelligence platform** running on modern Windows laptops. Unlike cloud-dependent AI agents that transmit telemetry, embeddings, and workspace contents to third-party endpoints, NEXORA operates strictly within the host boundary using local Ollama model instances, an isolated SQLite WAL persistence engine, and OS-enforced process sandboxing.
+NEXORA is designed from the ground up as a **fail-closed, local-first autonomous intelligence platform** running on modern Windows laptops. Unlike cloud-dependent AI agents that transmit telemetry, embeddings, and workspace contents to third-party endpoints, NEXORA operates strictly within the host boundary using an in-process local GGUF inference runtime (`llama-cpp-python`), an isolated SQLite WAL persistence engine, and OS-enforced process sandboxing.
 
 The primary security objective is to prevent untrusted inputs (malicious web pages, untrusted prompt injections, hostile skill definitions, or adversarial tools) from breaking out of containment, elevating privileges, accessing credentials, or executing arbitrary system commands.
 
@@ -23,7 +23,7 @@ The primary security objective is to prevent untrusted inputs (malicious web pag
 | **Tampering** | Malicious code modifies application binaries, core database rows, or memory records. | SQLite WAL mode with atomic file transactions, cryptographic SHA-256 backup verification, and strict workspace root path sandboxing. | `test_filesystem_service_blocks_path_traversal`<br/>`scripts/restore.ps1 -Verify` |
 | **Repudiation** | An autonomous agent performs an unauthorized destructive action without audit trail. | Tier 1/2 human-in-the-loop approval gates for system-modifying tools. Immutable run histories, step action logs, and secret-scrubbed diagnostic trails. | `test_support_bundle_secret_scrubbing`<br/>`backend/tests/agent/` |
 | **Information Disclosure** | API tokens, private keys, database passwords, or screen captures leak into logs or export bundles. | Real-time regex and entropy secret scrubbing (`MemorySecurityGate.scrub_secrets`, `TerminalService.redact_secrets`). Automated support bundle scrubber strips prompts and quarantine images. | `test_secret_scrubbing_removes_sensitive_tokens`<br/>`test_terminal_service_secret_masking` |
-| **Denial of Service** | Long-running subprocess consumes infinite CPU/RAM, forks fork bombs, or exhausts GPU memory. | Windows Win32 Job Objects with `ActiveProcessLimit=4`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, 500 MB memory cap, 30s execution timeouts, and an asynchronous `InferenceGuard` semaphore (limit=1). | `backend/tests/sandbox/test_job_object.py`<br/>`backend/tests/test_guard.py` |
+| **Denial of Service** | Long-running subprocess consumes infinite CPU/RAM, forks fork bombs, or exhausts GPU memory. | Windows Win32 Job Objects with `ActiveProcessLimit=4`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, 500 MB memory cap, 30s execution timeouts, and an asynchronous `InferenceGuard` semaphore. | `backend/tests/sandbox/test_sandbox_runner.py` |
 | **Elevation of Privilege** | Agent uses `runas`, `sudo`, `cmd.exe /c`, or UI automation to click UAC prompts or password vaults. | Tokenized `asyncio.create_subprocess_exec` (no `shell=True`), strict `ALLOWED_TERMINAL_COMMANDS` whitelist, and `WindowFocusGuard` shielding `1password.exe`, `bitwarden.exe`, `consent.exe`, and `credentialuibroker.exe`. | `test_terminal_blocks_privilege_elevation`<br/>`test_window_focus_guard_rejects_binding_shielded_window` |
 
 ---
@@ -38,7 +38,7 @@ The primary security objective is to prevent untrusted inputs (malicious web pag
                                  │
                                  ▼
                      ┌──────────────────────┐
-                     │   Ollama Local LLM   │ (No direct system access)
+                     │  Local GGUF Runtime  │ (No direct system access)
                      └──────────┬───────────┘
                                 │ JSON Tool Calls
                                 ▼
@@ -89,4 +89,4 @@ This suite can be executed offline in $<1\text{ s}$ via:
 python -m pytest backend/tests/security/test_security_hardening.py -v
 ```
 
-All 16 adversarial tests must pass before any production build or release artifact is signed.
+All 15 adversarial tests in this suite must pass before any production build or release artifact is signed.

@@ -17,9 +17,10 @@
 param()
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
+$PythonExe = Resolve-NexoraPython $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "         NEXORA Automated Security & Hardening Audit      " -ForegroundColor Cyan
@@ -29,12 +30,9 @@ Write-Host ""
 $PassedGates = 0
 $TotalGates = 4
 
-# -------------------------------------------------------------------------
-# Gate 1: Python Package Integrity Audit
-# -------------------------------------------------------------------------
 Write-Host "[1/4] Auditing Python dependencies for broken requirements..." -ForegroundColor Yellow
 try {
-    $pipCheck = python -m pip check 2>&1
+    $pipCheck = & $PythonExe -m pip check 2>&1
     if ($LASTEXITCODE -eq 0) {
         Write-Host "      [PASS] Python dependencies are consistent and unbroken." -ForegroundColor Green
         $PassedGates++
@@ -46,15 +44,11 @@ try {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Gate 2: Adversarial Security Regression Test Suite
-# -------------------------------------------------------------------------
 Write-Host "[2/4] Running adversarial security regression test suite..." -ForegroundColor Yellow
 try {
-    $testOut = python -m pytest backend/tests/security/test_security_hardening.py -q 2>&1
+    $testOut = & $PythonExe -m pytest backend/tests/security/test_security_hardening.py -q 2>&1
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "      [PASS] All 16 adversarial security tests passed successfully." -ForegroundColor Green
+        Write-Host "      [PASS] Adversarial security tests passed successfully." -ForegroundColor Green
         $PassedGates++
     } else {
         Write-Host "      [FAIL] Adversarial security tests failed:`n$testOut" -ForegroundColor Red
@@ -64,10 +58,6 @@ try {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Gate 3: Software Bill of Materials (SBOM) Validation
-# -------------------------------------------------------------------------
 Write-Host "[3/4] Validating Software Bill of Materials (SBOM)..." -ForegroundColor Yellow
 $SbomPath = Join-Path $ProjectRoot "docs\SBOM.json"
 if (Test-Path $SbomPath) {
@@ -84,13 +74,9 @@ if (Test-Path $SbomPath) {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Gate 4: Host Network Surface & Loopback Verification
-# -------------------------------------------------------------------------
 Write-Host "[4/4] Verifying network surface and localhost-only binding configuration..." -ForegroundColor Yellow
 try {
-    $loopbackCheck = python -c "from backend.app.core.config import get_settings; s = get_settings(); assert s.HOST == '127.0.0.1', f'Invalid HOST: {s.HOST}'; print(f'HOST: {s.HOST}:{s.PORT}')" 2>&1
+    $loopbackCheck = & $PythonExe -c "from backend.app.core.config import get_settings; s = get_settings(); assert s.HOST == '127.0.0.1', f'Invalid HOST: {s.HOST}'; print(f'HOST: {s.HOST}:{s.PORT}')" 2>&1
     if ($LASTEXITCODE -eq 0) {
         Write-Host "      [PASS] Strict localhost loopback binding confirmed: $loopbackCheck" -ForegroundColor Green
         $PassedGates++

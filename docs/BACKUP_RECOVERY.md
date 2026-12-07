@@ -16,18 +16,30 @@ data/
 │   └── nexora_memory.db          <-- Phase 11 Long-Term Memory (SQLite WAL)
 ├── scheduler/
 │   └── nexora_scheduler.db       <-- Phase 13 Background Schedules & Runs (SQLite WAL)
+├── rag/
+│   └── nexora_rag.db             <-- Hybrid RAG Document & Embedding Store (SQLite WAL)
+├── cache/
+│   └── nexora_cache.db           <-- Multi-Tier L2 Cache Store (SQLite WAL)
+├── tools/
+│   └── execution_history.db      <-- Tool Execution Ledger (SQLite WAL) + generated tools
+├── conversations/                <-- Phase 15 Persistent Conversation Transcripts
 ├── tasks/
 │   └── *.json                    <-- Phase 2/3 Task execution plans and traces
 ├── skills/                       <-- Phase 7 Installed local skill packages
 ├── mcp/                          <-- Phase 8 MCP server registry & secrets vault
+├── research/                     <-- Research session artifacts
+├── sandbox/                      <-- Sandbox validation artifacts
 ├── workspace/                    <-- Sandboxed user directory for filesystem tasks
 ├── model_profiles.json           <-- Hardware inference calibration cache
+├── local_model_settings.json     <-- Active local GGUF model & MODELS_DIR settings
+├── airllm_models.json            <-- Optional registered AirLLM repositories
+├── models/                       <-- Local GGUF weights (excluded from backup)
 ├── logs/                         <-- Rotating run logs (excluded from backup)
 └── quarantine/                   <-- Ephemeral 24h downloads (excluded from backup)
 ```
 
 ### 1.1. SQLite Write-Ahead Logging (WAL)
-Both `nexora_memory.db` and `nexora_scheduler.db` operate in SQLite `WAL` mode (`PRAGMA journal_mode=WAL;`). In WAL mode, concurrent readers never block writers, and writes append to companion `-wal` and `-shm` files.
+The SQLite databases (`nexora_memory.db`, `nexora_scheduler.db`, `nexora_rag.db`, `nexora_cache.db`, and `execution_history.db`) operate in SQLite `WAL` mode (`PRAGMA journal_mode=WAL;`). In WAL mode, concurrent readers never block writers, and writes append to companion `-wal` and `-shm` files.
 
 Before any backup or archive operation, NEXORA executes:
 ```sql
@@ -50,9 +62,9 @@ Use the automated PowerShell backup script:
 ```
 
 ### What `backup.ps1` Does:
-1. **Flushes WAL:** Executes `PRAGMA wal_checkpoint(TRUNCATE);` across all SQLite databases.
-2. **Assembles Payload:** Collects `memory/`, `scheduler/`, `tasks/`, `skills/`, `mcp/`, `workspace/`, and `model_profiles.json`.
-3. **Excludes Ephemeral Data:** Skips `logs/` (rotated separately) and `quarantine/` (auto-pruned after 24h).
+1. **Flushes WAL:** Executes `PRAGMA wal_checkpoint(TRUNCATE);` across all tracked SQLite databases.
+2. **Assembles Payload:** Collects `memory/`, `scheduler/`, `rag/`, `cache/`, `conversations/`, `tasks/`, `skills/`, `mcp/`, `research/`, `sandbox/`, `tools/`, `workspace/`, `model_profiles.json`, `local_model_settings.json`, and `airllm_models.json`.
+3. **Excludes Ephemeral & Heavy Data:** Skips `models/` (local GGUF weights), `logs/` (rotated separately), and `quarantine/` (auto-pruned after 24h).
 4. **Attaches Manifest:** Embeds `backup_manifest.json` detailing timestamp, machine name, and item counts.
 5. **Generates Checksum:** Computes a SHA-256 hash and writes it to `<backup-file>.sha256`.
 

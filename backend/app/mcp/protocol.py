@@ -1,7 +1,10 @@
 """JSON-RPC 2.0 Protocol Framing, Handshake Negotiation, and Message Dispatch."""
 
+import asyncio
 import logging
 from typing import Any, Optional
+
+from backend.app.mcp.models import McpToolDefinition
 
 logger = logging.getLogger("nexora.mcp.protocol")
 
@@ -115,3 +118,57 @@ class McpProtocolHandler:
             raise McpProtocolError(-32000, str(err))
 
         return response.get("result")
+
+    async def send_and_receive(
+        self,
+        transport: Any,
+        request_id: int,
+        message: dict[str, Any],
+        timeout_seconds: float,
+    ) -> Any:
+        """Send JSON-RPC request and read responses (skipping notifications) until matching ID arrives."""
+        await transport.send_message(message)
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while True:
+            remaining = max(0.05, deadline - asyncio.get_running_loop().time())
+            resp = await asyncio.wait_for(transport.receive_message(), timeout=remaining)
+            if resp is None:
+                raise McpProtocolError(-32000, "MCP server closed connection unexpectedly.")
+            if isinstance(resp, dict) and resp.get("id") is None and "method" in resp:
+                logger.debug("Ignoring MCP notification during request %s: %s", request_id, resp.get("method"))
+                continue
+            return self.parse_response(resp, expected_id=request_id)
+
+    async def perform_handshake(
+        self,
+        transport: Any,
+        *,
+        client_name: str = "Nexora",
+        client_version: str = "0.1.0",
+        timeout_seconds: float = 10.0,
+    ) -> tuple[Optional[str], list[McpToolDefinition]]:
+        """Execute initialize -> notifications/initialized -> tools/list handshake."""
+        init_id, init_msg = self.build_initialize(
+            client_name=client_name,
+            client_version=client_version,
+        )
+        init_result = await self.send_and_receive(transport, init_id, init_msg, timeout_seconds)
+        protocol_version = init_result.get("protocolVersion") if isinstance(init_result, dict) else None
+
+        await transport.send_message(self.build_initialized())
+
+        tools_id, tools_msg = self.build_tools_list()
+        tools_result = await self.send_and_receive(transport, tools_id, tools_msg, timeout_seconds)
+
+        discovered: list[McpToolDefinition] = []
+        raw_tools = tools_result.get("tools", []) if isinstance(tools_result, dict) else []
+        for t in raw_tools:
+            if isinstance(t, dict):
+                discovered.append(
+                    McpToolDefinition(
+                        name=t.get("name", ""),
+                        description=t.get("description", ""),
+                        input_schema=t.get("inputSchema", {}),
+                    )
+                )
+        return protocol_version, discovered

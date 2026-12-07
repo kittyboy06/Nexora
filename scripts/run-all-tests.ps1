@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Runs the complete hermetic test gate:
-    1. Python Backend Test Suite (300+ tests including security hardening).
-    2. Desktop .NET Unit Tests (49 xUnit tests).
+    1. Python Backend Test Suite.
+    2. Desktop .NET Unit Tests.
     3. WinUI 3 Desktop Build Verification (x64).
     4. [Optional] Live local GGUF / Hugging Face smoke suite if -IncludeLive is specified.
 
@@ -23,8 +23,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
 
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -39,27 +39,15 @@ if ($IncludeLive) {
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# Resolve dotnet executable
-$DotnetCmd = "dotnet"
-$customDotnet = "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe"
-if (Test-Path $customDotnet) {
-    $DotnetCmd = $customDotnet
-}
-
+$PythonExe = Resolve-NexoraPython $ProjectRoot
+$DotnetCmd = Resolve-NexoraDotnet
 $FailedSteps = @()
 
-# -------------------------------------------------------------------------
-# Step 1: Python Backend Test Suite
-# -------------------------------------------------------------------------
 Write-Host "[1/3] Running Python Backend Test Suite..." -ForegroundColor Yellow
-if ($IncludeLive) {
-    $env:NEXORA_RUN_LIVE_TESTS = "1"
-} else {
-    $env:NEXORA_RUN_LIVE_TESTS = "0"
-}
+$env:NEXORA_RUN_LIVE_TESTS = if ($IncludeLive) { "1" } else { "0" }
 
 try {
-    python -m pytest backend/tests -v
+    & $PythonExe -m pytest backend/tests -v
     if ($LASTEXITCODE -ne 0) {
         $FailedSteps += "Python Backend Tests"
     } else {
@@ -70,23 +58,16 @@ try {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Step 2: Desktop .NET Unit Tests
-# -------------------------------------------------------------------------
 Write-Host "[2/3] Running Desktop .NET Unit Tests..." -ForegroundColor Yellow
 $DesktopTestsProject = Join-Path $ProjectRoot "desktop\Nexora.Desktop.Tests\Nexora.Desktop.Tests.csproj"
 
 try {
     & $DotnetCmd test $DesktopTestsProject --verbosity normal --no-restore
     if ($LASTEXITCODE -ne 0) {
-        # Retry with restore if needed
         & $DotnetCmd test $DesktopTestsProject --verbosity normal
-        if ($LASTEXITCODE -ne 0) {
-            $FailedSteps += "Desktop .NET Unit Tests"
-        } else {
-            Write-Host "      [PASS] Desktop .NET Unit Tests passed." -ForegroundColor Green
-        }
+    }
+    if ($LASTEXITCODE -ne 0) {
+        $FailedSteps += "Desktop .NET Unit Tests"
     } else {
         Write-Host "      [PASS] Desktop .NET Unit Tests passed." -ForegroundColor Green
     }
@@ -95,10 +76,6 @@ try {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Step 3: WinUI 3 Desktop Build Gate
-# -------------------------------------------------------------------------
 Write-Host "[3/3] Building WinUI 3 Desktop Application (x64 Debug)..." -ForegroundColor Yellow
 $DesktopAppProject = Join-Path $ProjectRoot "desktop\Nexora.Desktop\Nexora.Desktop.csproj"
 
@@ -114,10 +91,6 @@ try {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Final Summary
-# -------------------------------------------------------------------------
 $stopwatch.Stop()
 $elapsedSec = [math]::Round($stopwatch.Elapsed.TotalSeconds, 2)
 

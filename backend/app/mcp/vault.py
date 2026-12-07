@@ -92,10 +92,12 @@ class McpVaultService:
             return {"secrets": {}, "metadata": {}}
 
     def _save_data(self, data: dict) -> None:
-        """Encrypt and write dictionary payload to vault file."""
+        """Encrypt and write dictionary payload atomically to vault file."""
         serialized = json.dumps(data).encode("utf-8")
         ciphertext = self._fernet.encrypt(serialized)
-        self.vault_file.write_bytes(ciphertext)
+        tmp = self.vault_file.with_suffix(".bin.tmp")
+        tmp.write_bytes(ciphertext)
+        tmp.replace(self.vault_file)
 
     def set_secret(self, key: str, secret_value: str, description: str = "") -> None:
         """Store or update an encrypted secret."""
@@ -147,22 +149,28 @@ class McpVaultService:
             )
         return sorted(summaries, key=lambda s: s.key)
 
-    def resolve_environment(self, env_mappings: dict[str, str]) -> dict[str, str]:
-        """Resolve all 'ref:vault/<key>' entries into plaintext environment variables.
+    def resolve_environment(
+        self, env_mappings: dict[str, str], *, strict: bool = True
+    ) -> dict[str, str]:
+        """Resolve all 'ref:vault/<key>' entries into plaintext values.
 
-        Raises McpVaultKeyNotFoundError if any referenced key is missing.
+        Raises McpVaultKeyNotFoundError when `strict=True` and any key is missing.
+        When `strict=False` (used during connection probes), missing keys resolve to ''.
         """
         resolved: dict[str, str] = {}
         for var_name, var_value in env_mappings.items():
             if isinstance(var_value, str) and var_value.startswith("ref:vault/"):
-                secret_key = var_value[len("ref:vault/"):]
+                secret_key = var_value[len("ref:vault/"):].strip()
                 secret_val = self.get_secret(secret_key)
                 if secret_val is None:
-                    raise McpVaultKeyNotFoundError(
-                        f"Required secret key '{secret_key}' (for env '{var_name}') "
-                        f"was not found in the encrypted vault."
-                    )
-                resolved[var_name] = secret_val
+                    if strict:
+                        raise McpVaultKeyNotFoundError(
+                            f"Required secret key '{secret_key}' (for env '{var_name}') "
+                            f"was not found in the encrypted vault."
+                        )
+                    resolved[var_name] = ""
+                else:
+                    resolved[var_name] = secret_val
             else:
                 resolved[var_name] = str(var_value)
         return resolved

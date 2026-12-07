@@ -77,11 +77,11 @@ async def post_message(
         model_override=payload.model_override,
         background_tasks=background_tasks,
     )
-    conv = await service.get_conversation(conversation_id)
+    title = await service.get_conversation_title(conversation_id)
     return ConversationMessageResponse(
         message=assistant_msg,
         work_item=work_item,
-        conversation_title=conv.title,
+        conversation_title=title,
     )
 
 

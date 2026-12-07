@@ -1,6 +1,5 @@
 """Profile catalogue, local GGUF inventory and task-specific routing."""
 
-import json
 import logging
 import sys
 from pathlib import Path
@@ -8,7 +7,7 @@ from pathlib import Path
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ModelNotFoundException
 from backend.app.core.guard import InferenceGuard
-from backend.app.core.json_utils import extract_json_object
+from backend.app.core.json_utils import extract_json_object, read_json_file
 from backend.app.models.chat import ChatMessage, ChatRequest
 from backend.app.models.model_profile import (
     ModelProfile,
@@ -18,7 +17,7 @@ from backend.app.models.model_profile import (
     RouteSelection,
     TaskKind,
 )
-from backend.app.services.model_provider import ModelProvider
+from backend.app.services.model_provider import ModelProvider, is_auto_model_alias
 
 logger = logging.getLogger("nexora.model_registry")
 
@@ -37,7 +36,10 @@ class ModelProfileRegistry:
         target_model = self.settings.ACTIVE_MODEL
         if not target_model:
             return
-        if not any(profile.enabled and (profile.model in (target_model, "auto", "")) for profile in catalogue.profiles):
+        if not any(
+            profile.enabled and (profile.model == target_model or is_auto_model_alias(profile.model))
+            for profile in catalogue.profiles
+        ):
             fallback_id = "default-primary"
             existing_ids = {profile.profile_id for profile in catalogue.profiles}
             suffix = 2
@@ -63,8 +65,8 @@ class ModelProfileRegistry:
 
     def _load(self) -> ModelProfileCatalogue:
         try:
-            if self.path.exists():
-                data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = read_json_file(self.path)
+            if isinstance(data, dict):
                 catalogue = ModelProfileCatalogue.model_validate(data)
                 ids = [profile.profile_id for profile in catalogue.profiles]
                 if len(ids) != len(set(ids)):
@@ -79,8 +81,8 @@ class ModelProfileRegistry:
                 meipass = getattr(sys, "_MEIPASS", "")
                 if meipass:
                     bundled = Path(meipass) / "data" / "model_profiles.json"
-                    if bundled.exists():
-                        data = json.loads(bundled.read_text(encoding="utf-8"))
+                    data = read_json_file(bundled)
+                    if isinstance(data, dict):
                         return ModelProfileCatalogue.model_validate(data)
             except Exception as exc:
                 logger.warning("Could not load bundled model profiles: %s", exc)
@@ -170,7 +172,7 @@ class HybridModelRouter:
                 raise ModelNotFoundException(model_name=profile.model, details={"profile_id": profile.profile_id})
             kind = next(iter(profile.specialties), TaskKind.GENERAL)
             actual_model = profile.model
-            if actual_model in ("auto", "", "default"):
+            if is_auto_model_alias(actual_model):
                 actual_model = await self.model_provider.resolve_active_model()
             return RouteSelection(profile_id=profile.profile_id, model=actual_model, task_kind=kind,
                                   reason="manual profile override")
@@ -210,7 +212,7 @@ class HybridModelRouter:
                 details={"reason": "No enabled specialist profile references an installed local GGUF model"},
             )
         actual_model = selected.model
-        if actual_model in ("auto", "", "default"):
+        if is_auto_model_alias(actual_model):
             actual_model = await self.model_provider.resolve_active_model()
 
         return RouteSelection(profile_id=selected.profile_id, model=actual_model, task_kind=kind,

@@ -7,6 +7,14 @@ from backend.app.models.chat import ChatRequest, ChatResponse
 from backend.app.models.local_models import ModelItem
 
 
+AUTO_MODEL_ALIASES = frozenset({"auto", "*", "any", "default", ""})
+
+
+def is_auto_model_alias(target: str | None) -> bool:
+    """Return True when a model specifier asks NEXORA to use the active/default model."""
+    return not target or target.strip().lower() in AUTO_MODEL_ALIASES
+
+
 class ModelProvider(Protocol):
     async def list_models(self) -> list[ModelItem]: ...
 

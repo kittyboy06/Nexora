@@ -13,24 +13,20 @@ import re
 import shutil
 import sys
 from typing import Any, Literal, Optional
+
 from pydantic import BaseModel, Field
 
 from backend.app.core.security_scrubber import scrub_secrets
 from backend.app.models.agent import RiskLevel
-from backend.app.tools.base import BaseTool
+from backend.app.tools.base import BaseTool, WorkspaceTool
+from backend.app.tools.document_extractors import extract_pdf_pages
 from backend.app.tools.registry import ToolRegistry
 
 _SECRET_ENV_KEY_RE = re.compile(r"(TOKEN|SECRET|KEY|PASSWORD|PASSWD|AUTH|CREDENTIAL|PRIVATE)", re.IGNORECASE)
 
 
-def _resolve_path(raw_path: str, workspace_root: Path, unrestricted: bool) -> Path:
-    p = Path(raw_path)
-    resolved = p.resolve() if p.is_absolute() else (workspace_root / p).resolve()
-    if not unrestricted:
-        ws = workspace_root.resolve()
-        if resolved != ws and ws not in resolved.parents:
-            raise ValueError(f"Path '{resolved}' is outside workspace '{ws}'.")
-    return resolved
+def _table_headers(rows: list[dict[str, Any]]) -> list[str]:
+    return list(dict.fromkeys(key for row in rows for key in row.keys()))
 
 
 class FilePdfTablesArgs(BaseModel):
@@ -38,32 +34,22 @@ class FilePdfTablesArgs(BaseModel):
     max_pages: int = Field(default=20, ge=1, le=200)
 
 
-class FilePdfTablesTool(BaseTool):
+class FilePdfTablesTool(WorkspaceTool):
     name = "file_pdf_tables"
     description = "Extract structured table-like rows and column blocks from a PDF document."
     risk_level = RiskLevel.SAFE
     category = "03 Filesystem & Docs"
     args_schema = FilePdfTablesArgs
 
-    def __init__(self, workspace_root: Path, allow_unrestricted: bool = True):
-        self.workspace_root = workspace_root
-        self.allow_unrestricted = allow_unrestricted
-
     async def execute(self, path: str, max_pages: int = 20, **kwargs: Any) -> dict[str, Any]:
-        target = _resolve_path(path, self.workspace_root, self.allow_unrestricted)
+        target = self.resolve_path(path)
         if not target.is_file():
             raise FileNotFoundError(f"PDF file not found: {target}")
 
         def _extract() -> dict[str, Any]:
-            from pypdf import PdfReader
-
-            reader = PdfReader(str(target))
+            pages_raw, total_pages = extract_pdf_pages(target, layout=True, max_pages=max_pages)
             extracted_pages: list[dict[str, Any]] = []
-            for idx, page in enumerate(reader.pages[:max_pages], 1):
-                try:
-                    raw = page.extract_text(extraction_mode="layout") or ""
-                except Exception:
-                    raw = page.extract_text() or ""
+            for idx, raw in pages_raw:
                 rows: list[list[str]] = []
                 for line in raw.splitlines():
                     if not line.strip():
@@ -79,7 +65,7 @@ class FilePdfTablesTool(BaseTool):
                 })
             return {
                 "path": str(target),
-                "total_pages": len(reader.pages),
+                "total_pages": total_pages,
                 "pages_scanned": len(extracted_pages),
                 "pages": extracted_pages,
             }
@@ -95,16 +81,12 @@ class FileConvertArgs(BaseModel):
     )
 
 
-class FileConvertTool(BaseTool):
+class FileConvertTool(WorkspaceTool):
     name = "file_convert"
     description = "Convert structured/text files cleanly across JSON, CSV, Markdown table, and TXT."
     risk_level = RiskLevel.CONTROLLED
     category = "03 Filesystem & Docs"
     args_schema = FileConvertArgs
-
-    def __init__(self, workspace_root: Path, allow_unrestricted: bool = True):
-        self.workspace_root = workspace_root
-        self.allow_unrestricted = allow_unrestricted
 
     async def execute(
         self,
@@ -113,8 +95,8 @@ class FileConvertTool(BaseTool):
         target_format: Optional[str] = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        src = _resolve_path(source_path, self.workspace_root, self.allow_unrestricted)
-        dst = _resolve_path(target_path, self.workspace_root, self.allow_unrestricted)
+        src = self.resolve_path(source_path)
+        dst = self.resolve_path(target_path)
         if not src.is_file():
             raise FileNotFoundError(f"Source file not found: {src}")
 
@@ -133,36 +115,33 @@ class FileConvertTool(BaseTool):
             elif isinstance(loaded, dict):
                 rows = [loaded]
         elif src_ext == "csv":
-            reader = csv.DictReader(io.StringIO(raw_text))
-            rows = [dict(r) for r in reader]
+            rows = [dict(r) for r in csv.DictReader(io.StringIO(raw_text))]
 
         if dst_ext == "json":
             out_text = json.dumps(rows if rows is not None else {"text": raw_text}, indent=2)
         elif dst_ext == "csv":
+            buf = io.StringIO()
             if rows:
-                headers = list(dict.fromkeys(k for r in rows for k in r.keys()))
-                buf = io.StringIO()
+                headers = _table_headers(rows)
                 writer = csv.DictWriter(buf, fieldnames=headers, lineterminator="\n")
                 writer.writeheader()
-                for r in rows:
-                    writer.writerow({h: r.get(h, "") for h in headers})
-                out_text = buf.getvalue()
+                for row in rows:
+                    writer.writerow({h: row.get(h, "") for h in headers})
             else:
-                buf = io.StringIO()
                 writer = csv.writer(buf, lineterminator="\n")
                 writer.writerow(["line_number", "content"])
                 for idx, line in enumerate(raw_text.splitlines(), 1):
                     writer.writerow([idx, line])
-                out_text = buf.getvalue()
+            out_text = buf.getvalue()
         elif dst_ext == "md":
             if rows:
-                headers = list(dict.fromkeys(k for r in rows for k in r.keys()))
+                headers = _table_headers(rows)
                 lines = [
                     "| " + " | ".join(headers) + " |",
                     "| " + " | ".join(["---"] * len(headers)) + " |",
                 ]
-                for r in rows:
-                    lines.append("| " + " | ".join(str(r.get(h, "")).replace("|", "\\|") for h in headers) + " |")
+                for row in rows:
+                    lines.append("| " + " | ".join(str(row.get(h, "")).replace("|", "\\|") for h in headers) + " |")
                 out_text = "\n".join(lines) + "\n"
             else:
                 out_text = raw_text
@@ -185,16 +164,12 @@ class TerminalTailLogArgs(BaseModel):
     contains: Optional[str] = Field(default=None, description="Optional substring filter")
 
 
-class TerminalTailLogTool(BaseTool):
+class TerminalTailLogTool(WorkspaceTool):
     name = "terminal_tail_log"
     description = "Read and secret-scrub the last N lines of a log file with optional filter."
     risk_level = RiskLevel.SAFE
     category = "04 Terminal & Dev"
     args_schema = TerminalTailLogArgs
-
-    def __init__(self, workspace_root: Path, allow_unrestricted: bool = True):
-        self.workspace_root = workspace_root
-        self.allow_unrestricted = allow_unrestricted
 
     async def execute(
         self,
@@ -203,7 +178,7 @@ class TerminalTailLogTool(BaseTool):
         contains: Optional[str] = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        target = _resolve_path(path, self.workspace_root, self.allow_unrestricted)
+        target = self.resolve_path(path)
         if not target.is_file():
             raise FileNotFoundError(f"Log file not found: {target}")
         all_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()

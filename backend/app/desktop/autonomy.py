@@ -61,13 +61,20 @@ class AutonomousSessionController:
 
     def start_session(self, config: AutonomousSessionConfig) -> AutonomousSessionState:
         """Initialize and start an autonomous desktop session bounded by budgets and allowed HWNDs."""
-        # Validate HWNDs
+        # Validate HWNDs exist and are not shielded
         if config.allowed_hwnds:
+            available = {w.hwnd: w for w in self.desktop_service.adapter.list_windows()}
             for hwnd in config.allowed_hwnds:
-                # Ensure window exists and is not shielded
                 rect = self.desktop_service.adapter.get_window_rect(hwnd)
                 if rect.width <= 0 or rect.height <= 0:
                     raise ValueError(f"Window HWND {hwnd} has invalid geometry or does not exist.")
+                summary = available.get(hwnd)
+                if summary and self.desktop_service.guard.is_shielded(
+                    summary.process_name, summary.window_title
+                ):
+                    raise ValueError(
+                        f"Window HWND {hwnd} ('{summary.window_title}') is shielded from automation."
+                    )
 
         session = AutonomousSessionRecord(config)
         session.status = "RUNNING"

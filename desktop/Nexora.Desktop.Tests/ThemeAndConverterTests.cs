@@ -203,4 +203,24 @@ public class ThemeAndConverterTests
         _mainVm.ToggleLightDarkTheme();
         Assert.Equal(AppThemeMode.Light, _mainVm.CurrentThemeMode);
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task TriggerEmergencyStopCommand_CallsDesktopEmergencyApi()
+    {
+        var mockApi = new Mock<INexoraApiClient>();
+        mockApi.Setup(c => c.TriggerEmergencyStopAsync("Stop now", It.IsAny<System.Threading.CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var vm = new MainViewModel(
+            mockApi.Object,
+            new Mock<IBackendSupervisor>().Object,
+            new TaskComposerViewModel(mockApi.Object),
+            new TaskDetailViewModel(mockApi.Object, new Mock<ITaskPoller>().Object),
+            new ApprovalDialogViewModel(mockApi.Object));
+
+        await vm.TriggerEmergencyStopCommand.ExecuteAsync("Stop now");
+
+        Assert.True(vm.BackendStatus.IsEmergencyStopActive);
+        mockApi.Verify(c => c.TriggerEmergencyStopAsync("Stop now", It.IsAny<System.Threading.CancellationToken>()), Times.Once);
+    }
 }

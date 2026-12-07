@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, Query
 from backend.app.api.dependencies import get_app_settings
 from backend.app.core.config import Settings
@@ -22,6 +24,16 @@ async def health_check(settings: Settings = Depends(get_app_settings)) -> Health
     )
 
 
+def _read_log_tail(log_file, limit: int) -> list[str]:
+    if not log_file.exists():
+        return []
+    try:
+        with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+            return [ln.rstrip("\r\n") for ln in f.readlines()[-limit:]]
+    except OSError:
+        return []
+
+
 @router.get("/logs", summary="Get recent sanitized backend logs")
 async def get_backend_logs(
     limit: int = Query(default=200, ge=1, le=500),
@@ -30,12 +42,8 @@ async def get_backend_logs(
     """Return recent secret-scrubbed backend log lines for the in-app Settings log viewer."""
     log_file = settings.get_log_file_path()
     lines = get_recent_logs(limit=limit)
-    if not lines and log_file.exists():
-        try:
-            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
-                lines = [ln.rstrip("\r\n") for ln in f.readlines()[-limit:]]
-        except OSError:
-            lines = []
+    if not lines:
+        lines = await asyncio.to_thread(_read_log_tail, log_file, limit)
     scrubbed = [scrub_secrets(ln) for ln in lines]
     return {
         "log_file": str(log_file),

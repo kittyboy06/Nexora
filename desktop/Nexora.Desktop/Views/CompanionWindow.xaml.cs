@@ -1,7 +1,8 @@
 using System;
-using System.IO;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Nexora.Desktop.Models;
+using Nexora.Desktop.Services;
 using Nexora.Desktop.ViewModels;
 using Windows.Graphics;
 
@@ -14,29 +15,32 @@ public sealed partial class CompanionWindow : Window
     public CompanionWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
-        this.InitializeComponent();
+        InitializeComponent();
 
         if (Content is FrameworkElement root)
         {
             root.DataContext = ViewModel;
+            ThemeResourceHelper.ApplyThemeMode(root, ViewModel.CurrentThemeMode);
+            void OnThemeChanged(AppThemeMode mode) => ThemeResourceHelper.ApplyThemeMode(root, mode);
+            ViewModel.ThemeChanged += OnThemeChanged;
+            Closed += (_, _) => ViewModel.ThemeChanged -= OnThemeChanged;
         }
 
-        Title = "NEXORA Companion";
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexora-logo.ico");
-        if (File.Exists(iconPath))
-        {
-            AppWindow.SetIcon(iconPath);
-        }
+        ThemeResourceHelper.ApplyWindowIcon(this, "NEXORA Companion");
         ConfigurePresenterAndPosition();
 
-        OpenDashboardButton.Click += (s, e) => OpenDashboard();
-        FooterDashboardButton.Click += (s, e) => OpenDashboard();
+        OpenDashboardButton.Click += OnOpenDashboardClick;
+        FooterDashboardButton.Click += OnOpenDashboardClick;
+        Closed += (_, _) =>
+        {
+            OpenDashboardButton.Click -= OnOpenDashboardClick;
+            FooterDashboardButton.Click -= OnOpenDashboardClick;
+        };
     }
 
     private void ConfigurePresenterAndPosition()
     {
-        var presenter = AppWindow.Presenter as OverlappedPresenter;
-        if (presenter != null)
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsAlwaysOnTop = true;
             presenter.IsResizable = false;
@@ -45,19 +49,14 @@ public sealed partial class CompanionWindow : Window
         var displayArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
         if (displayArea != null)
         {
-            int width = 360;
-            int height = 500;
-            int x = displayArea.WorkArea.X + displayArea.WorkArea.Width - width - 24;
-            int y = displayArea.WorkArea.Y + displayArea.WorkArea.Height - height - 24;
+            const int width = 360;
+            const int height = 500;
+            var x = displayArea.WorkArea.X + displayArea.WorkArea.Width - width - 24;
+            var y = displayArea.WorkArea.Y + displayArea.WorkArea.Height - height - 24;
             AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
         }
     }
 
-    private void OpenDashboard()
-    {
-        if (App.MainWindowInstance != null)
-        {
-            App.MainWindowInstance.Activate();
-        }
-    }
+    private void OnOpenDashboardClick(object sender, RoutedEventArgs e)
+        => App.MainWindowInstance?.Activate();
 }

@@ -1,9 +1,11 @@
+import asyncio
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
+
 import pytest
 
 from backend.app.api.dependencies import get_app_settings, get_local_model_service
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import (
     InferenceTimeoutException,
     ModelNotFoundException,
@@ -90,6 +92,85 @@ class FakeLocalModelService(LocalModelService):
             eval_count=12,
             duration_ms=25.0,
         )
+
+
+_ISOLATED_DATA_DIR_KEYS: tuple[tuple[str, str], ...] = (
+    ("WORKSPACE_DIR", "workspace"),
+    ("TASK_DATA_DIR", "tasks"),
+    ("SKILLS_DATA_DIR", "skills"),
+    ("MCP_DATA_DIR", "mcp"),
+    ("RESEARCH_DATA_DIR", "research"),
+    ("QUARANTINE_DATA_DIR", "quarantine"),
+    ("SANDBOX_DATA_DIR", "sandbox"),
+    ("GENERATED_TOOLS_DIR", "tools/generated"),
+    ("MEMORY_DATA_DIR", "memory"),
+    ("DESKTOP_QUARANTINE_DIR", "quarantine/desktop"),
+    ("SCHEDULER_DATA_DIR", "scheduler"),
+    ("CONVERSATION_DATA_DIR", "conversations"),
+    ("RAG_DATA_DIR", "rag"),
+    ("CACHE_DATA_DIR", "cache"),
+)
+
+_ISOLATED_FILE_KEYS: tuple[tuple[str, str], ...] = (
+    ("AIRLLM_MODELS_FILE", "airllm_models.json"),
+    ("MODEL_PROFILES_FILE", "model_profiles.json"),
+    ("LOG_FILE_PATH", "logs/nexora_backend.log"),
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_test_data_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Prevent tests from writing state databases or files into the repo's real `data/` directory."""
+    data_root = tmp_path / "_test_data"
+    for env_key, rel in _ISOLATED_DATA_DIR_KEYS:
+        d = data_root / rel
+        d.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(env_key, str(d))
+    for env_key, rel in _ISOLATED_FILE_KEYS:
+        f = data_root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(env_key, str(f))
+
+    get_settings.cache_clear()
+    try:
+        yield data_root
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+def isolated_app_client(app_with_mock_models):
+    """Factory creating a booted `httpx.AsyncClient` against an isolated app with mocked models."""
+    import httpx
+    from httpx import ASGITransport
+
+    def _build(
+        installed: list[str] | None = None,
+        chat_handler: Callable[[ChatRequest], ChatResponse] | None = None,
+    ):
+        app, fake = app_with_mock_models(installed=installed, chat_handler=chat_handler)
+        client = httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+        return app, fake, client
+
+    return _build
+
+
+async def wait_for_task_status(
+    client: Any,
+    task_id: str,
+    target_statuses: set[str],
+    *,
+    timeout: float = 5.0,
+) -> dict[str, Any]:
+    """Poll `/api/agent/tasks/{task_id}` until `status` enters `target_statuses`."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        resp = await client.get(f"/api/agent/tasks/{task_id}")
+        task = resp.json()["task"]
+        if task["status"] in target_statuses:
+            return task
+        await asyncio.sleep(0.05)
+    raise TimeoutError(f"Task {task_id} did not reach {target_statuses} within {timeout}s")
 
 
 @pytest.fixture

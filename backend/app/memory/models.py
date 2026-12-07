@@ -1,7 +1,7 @@
 """Domain models for Phase 11: Memory and Persistence Platform."""
 
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -77,16 +77,6 @@ class MemoryAuditEntry(BaseModel):
     timestamp: str
 
 
-class MemoryQueryRequest(BaseModel):
-    """Query payload for recalling memories."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    query: str = Field(..., min_length=1)
-    category: Optional[MemoryCategory] = None
-    max_results: int = Field(default=5, ge=1, le=50)
-
-
 class MemoryUpdateRequest(BaseModel):
     """Payload for updating an existing memory record."""
 
@@ -100,7 +90,7 @@ class MemoryUpdateRequest(BaseModel):
 
 
 class MemoryBackupInfo(BaseModel):
-    """Snapshot metadata for database backups."""
+    """Metadata describing a point-in-time SQLite database backup."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -108,4 +98,4 @@ class MemoryBackupInfo(BaseModel):
     record_count: int
     file_size_bytes: int
     created_at: str
-    is_valid: bool
+    is_valid: bool = True

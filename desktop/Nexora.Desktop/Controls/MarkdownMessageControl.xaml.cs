@@ -1,14 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Nexora.Desktop.Services;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.UI.Text;
 
 namespace Nexora.Desktop.Controls;
 
@@ -29,272 +29,243 @@ public sealed partial class MarkdownMessageControl : UserControl
 
     private string? _lastRenderedMarkdown;
     private ElementTheme? _lastRenderedTheme;
+    private readonly List<MarkdownBlock> _renderedBlocks = new();
+    private DispatcherQueueTimer? _debounceTimer;
+    private string _pendingMarkdown = string.Empty;
 
     public MarkdownMessageControl()
     {
-        this.InitializeComponent();
-        this.ActualThemeChanged += (_, _) => RenderMarkdown(MarkdownText, force: true);
-        this.Loaded += (_, _) => RenderMarkdown(MarkdownText, force: false);
+        InitializeComponent();
+        ActualThemeChanged += (_, _) => RenderMarkdown(MarkdownText, force: true);
+        Loaded += (_, _) => RenderMarkdown(MarkdownText, force: false);
+        Unloaded += (_, _) => _debounceTimer?.Stop();
     }
 
     private static void OnMarkdownTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is MarkdownMessageControl ctrl)
         {
-            ctrl.RenderMarkdown(e.NewValue as string ?? string.Empty, force: false);
+            ctrl.ScheduleRender(e.NewValue as string ?? string.Empty);
         }
     }
 
-    private Brush ResolveBrush(string key, Windows.UI.Color fallback)
+    private void ScheduleRender(string markdown)
     {
-        try
+        _pendingMarkdown = markdown;
+
+        // First render or small reset runs immediately; rapid streaming deltas debounce smoothly.
+        if (string.IsNullOrEmpty(_lastRenderedMarkdown) || string.IsNullOrEmpty(markdown) || markdown.Length < _lastRenderedMarkdown.Length)
         {
-            var resDict = Application.Current?.Resources;
-            if (resDict != null)
-            {
-                var themeKey = this.ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
-                foreach (var merged in resDict.MergedDictionaries)
-                {
-                    if (merged.ThemeDictionaries.TryGetValue(themeKey, out var themeObj)
-                        && themeObj is ResourceDictionary themeDict
-                        && themeDict.TryGetValue(key, out var themedVal)
-                        && themedVal is Brush themedBrush)
-                    {
-                        return themedBrush;
-                    }
-                }
-                if (resDict.TryGetValue(key, out var val) && val is Brush b)
-                {
-                    return b;
-                }
-            }
+            _debounceTimer?.Stop();
+            RenderMarkdown(markdown, force: false);
+            return;
         }
-        catch
+
+        if (_debounceTimer == null)
         {
-            // Fallback below
+            _debounceTimer = DispatcherQueue.CreateTimer();
+            _debounceTimer.Interval = TimeSpan.FromMilliseconds(45);
+            _debounceTimer.IsRepeating = false;
+            _debounceTimer.Tick += (_, _) => RenderMarkdown(_pendingMarkdown, force: false);
         }
-        return new SolidColorBrush(fallback);
+
+        if (!_debounceTimer.IsRunning)
+        {
+            _debounceTimer.Start();
+        }
     }
 
-    private static FontFamily ResolveFont(string key, string fallback)
+    private void RenderMarkdown(string markdown, bool force)
     {
-        if (Application.Current?.Resources != null && Application.Current.Resources.TryGetValue(key, out var val) && val is FontFamily f)
-        {
-            return f;
-        }
-        return new FontFamily(fallback);
-    }
-
-    private void RenderMarkdown(string markdown, bool force = false)
-    {
-        var currentTheme = this.ActualTheme;
+        var currentTheme = ActualTheme;
         if (!force && _lastRenderedTheme == currentTheme && string.Equals(_lastRenderedMarkdown, markdown, StringComparison.Ordinal))
         {
             return;
         }
+
+        var themeChanged = _lastRenderedTheme != currentTheme;
         _lastRenderedMarkdown = markdown;
         _lastRenderedTheme = currentTheme;
 
-        BlocksPanel.Children.Clear();
         if (string.IsNullOrWhiteSpace(markdown))
         {
+            BlocksPanel.Children.Clear();
+            _renderedBlocks.Clear();
             return;
         }
 
-        var lines = markdown.Replace("\r\n", "\n").Split('\n');
-        var displayFont = ResolveFont("FontFamilyDisplay", "Segoe UI Variable");
-        var uiFont = ResolveFont("FontFamilyUi", "Segoe UI Variable");
-        var codeFont = ResolveFont("FontFamilyCode", "Consolas");
-        var isDark = this.ActualTheme == ElementTheme.Dark;
-        var textPrimary = ResolveBrush("TextPrimaryBrush", isDark
+        var blocks = MarkdownBlockParser.ParseBlocks(markdown);
+        if (force || themeChanged)
+        {
+            BlocksPanel.Children.Clear();
+            _renderedBlocks.Clear();
+        }
+
+        var isDark = currentTheme == ElementTheme.Dark;
+        var displayFont = ThemeResourceHelper.ResolveFont("FontFamilyDisplay", "Segoe UI Variable");
+        var uiFont = ThemeResourceHelper.ResolveFont("FontFamilyUi", "Segoe UI Variable");
+        var codeFont = ThemeResourceHelper.ResolveFont("FontFamilyCode", "Consolas");
+        var textPrimary = ThemeResourceHelper.ResolveBrush("TextPrimaryBrush", isDark
             ? Windows.UI.Color.FromArgb(255, 245, 238, 220)
-            : Windows.UI.Color.FromArgb(255, 23, 23, 23));
-        var textSecondary = ResolveBrush("TextSecondaryBrush", isDark
+            : Windows.UI.Color.FromArgb(255, 23, 23, 23), this);
+        var textSecondary = ThemeResourceHelper.ResolveBrush("TextSecondaryBrush", isDark
             ? Windows.UI.Color.FromArgb(255, 184, 178, 167)
-            : Windows.UI.Color.FromArgb(255, 98, 95, 88));
-        var borderBrush = ResolveBrush("BorderBrush", isDark
+            : Windows.UI.Color.FromArgb(255, 98, 95, 88), this);
+        var borderBrush = ThemeResourceHelper.ResolveBrush("BorderBrush", isDark
             ? Windows.UI.Color.FromArgb(255, 230, 223, 206)
-            : Windows.UI.Color.FromArgb(255, 23, 23, 23));
-        var surfaceSecondary = ResolveBrush("SurfaceSecondaryBrush", isDark
+            : Windows.UI.Color.FromArgb(255, 23, 23, 23), this);
+        var surfaceSecondary = ThemeResourceHelper.ResolveBrush("SurfaceSecondaryBrush", isDark
             ? Windows.UI.Color.FromArgb(255, 48, 48, 48)
-            : Windows.UI.Color.FromArgb(255, 239, 231, 213));
+            : Windows.UI.Color.FromArgb(255, 239, 231, 213), this);
 
-        var i = 0;
-        var paragraphBuffer = new List<string>();
-
-        void FlushParagraph()
+        // Trim trailing stale blocks when shrunk, and only update changed/appended blocks during streaming.
+        while (_renderedBlocks.Count > blocks.Count)
         {
-            if (paragraphBuffer.Count == 0) return;
-            var text = string.Join(" ", paragraphBuffer).Trim();
-            paragraphBuffer.Clear();
-            if (!string.IsNullOrEmpty(text))
-            {
-                BlocksPanel.Children.Add(BuildRichTextBlock(text, uiFont, codeFont, textPrimary, 14));
-            }
+            var lastIdx = _renderedBlocks.Count - 1;
+            _renderedBlocks.RemoveAt(lastIdx);
+            BlocksPanel.Children.RemoveAt(lastIdx);
         }
 
-        while (i < lines.Length)
+        for (var i = 0; i < blocks.Count; i++)
         {
-            var line = lines[i];
-            var trimmed = line.Trim();
-
-            // 1. Fenced code block
-            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            var block = blocks[i];
+            if (i < _renderedBlocks.Count)
             {
-                FlushParagraph();
-                var lang = trimmed.Length > 3 ? trimmed[3..].Trim() : "code";
-                if (string.IsNullOrEmpty(lang)) lang = "code";
-                var codeLines = new List<string>();
-                i++;
-                while (i < lines.Length && !lines[i].Trim().StartsWith("```", StringComparison.Ordinal))
+                if (AreBlocksEquivalent(_renderedBlocks[i], block))
                 {
-                    codeLines.Add(lines[i]);
-                    i++;
+                    continue;
                 }
-                i++; // skip closing fence
-                BlocksPanel.Children.Add(BuildCodeBlock(string.Join("\n", codeLines), lang, codeFont, borderBrush));
-                continue;
-            }
 
-            // 2. Blank line
-            if (string.IsNullOrWhiteSpace(trimmed))
+                var rebuilt = BuildBlockElement(block, displayFont, uiFont, codeFont, textPrimary, textSecondary, borderBrush, surfaceSecondary);
+                _renderedBlocks[i] = block;
+                BlocksPanel.Children[i] = rebuilt;
+            }
+            else
             {
-                FlushParagraph();
-                i++;
-                continue;
+                var created = BuildBlockElement(block, displayFont, uiFont, codeFont, textPrimary, textSecondary, borderBrush, surfaceSecondary);
+                _renderedBlocks.Add(block);
+                BlocksPanel.Children.Add(created);
             }
-
-            // 3. Heading
-            if (trimmed.StartsWith('#'))
-            {
-                FlushParagraph();
-                var level = 0;
-                while (level < trimmed.Length && trimmed[level] == '#') level++;
-                var headingText = trimmed[level..].Trim();
-                if (!string.IsNullOrEmpty(headingText))
-                {
-                    var size = level switch
-                    {
-                        1 => 20.0,
-                        2 => 17.0,
-                        3 => 15.0,
-                        _ => 14.0
-                    };
-                    var tb = new TextBlock
-                    {
-                        Text = StripInlineMarkdown(headingText),
-                        FontFamily = displayFont,
-                        FontWeight = FontWeights.Bold,
-                        FontSize = size,
-                        Foreground = textPrimary,
-                        TextWrapping = TextWrapping.Wrap,
-                        IsTextSelectionEnabled = true,
-                        Margin = new Thickness(0, 6, 0, 2)
-                    };
-                    BlocksPanel.Children.Add(tb);
-                }
-                i++;
-                continue;
-            }
-
-            // 4. Horizontal rule
-            if (trimmed is "---" or "***" or "___")
-            {
-                FlushParagraph();
-                BlocksPanel.Children.Add(new Border
-                {
-                    Height = 2,
-                    Background = borderBrush,
-                    Margin = new Thickness(0, 4, 0, 4)
-                });
-                i++;
-                continue;
-            }
-
-            // 5. Markdown Table
-            if (trimmed.StartsWith('|') && i + 1 < lines.Length && IsTableSeparator(lines[i + 1]))
-            {
-                FlushParagraph();
-                var tableLines = new List<string> { trimmed };
-                i += 2; // skip separator
-                while (i < lines.Length && lines[i].Trim().StartsWith('|'))
-                {
-                    tableLines.Add(lines[i].Trim());
-                    i++;
-                }
-                BlocksPanel.Children.Add(BuildTable(tableLines, displayFont, uiFont, textPrimary, borderBrush, surfaceSecondary));
-                continue;
-            }
-
-            // 6. Bullet or numbered list item
-            if (IsListItem(trimmed, out var marker, out var itemContent))
-            {
-                FlushParagraph();
-                var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 1, 0, 1) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                var markerTb = new TextBlock
-                {
-                    Text = marker,
-                    FontFamily = codeFont,
-                    FontWeight = FontWeights.SemiBold,
-                    FontSize = 13,
-                    Foreground = textSecondary,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 1, 0, 0)
-                };
-                Grid.SetColumn(markerTb, 0);
-                row.Children.Add(markerTb);
-
-                var contentBlock = BuildRichTextBlock(itemContent, uiFont, codeFont, textPrimary, 14);
-                Grid.SetColumn(contentBlock, 1);
-                row.Children.Add(contentBlock);
-
-                BlocksPanel.Children.Add(row);
-                i++;
-                continue;
-            }
-
-            // 7. Regular paragraph line
-            paragraphBuffer.Add(trimmed);
-            i++;
         }
-
-        FlushParagraph();
     }
 
-    private static bool IsTableSeparator(string line)
+    private static bool AreBlocksEquivalent(MarkdownBlock left, MarkdownBlock right)
     {
-        var t = line.Trim();
-        return t.StartsWith('|') && t.Contains("---", StringComparison.Ordinal);
+        if (left.GetType() != right.GetType())
+        {
+            return false;
+        }
+
+        return (left, right) switch
+        {
+            (MarkdownHeadingBlock a, MarkdownHeadingBlock b) => a == b,
+            (MarkdownCodeBlock a, MarkdownCodeBlock b) => a == b,
+            (MarkdownHorizontalRuleBlock, MarkdownHorizontalRuleBlock) => true,
+            (MarkdownParagraphBlock a, MarkdownParagraphBlock b) => SequenceEquals(a.Inlines, b.Inlines),
+            (MarkdownListItemBlock a, MarkdownListItemBlock b) => a.Marker == b.Marker && SequenceEquals(a.Inlines, b.Inlines),
+            (MarkdownTableBlock a, MarkdownTableBlock b) => TableEquals(a.Rows, b.Rows),
+            _ => false
+        };
     }
 
-    private static bool IsListItem(string trimmed, out string marker, out string content)
+    private static bool SequenceEquals<T>(IReadOnlyList<T> a, IReadOnlyList<T> b)
     {
-        if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal))
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
         {
-            marker = "•";
-            content = trimmed[2..].Trim();
-            return true;
+            if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
         }
-        var numMatch = Regex.Match(trimmed, @"^(\d+)\.\s+(.*)$");
-        if (numMatch.Success)
-        {
-            marker = $"{numMatch.Groups[1].Value}.";
-            content = numMatch.Groups[2].Value.Trim();
-            return true;
-        }
-        marker = string.Empty;
-        content = string.Empty;
-        return false;
+        return true;
     }
 
-    private static string StripInlineMarkdown(string input)
-        => input.Replace("**", string.Empty).Replace("`", string.Empty);
+    private static bool TableEquals(IReadOnlyList<IReadOnlyList<string>> a, IReadOnlyList<IReadOnlyList<string>> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var r = 0; r < a.Count; r++)
+        {
+            if (!SequenceEquals(a[r], b[r])) return false;
+        }
+        return true;
+    }
+
+    private FrameworkElement BuildBlockElement(
+        MarkdownBlock block,
+        FontFamily displayFont,
+        FontFamily uiFont,
+        FontFamily codeFont,
+        Brush textPrimary,
+        Brush textSecondary,
+        Brush borderBrush,
+        Brush surfaceSecondary) => block switch
+    {
+        MarkdownHeadingBlock h => BuildHeading(h, displayFont, textPrimary),
+        MarkdownCodeBlock c => BuildCodeBlock(c.Code, c.Language, codeFont, borderBrush),
+        MarkdownHorizontalRuleBlock => new Border
+        {
+            Height = 2,
+            Background = borderBrush,
+            Margin = new Thickness(0, 4, 0, 4)
+        },
+        MarkdownTableBlock t => BuildTable(t.Rows, displayFont, uiFont, textPrimary, borderBrush, surfaceSecondary),
+        MarkdownListItemBlock l => BuildListItem(l, uiFont, codeFont, textPrimary, textSecondary),
+        MarkdownParagraphBlock p => BuildRichTextBlock(p.Inlines, uiFont, codeFont, textPrimary, 14),
+        _ => new Grid()
+    };
+
+    private static TextBlock BuildHeading(MarkdownHeadingBlock heading, FontFamily displayFont, Brush textPrimary)
+    {
+        var size = heading.Level switch
+        {
+            1 => 20.0,
+            2 => 17.0,
+            3 => 15.0,
+            _ => 14.0
+        };
+        return new TextBlock
+        {
+            Text = heading.Text,
+            FontFamily = displayFont,
+            FontWeight = FontWeights.Bold,
+            FontSize = size,
+            Foreground = textPrimary,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            Margin = new Thickness(0, 6, 0, 2)
+        };
+    }
+
+    private static Grid BuildListItem(
+        MarkdownListItemBlock item,
+        FontFamily uiFont,
+        FontFamily codeFont,
+        Brush textPrimary,
+        Brush textSecondary)
+    {
+        var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 1, 0, 1) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var markerTb = new TextBlock
+        {
+            Text = item.Marker,
+            FontFamily = codeFont,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 13,
+            Foreground = textSecondary,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        Grid.SetColumn(markerTb, 0);
+        row.Children.Add(markerTb);
+
+        var contentBlock = BuildRichTextBlock(item.Inlines, uiFont, codeFont, textPrimary, 14);
+        Grid.SetColumn(contentBlock, 1);
+        row.Children.Add(contentBlock);
+        return row;
+    }
 
     private static RichTextBlock BuildRichTextBlock(
-        string text,
+        IReadOnlyList<MarkdownInlineRun> runs,
         FontFamily uiFont,
         FontFamily codeFont,
         Brush textPrimary,
@@ -311,32 +282,19 @@ public sealed partial class MarkdownMessageControl : UserControl
         };
 
         var paragraph = new Paragraph();
-        var tokens = Regex.Split(text, @"(\*\*[^*]+\*\*|`[^`]+`)");
-        foreach (var token in tokens)
+        foreach (var run in runs)
         {
-            if (string.IsNullOrEmpty(token)) continue;
-
-            if (token.StartsWith("**", StringComparison.Ordinal) && token.EndsWith("**", StringComparison.Ordinal) && token.Length > 4)
+            var r = new Run { Text = run.Text };
+            if (run.IsBold)
             {
-                paragraph.Inlines.Add(new Run
-                {
-                    Text = token[2..^2],
-                    FontWeight = FontWeights.Bold
-                });
+                r.FontWeight = FontWeights.Bold;
             }
-            else if (token.StartsWith('`') && token.EndsWith('`') && token.Length > 2)
+            if (run.IsCode)
             {
-                paragraph.Inlines.Add(new Run
-                {
-                    Text = token[1..^1],
-                    FontFamily = codeFont,
-                    FontWeight = FontWeights.Medium
-                });
+                r.FontFamily = codeFont;
+                r.FontWeight = FontWeights.Medium;
             }
-            else
-            {
-                paragraph.Inlines.Add(new Run { Text = token });
-            }
+            paragraph.Inlines.Add(r);
         }
 
         rtb.Blocks.Add(paragraph);
@@ -345,10 +303,10 @@ public sealed partial class MarkdownMessageControl : UserControl
 
     private Border BuildCodeBlock(string code, string lang, FontFamily codeFont, Brush borderBrush)
     {
-        var bg = ResolveBrush("CodeBlockBgBrush", Windows.UI.Color.FromArgb(255, 25, 25, 25));
-        var fg = ResolveBrush("CodeBlockTextBrush", Windows.UI.Color.FromArgb(255, 245, 238, 220));
-        var yellow = ResolveBrush("HighlightYellowBrush", Windows.UI.Color.FromArgb(255, 255, 206, 50));
-        var ink = ResolveBrush("InkBlackBrush", Windows.UI.Color.FromArgb(255, 23, 23, 23));
+        var bg = ThemeResourceHelper.ResolveBrush("CodeBlockBgBrush", Windows.UI.Color.FromArgb(255, 25, 25, 25), this);
+        var fg = ThemeResourceHelper.ResolveBrush("CodeBlockTextBrush", Windows.UI.Color.FromArgb(255, 245, 238, 220), this);
+        var yellow = ThemeResourceHelper.ResolveBrush("HighlightYellowBrush", Windows.UI.Color.FromArgb(255, 255, 206, 50), this);
+        var ink = ThemeResourceHelper.ResolveBrush("InkBlackBrush", Windows.UI.Color.FromArgb(255, 23, 23, 23), this);
 
         var container = new Border
         {
@@ -360,8 +318,6 @@ public sealed partial class MarkdownMessageControl : UserControl
         };
 
         var stack = new StackPanel();
-
-        // Code block header bar
         var header = new Border
         {
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 58, 58, 58)),
@@ -412,7 +368,7 @@ public sealed partial class MarkdownMessageControl : UserControl
         header.Child = headerGrid;
         stack.Children.Add(header);
 
-        var codeViewer = new ScrollViewer
+        stack.Children.Add(new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -426,28 +382,23 @@ public sealed partial class MarkdownMessageControl : UserControl
                 IsTextSelectionEnabled = true,
                 TextWrapping = TextWrapping.NoWrap
             }
-        };
-        stack.Children.Add(codeViewer);
+        });
         container.Child = stack;
         return container;
     }
 
     private static Border BuildTable(
-        List<string> rows,
+        IReadOnlyList<IReadOnlyList<string>> parsedRows,
         FontFamily displayFont,
         FontFamily uiFont,
         Brush textPrimary,
         Brush borderBrush,
         Brush headerBg)
     {
-        var parsedRows = new List<string[]>();
         var maxCols = 0;
-        foreach (var r in rows)
+        foreach (var row in parsedRows)
         {
-            var cells = r.Trim('|').Split('|');
-            for (var c = 0; c < cells.Length; c++) cells[c] = cells[c].Trim();
-            parsedRows.Add(cells);
-            if (cells.Length > maxCols) maxCols = cells.Length;
+            if (row.Count > maxCols) maxCols = row.Count;
         }
 
         var grid = new Grid();
@@ -462,7 +413,7 @@ public sealed partial class MarkdownMessageControl : UserControl
             var isHeader = r == 0;
             for (var c = 0; c < maxCols; c++)
             {
-                var cellText = c < parsedRows[r].Length ? StripInlineMarkdown(parsedRows[r][c]) : string.Empty;
+                var cellText = c < parsedRows[r].Count ? parsedRows[r][c] : string.Empty;
                 var cellBorder = new Border
                 {
                     Background = isHeader ? headerBg : new SolidColorBrush(Colors.Transparent),

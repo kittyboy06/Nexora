@@ -59,6 +59,33 @@ class InspectTreeArgs(BaseModel):
     max_depth: int = Field(default=4, ge=1, le=8, description="Maximum depth of tree hierarchy to traverse")
 
 
+def _resolve_target_binding(
+    session_manager: TargetSessionManager,
+    hwnd: Optional[int],
+    *,
+    bring_to_front: bool,
+    missing_message: str,
+) -> tuple[Optional[TargetWindowBinding], Optional[str]]:
+    """Bind a requested HWND or return the verified active binding, shielding against protected windows."""
+    if hwnd:
+        try:
+            return session_manager.bind_window(hwnd, bring_to_front=bring_to_front), None
+        except (ShieldedWindowException, ValueError) as exc:
+            return None, str(exc)
+
+    target_binding = session_manager.get_active_binding()
+    if target_binding and session_manager.guard.is_shielded(
+        target_binding.process_name, target_binding.window_title
+    ):
+        return (
+            None,
+            f"Window '{target_binding.window_title}' ({target_binding.process_name}) is shielded from automation.",
+        )
+    if not target_binding:
+        return None, missing_message
+    return target_binding, None
+
+
 class DesktopInspectTreeTool(BaseTool):
     """Inspect accessibility UI Automation tree of a target application window."""
 
@@ -71,21 +98,14 @@ class DesktopInspectTreeTool(BaseTool):
         self.args_schema = InspectTreeArgs
 
     async def execute(self, hwnd: Optional[int] = None, max_depth: int = 4, **kwargs: Any) -> dict[str, Any]:
-        target_binding: Optional[TargetWindowBinding] = None
-        if hwnd:
-            try:
-                target_binding = self.session_manager.bind_window(hwnd, bring_to_front=False)
-            except (ShieldedWindowException, ValueError) as e:
-                return {"error": str(e)}
-        else:
-            target_binding = self.session_manager.get_active_binding()
-            if target_binding and self.session_manager.guard.is_shielded(
-                target_binding.process_name, target_binding.window_title
-            ):
-                return {"error": f"Window '{target_binding.window_title}' ({target_binding.process_name}) is shielded from automation."}
-
-        if not target_binding:
-            return {"error": "No active window binding. Specify an hwnd or list windows first."}
+        target_binding, err = _resolve_target_binding(
+            self.session_manager,
+            hwnd,
+            bring_to_front=False,
+            missing_message="No active window binding. Specify an hwnd or list windows first.",
+        )
+        if err or not target_binding:
+            return {"error": err or "No active window binding."}
 
         tree = self.tree_inspector.inspect_and_sanitize(target_binding.hwnd, max_depth=max_depth)
         return {
@@ -110,17 +130,14 @@ class DesktopCaptureWindowTool(BaseTool):
         self.args_schema = CaptureWindowArgs
 
     async def execute(self, hwnd: Optional[int] = None, **kwargs: Any) -> dict[str, Any]:
-        target_binding: Optional[TargetWindowBinding] = None
-        if hwnd:
-            try:
-                target_binding = self.session_manager.bind_window(hwnd)
-            except ShieldedWindowException as e:
-                return {"error": str(e)}
-        else:
-            target_binding = self.session_manager.get_active_binding()
-
-        if not target_binding:
-            return {"error": "No target window bound. Specify an hwnd to capture."}
+        target_binding, err = _resolve_target_binding(
+            self.session_manager,
+            hwnd,
+            bring_to_front=True,
+            missing_message="No target window bound. Specify an hwnd to capture.",
+        )
+        if err or not target_binding:
+            return {"error": err or "No target window bound."}
 
         task_id = kwargs.get("task_id", "default_task")
         evidence = self.capture_broker.capture_and_redact(target_binding, task_id=task_id)

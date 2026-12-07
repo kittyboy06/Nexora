@@ -4,11 +4,11 @@ from datetime import datetime, timezone, timedelta
 import hashlib
 import io
 import logging
-import os
 from pathlib import Path
 from typing import Optional
 from PIL import Image, ImageDraw
 
+from backend.app.core.paths import sanitize_identifier_segment
 from backend.app.desktop.adapter import DesktopAdapter
 from backend.app.desktop.models import (
     ScreenshotEvidence,
@@ -75,8 +75,9 @@ class CaptureBroker:
         sha256_hash = hashlib.sha256(final_bytes).hexdigest()
         image_id = f"snap_{sha256_hash[:12]}"
 
-        # Write to task quarantine directory
-        task_dir = self.storage_dir / task_id
+        # Write to sanitized task quarantine directory
+        safe_task_id = sanitize_identifier_segment(task_id, label="task_id")
+        task_dir = self.storage_dir / safe_task_id
         task_dir.mkdir(parents=True, exist_ok=True)
         file_path = task_dir / f"{image_id}.png"
         file_path.write_bytes(final_bytes)
@@ -86,7 +87,7 @@ class CaptureBroker:
 
         record = ScreenshotEvidence(
             image_id=image_id,
-            task_id=task_id,
+            task_id=safe_task_id,
             hwnd=binding.hwnd,
             file_path=str(file_path),
             sha256_hash=sha256_hash,

@@ -9,6 +9,7 @@ import re
 from typing import Any, Optional, Tuple
 import yaml
 
+from backend.app.core.json_utils import parse_markdown_frontmatter as _shared_parse_frontmatter
 from backend.app.skills.manager import SkillManager
 from backend.app.skills.models import (
     SkillBundle,
@@ -62,29 +63,10 @@ class SkillImporterService:
 
         return resolved
 
-    def parse_markdown_frontmatter(self, content: str) -> Tuple[dict[str, Any], str]:
+    @staticmethod
+    def parse_markdown_frontmatter(content: str) -> Tuple[dict[str, Any], str]:
         """Extract YAML frontmatter between leading --- delimiters if present."""
-        lines = content.splitlines(keepends=True)
-        if len(lines) >= 3 and lines[0].strip() == "---":
-            frontmatter_lines = []
-            body_start_idx = -1
-            for i in range(1, len(lines)):
-                if lines[i].strip() == "---":
-                    body_start_idx = i + 1
-                    break
-                frontmatter_lines.append(lines[i])
-
-            if body_start_idx != -1:
-                raw_fm = "".join(frontmatter_lines)
-                try:
-                    parsed = yaml.safe_load(raw_fm) or {}
-                    if isinstance(parsed, dict):
-                        body = "".join(lines[body_start_idx:])
-                        return parsed, body
-                except Exception as e:
-                    logger.warning("Failed parsing frontmatter YAML: %s", e)
-
-        return {}, content
+        return _shared_parse_frontmatter(content)
 
     def import_from_folder(
         self, folder_path: str, enable_immediately: bool = False

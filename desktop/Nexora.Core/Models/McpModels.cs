@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
@@ -40,6 +41,12 @@ public class McpServerConfigDto
 
     [JsonPropertyName("is_enabled")]
     public bool IsEnabled { get; set; } = true;
+
+    public bool IsRemote => !string.Equals(Transport, "stdio", StringComparison.OrdinalIgnoreCase);
+
+    public string EndpointDisplay => IsRemote
+        ? (!string.IsNullOrWhiteSpace(Url) ? Url! : Command)
+        : string.Join(" ", Args.Count > 0 ? new[] { Command, string.Join(" ", Args) } : new[] { Command }).Trim();
 }
 
 public class McpToolDefinitionDto
@@ -151,39 +158,6 @@ public class McpServerCreateRequestDto
 
     [JsonPropertyName("headers")]
     public Dictionary<string, string> Headers { get; set; } = new();
-}
-
-public class McpServerUpdateRequestDto
-{
-    [JsonPropertyName("name")]
-    public string? Name { get; set; }
-
-    [JsonPropertyName("description")]
-    public string? Description { get; set; }
-
-    [JsonPropertyName("transport")]
-    public string? Transport { get; set; }
-
-    [JsonPropertyName("command")]
-    public string? Command { get; set; }
-
-    [JsonPropertyName("args")]
-    public List<string>? Args { get; set; }
-
-    [JsonPropertyName("env")]
-    public Dictionary<string, string>? Env { get; set; }
-
-    [JsonPropertyName("working_dir")]
-    public string? WorkingDir { get; set; }
-
-    [JsonPropertyName("url")]
-    public string? Url { get; set; }
-
-    [JsonPropertyName("headers")]
-    public Dictionary<string, string>? Headers { get; set; }
-
-    [JsonPropertyName("is_enabled")]
-    public bool? IsEnabled { get; set; }
 }
 
 public class McpPingResponseDto

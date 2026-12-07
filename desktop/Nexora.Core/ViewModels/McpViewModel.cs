@@ -10,15 +10,9 @@ using Nexora.Desktop.Services;
 
 namespace Nexora.Desktop.ViewModels;
 
-public partial class McpViewModel : ObservableObject
+public partial class McpViewModel : ViewModelBase
 {
-    private readonly INexoraApiClient _apiClient;
-
-    [ObservableProperty]
-    private bool _isLoading;
-
-    [ObservableProperty]
-    private string _statusMessage = string.Empty;
+    private readonly IMcpApi _apiClient;
 
     [ObservableProperty]
     private McpServerRecordDto? _selectedServer;
@@ -29,7 +23,6 @@ public partial class McpViewModel : ObservableObject
     [ObservableProperty]
     private string _pingLatencyText = string.Empty;
 
-    // Server creation form properties
     [ObservableProperty]
     private string _newServerId = string.Empty;
 
@@ -69,7 +62,6 @@ public partial class McpViewModel : ObservableObject
     [ObservableProperty]
     private string _newServerHeaders = string.Empty;
 
-    // Safe Onboarding Wizard (Phase 15)
     [ObservableProperty]
     private McpInspectionReportDto? _inspectionReport;
 
@@ -82,7 +74,6 @@ public partial class McpViewModel : ObservableObject
     [ObservableProperty]
     private bool _isOnboardTesting;
 
-    // Vault creation form properties
     [ObservableProperty]
     private string _newSecretKey = string.Empty;
 
@@ -108,11 +99,17 @@ public partial class McpViewModel : ObservableObject
     partial void OnSelectedServerChanged(McpServerRecordDto? value) => SyncSelectedServerDetails(value);
     partial void OnInspectionReportChanged(McpInspectionReportDto? value) => OnPropertyChanged(nameof(HasInspectionReport));
     partial void OnTestResultChanged(McpTestConnectionResultDto? value) => OnPropertyChanged(nameof(HasTestResult));
-    partial void OnStatusMessageChanged(string value) => OnPropertyChanged(nameof(HasStatusMessage));
 
-    public McpViewModel(INexoraApiClient apiClient)
+    public McpViewModel(IMcpApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(StatusMessage))
+            {
+                OnPropertyChanged(nameof(HasStatusMessage));
+            }
+        };
         Servers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoServers));
         AdvertisedTools.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoAdvertisedTools));
         VaultSecrets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoVaultSecrets));
@@ -126,60 +123,30 @@ public partial class McpViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task LoadServersAsync()
-    {
-        IsLoading = true;
-        StatusMessage = "Loading MCP servers...";
-        try
+    public Task LoadServersAsync() => RunBusyAsync(
+        "Loading MCP servers...",
+        async () =>
         {
             var list = await _apiClient.ListMcpServersAsync();
-            Servers.Clear();
-            foreach (var s in list)
-            {
-                Servers.Add(s);
-            }
-
+            Servers.ReplaceAll(list);
             if (SelectedServer != null)
             {
-                var refreshed = Servers.FirstOrDefault(s => s.Config.Id == SelectedServer.Config.Id);
-                SelectServer(refreshed);
+                SelectServer(Servers.FirstOrDefault(s => s.Config.Id == SelectedServer.Config.Id));
             }
             StatusMessage = $"Loaded {Servers.Count} MCP servers.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to load MCP servers: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+        },
+        ex => $"Failed to load MCP servers: {ex.Message}");
 
     [RelayCommand]
-    public async Task LoadVaultSecretsAsync()
-    {
-        IsLoading = true;
-        StatusMessage = "Loading encrypted vault secrets...";
-        try
+    public Task LoadVaultSecretsAsync() => RunBusyAsync(
+        "Loading encrypted vault secrets...",
+        async () =>
         {
             var secrets = await _apiClient.ListMcpVaultSecretsAsync();
-            VaultSecrets.Clear();
-            foreach (var s in secrets)
-            {
-                VaultSecrets.Add(s);
-            }
+            VaultSecrets.ReplaceAll(secrets);
             StatusMessage = $"Loaded {VaultSecrets.Count} vault secrets.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to load vault secrets: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+        },
+        ex => $"Failed to load vault secrets: {ex.Message}");
 
     public void SelectServer(McpServerRecordDto? server)
     {
@@ -195,135 +162,103 @@ public partial class McpViewModel : ObservableObject
 
     private void SyncSelectedServerDetails(McpServerRecordDto? server)
     {
-        AdvertisedTools.Clear();
-        PingLatencyText = string.Empty;
-
-        if (server != null)
-        {
-            foreach (var t in server.AdvertisedTools)
-            {
-                AdvertisedTools.Add(t);
-            }
-            if (server.PingLatencyMs.HasValue)
-            {
-                PingLatencyText = $"{server.PingLatencyMs.Value:F1} ms";
-            }
-        }
+        AdvertisedTools.ReplaceAll(server?.AdvertisedTools);
+        PingLatencyText = server?.PingLatencyMs is { } latency ? $"{latency:F1} ms" : string.Empty;
         OnPropertyChanged(nameof(HasSelectedServer));
         OnPropertyChanged(nameof(NoSelectedServer));
         OnPropertyChanged(nameof(HasNoAdvertisedTools));
     }
 
     [RelayCommand]
-    public async Task ApproveServerAsync(string? serverId)
-    {
-        var id = serverId ?? SelectedServer?.Config.Id;
-        if (string.IsNullOrWhiteSpace(id)) return;
-
-        IsLoading = true;
-        StatusMessage = $"Approving server '{id}'...";
-        try
-        {
-            var updated = await _apiClient.ApproveMcpServerAsync(id);
-            UpdateServerInCollection(updated);
-            StatusMessage = $"Server '{id}' approved by operator.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Approval failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+    public Task ApproveServerAsync(string? serverId) => ExecuteServerRecordActionAsync(
+        serverId,
+        id => $"Approving server '{id}'...",
+        id => _apiClient.ApproveMcpServerAsync(id),
+        (id, _) => $"Server '{id}' approved by operator.",
+        "Approval");
 
     [RelayCommand]
-    public async Task ConnectServerAsync(string? serverId)
-    {
-        var id = serverId ?? SelectedServer?.Config.Id;
-        if (string.IsNullOrWhiteSpace(id)) return;
-
-        IsLoading = true;
-        StatusMessage = $"Connecting to server '{id}'...";
-        try
-        {
-            var updated = await _apiClient.ConnectMcpServerAsync(id);
-            UpdateServerInCollection(updated);
-            StatusMessage = $"Connected to '{id}'. {updated.AdvertisedTools.Count} tools registered.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Connect failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+    public Task ConnectServerAsync(string? serverId) => ExecuteServerRecordActionAsync(
+        serverId,
+        id => $"Connecting to server '{id}'...",
+        id => _apiClient.ConnectMcpServerAsync(id),
+        (id, updated) => $"Connected to '{id}'. {updated.AdvertisedTools.Count} tools registered.",
+        "Connect");
 
     [RelayCommand]
-    public async Task DisconnectServerAsync(string? serverId)
+    public Task DisconnectServerAsync(string? serverId) => ExecuteServerRecordActionAsync(
+        serverId,
+        id => $"Disconnecting server '{id}'...",
+        id => _apiClient.DisconnectMcpServerAsync(id),
+        (id, _) => $"Disconnected server '{id}'.",
+        "Disconnect");
+
+    private Task ExecuteServerRecordActionAsync(
+        string? serverId,
+        Func<string, string> busyLabel,
+        Func<string, Task<McpServerRecordDto>> action,
+        Func<string, McpServerRecordDto, string> doneLabel,
+        string actionName)
     {
         var id = serverId ?? SelectedServer?.Config.Id;
-        if (string.IsNullOrWhiteSpace(id)) return;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Task.CompletedTask;
+        }
 
-        IsLoading = true;
-        StatusMessage = $"Disconnecting server '{id}'...";
-        try
-        {
-            var updated = await _apiClient.DisconnectMcpServerAsync(id);
-            UpdateServerInCollection(updated);
-            StatusMessage = $"Disconnected server '{id}'.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Disconnect failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
-
-    [RelayCommand]
-    public async Task PingServerAsync(string? serverId)
-    {
-        var id = serverId ?? SelectedServer?.Config.Id;
-        if (string.IsNullOrWhiteSpace(id)) return;
-
-        IsLoading = true;
-        StatusMessage = $"Pinging server '{id}'...";
-        try
-        {
-            var resp = await _apiClient.PingMcpServerAsync(id);
-            PingLatencyText = $"{resp.LatencyMs:F1} ms";
-            StatusMessage = $"Ping reply from '{id}' in {resp.LatencyMs:F1} ms.";
-        }
-        catch (Exception ex)
-        {
-            PingLatencyText = "Error";
-            StatusMessage = $"Ping failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
-
-    [RelayCommand]
-    public async Task DeleteServerAsync(string? serverId)
-    {
-        var id = serverId ?? SelectedServer?.Config.Id;
-        if (string.IsNullOrWhiteSpace(id)) return;
-
-        IsLoading = true;
-        StatusMessage = $"Deleting server '{id}'...";
-        try
-        {
-            var ok = await _apiClient.DeleteMcpServerAsync(id);
-            if (ok)
+        return RunBusyAsync(
+            busyLabel(id),
+            async () =>
             {
+                var updated = await action(id);
+                UpsertServer(updated);
+                StatusMessage = doneLabel(id, updated);
+            },
+            ex => $"{actionName} failed: {ex.Message}");
+    }
+
+    [RelayCommand]
+    public Task PingServerAsync(string? serverId)
+    {
+        var id = serverId ?? SelectedServer?.Config.Id;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunBusyAsync(
+            $"Pinging server '{id}'...",
+            async () =>
+            {
+                var resp = await _apiClient.PingMcpServerAsync(id);
+                PingLatencyText = $"{resp.LatencyMs:F1} ms";
+                StatusMessage = $"Ping reply from '{id}' in {resp.LatencyMs:F1} ms.";
+            },
+            ex =>
+            {
+                PingLatencyText = "Error";
+                return $"Ping failed: {ex.Message}";
+            });
+    }
+
+    [RelayCommand]
+    public Task DeleteServerAsync(string? serverId)
+    {
+        var id = serverId ?? SelectedServer?.Config.Id;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunBusyAsync(
+            $"Deleting server '{id}'...",
+            async () =>
+            {
+                if (!await _apiClient.DeleteMcpServerAsync(id))
+                {
+                    return;
+                }
+
                 var existing = Servers.FirstOrDefault(s => s.Config.Id == id);
                 if (existing != null)
                 {
@@ -334,16 +269,8 @@ public partial class McpViewModel : ObservableObject
                     SelectServer(null);
                 }
                 StatusMessage = $"Deleted server '{id}'.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Delete failed: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+            },
+            ex => $"Delete failed: {ex.Message}");
     }
 
     private McpServerCreateRequestDto BuildCreateRequest()
@@ -352,41 +279,10 @@ public partial class McpViewModel : ObservableObject
             ? new List<string>()
             : NewServerArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
 
-        var env = new Dictionary<string, string>();
-        if (!string.IsNullOrWhiteSpace(NewServerEnv))
-        {
-            var lines = NewServerEnv.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var line in lines)
-            {
-                var idx = line.IndexOf('=');
-                if (idx > 0)
-                {
-                    var k = line.Substring(0, idx).Trim();
-                    var v = line.Substring(idx + 1).Trim();
-                    env[k] = v;
-                }
-            }
-        }
-
-        var headers = new Dictionary<string, string>();
-        if (!string.IsNullOrWhiteSpace(NewServerHeaders))
-        {
-            var lines = NewServerHeaders.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var line in lines)
-            {
-                var colonIdx = line.IndexOf(':');
-                var eqIdx = line.IndexOf('=');
-                var idx = colonIdx > 0 && (eqIdx < 0 || colonIdx < eqIdx) ? colonIdx : eqIdx;
-                if (idx > 0)
-                {
-                    var k = line.Substring(0, idx).Trim();
-                    var v = line.Substring(idx + 1).Trim();
-                    headers[k] = v;
-                }
-            }
-        }
-
+        var env = ParseKeyValueLines(NewServerEnv, '=');
+        var headers = ParseKeyValueLines(NewServerHeaders, ':', '=');
         var transport = string.IsNullOrWhiteSpace(NewServerTransport) ? "stdio" : NewServerTransport.Trim().ToLowerInvariant();
+
         return new McpServerCreateRequestDto
         {
             Id = NewServerId.Trim().ToLowerInvariant(),
@@ -400,6 +296,35 @@ public partial class McpViewModel : ObservableObject
             Url = IsRemoteTransport ? NewServerUrl.Trim() : null,
             Headers = IsRemoteTransport ? headers : new Dictionary<string, string>(),
         };
+    }
+
+    private static Dictionary<string, string> ParseKeyValueLines(string? raw, params char[] separators)
+    {
+        var result = new Dictionary<string, string>();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return result;
+        }
+
+        var lines = raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var line in lines)
+        {
+            var idx = -1;
+            foreach (var sep in separators)
+            {
+                var candidate = line.IndexOf(sep);
+                if (candidate > 0 && (idx < 0 || candidate < idx))
+                {
+                    idx = candidate;
+                }
+            }
+
+            if (idx > 0)
+            {
+                result[line[..idx].Trim()] = line[(idx + 1)..].Trim();
+            }
+        }
+        return result;
     }
 
     private bool HasValidTarget()
@@ -420,8 +345,7 @@ public partial class McpViewModel : ObservableObject
         StatusMessage = "Inspecting manifest for security risks...";
         try
         {
-            var req = BuildCreateRequest();
-            InspectionReport = await _apiClient.InspectMcpManifestAsync(req);
+            InspectionReport = await _apiClient.InspectMcpManifestAsync(BuildCreateRequest());
             StatusMessage = InspectionReport.IsValid
                 ? $"Manifest inspected safely. Fingerprint: {InspectionReport.Fingerprint[..8]}... (Risk: {InspectionReport.RiskLevel})"
                 : $"Security warnings detected ({InspectionReport.Warnings.Count}). Review required.";
@@ -451,8 +375,7 @@ public partial class McpViewModel : ObservableObject
         StatusMessage = "Performing safe non-executing handshake probe...";
         try
         {
-            var req = BuildCreateRequest();
-            TestResult = await _apiClient.TestMcpConnectionAsync(req);
+            TestResult = await _apiClient.TestMcpConnectionAsync(BuildCreateRequest());
             StatusMessage = TestResult.Success
                 ? $"Probe succeeded ({TestResult.LatencyMs}ms). Discovered {TestResult.DiscoveredToolsCount} tools. Process terminated."
                 : $"Connection probe failed: {TestResult.ErrorMessage}";
@@ -472,17 +395,14 @@ public partial class McpViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(NewServerId) || !HasValidTarget())
         {
-            StatusMessage = IsRemoteTransport
-                ? "Server ID and URL are required."
-                : "Server ID and Command are required.";
+            StatusMessage = IsRemoteTransport ? "Server ID and URL are required." : "Server ID and Command are required.";
             return;
         }
 
         try
         {
             StatusMessage = "Registering MCP server...";
-            var req = BuildCreateRequest();
-            var registered = await _apiClient.RegisterMcpServerAsync(req);
+            var registered = await _apiClient.RegisterMcpServerAsync(BuildCreateRequest());
 
             StatusMessage = "Binding cryptographic approval fingerprint...";
             var approved = await _apiClient.ApproveMcpManifestAsync(new McpOnboardApproveRequestDto
@@ -503,36 +423,25 @@ public partial class McpViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task RegisterServerAsync()
+    public Task RegisterServerAsync()
     {
         if (string.IsNullOrWhiteSpace(NewServerId) || !HasValidTarget())
         {
-            StatusMessage = IsRemoteTransport
-                ? "Server ID and URL are required."
-                : "Server ID and Command are required.";
-            return;
+            StatusMessage = IsRemoteTransport ? "Server ID and URL are required." : "Server ID and Command are required.";
+            return Task.CompletedTask;
         }
 
-        IsLoading = true;
-        StatusMessage = $"Registering server '{NewServerId}'...";
-        try
-        {
-            var req = BuildCreateRequest();
-            var created = await _apiClient.RegisterMcpServerAsync(req);
-            Servers.Add(created);
-            SelectServer(created);
-
-            ClearNewServerForm();
-            StatusMessage = $"Registered server '{created.Config.Id}' (requires operator approval).";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Registration error: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+        return RunBusyAsync(
+            $"Registering server '{NewServerId}'...",
+            async () =>
+            {
+                var created = await _apiClient.RegisterMcpServerAsync(BuildCreateRequest());
+                Servers.Add(created);
+                SelectServer(created);
+                ClearNewServerForm();
+                StatusMessage = $"Registered server '{created.Config.Id}' (requires operator approval).";
+            },
+            ex => $"Registration error: {ex.Message}");
     }
 
     private void ClearNewServerForm()
@@ -552,96 +461,81 @@ public partial class McpViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task SaveSecretAsync()
+    public Task SaveSecretAsync()
     {
         if (string.IsNullOrWhiteSpace(NewSecretKey) || string.IsNullOrWhiteSpace(NewSecretValue))
         {
             StatusMessage = "Secret Key and Value are required.";
-            return;
+            return Task.CompletedTask;
         }
 
-        IsLoading = true;
-        StatusMessage = $"Encrypting and saving secret '{NewSecretKey}'...";
-        try
-        {
-            var req = new McpVaultWriteRequestDto
+        return RunBusyAsync(
+            $"Encrypting and saving secret '{NewSecretKey}'...",
+            async () =>
             {
-                Key = NewSecretKey.Trim(),
-                SecretValue = NewSecretValue,
-                Description = NewSecretDescription.Trim(),
-            };
+                var summary = await _apiClient.WriteMcpVaultSecretAsync(new McpVaultWriteRequestDto
+                {
+                    Key = NewSecretKey.Trim(),
+                    SecretValue = NewSecretValue,
+                    Description = NewSecretDescription.Trim(),
+                });
 
-            var summary = await _apiClient.WriteMcpVaultSecretAsync(req);
+                var existing = VaultSecrets.FirstOrDefault(v => v.Key == summary.Key);
+                if (existing != null)
+                {
+                    VaultSecrets[VaultSecrets.IndexOf(existing)] = summary;
+                }
+                else
+                {
+                    VaultSecrets.Add(summary);
+                }
 
-            var existing = VaultSecrets.FirstOrDefault(v => v.Key == summary.Key);
-            if (existing != null)
-            {
-                var index = VaultSecrets.IndexOf(existing);
-                VaultSecrets[index] = summary;
-            }
-            else
-            {
-                VaultSecrets.Add(summary);
-            }
-
-            NewSecretKey = string.Empty;
-            NewSecretValue = string.Empty;
-            NewSecretDescription = string.Empty;
-
-            StatusMessage = $"Secret '{summary.Key}' encrypted and saved in local vault.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to save secret: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                NewSecretKey = string.Empty;
+                NewSecretValue = string.Empty;
+                NewSecretDescription = string.Empty;
+                StatusMessage = $"Secret '{summary.Key}' encrypted and saved in local vault.";
+            },
+            ex => $"Failed to save secret: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task DeleteSecretAsync(string? key)
+    public Task DeleteSecretAsync(string? key)
     {
-        var k = key ?? SelectedSecret?.Key;
-        if (string.IsNullOrWhiteSpace(k)) return;
-
-        IsLoading = true;
-        StatusMessage = $"Deleting vault secret '{k}'...";
-        try
+        var targetKey = key ?? SelectedSecret?.Key;
+        if (string.IsNullOrWhiteSpace(targetKey))
         {
-            var ok = await _apiClient.DeleteMcpVaultSecretAsync(k);
-            if (ok)
+            return Task.CompletedTask;
+        }
+
+        return RunBusyAsync(
+            $"Deleting vault secret '{targetKey}'...",
+            async () =>
             {
-                var existing = VaultSecrets.FirstOrDefault(v => v.Key == k);
+                if (!await _apiClient.DeleteMcpVaultSecretAsync(targetKey))
+                {
+                    return;
+                }
+
+                var existing = VaultSecrets.FirstOrDefault(v => v.Key == targetKey);
                 if (existing != null)
                 {
                     VaultSecrets.Remove(existing);
                 }
-                if (SelectedSecret?.Key == k)
+                if (SelectedSecret?.Key == targetKey)
                 {
                     SelectedSecret = null;
                 }
-                StatusMessage = $"Deleted vault secret '{k}'.";
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to delete secret: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+                StatusMessage = $"Deleted vault secret '{targetKey}'.";
+            },
+            ex => $"Failed to delete secret: {ex.Message}");
     }
 
-    private void UpdateServerInCollection(McpServerRecordDto record)
+    private void UpsertServer(McpServerRecordDto record)
     {
         var existing = Servers.FirstOrDefault(s => s.Config.Id == record.Config.Id);
         if (existing != null)
         {
-            var idx = Servers.IndexOf(existing);
-            Servers[idx] = record;
+            Servers[Servers.IndexOf(existing)] = record;
         }
         else
         {

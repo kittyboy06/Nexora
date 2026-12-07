@@ -61,14 +61,13 @@ NEXORA bridges the gap between probabilistic generative AI reasoning and determi
 
 ---
 
-## 4. Supported Local Models (Ollama)
+## 4. Recommended Local GGUF Quantizations
 
-| Model Tag | Parameters | Quantization | Context Window | Best Use Case |
+| Model Family | Parameters | Quantization | Context Window | Best Use Case |
 | :--- | :--- | :--- | :--- | :--- |
-| **`qwen3.5:9b`** *(Default)* | 9 Billion | Q4_K_M | 8,192 tokens | General planning, code generation, tool calling, and fleet synthesis. |
-| **`llama3.1:8b`** | 8 Billion | Q4_K_M | 8,192 tokens | Autonomous multi-step tool execution and research summarization. |
-| **`mistral:7b-instruct`** | 7 Billion | Q4_0 | 4,096 tokens | Fast low-latency routing and simple task plans. |
-| **`qwen2.5-coder:7b`** | 7 Billion | Q4_K_M | 8,192 tokens | Dynamic sandbox tool creation and Python code synthesis. |
+| **`Qwen2.5-Coder / Qwen3.5`** *(Default)* | 7B–9B | Q4_K_M `.gguf` | 8,192 tokens | General planning, code generation, tool calling, and fleet synthesis. |
+| **`Llama 3.1`** | 8B | Q4_K_M `.gguf` | 8,192 tokens | Autonomous multi-step tool execution and research summarization. |
+| **`Mistral Instruct`** | 7B | Q4_0 `.gguf` | 4,096 tokens | Fast low-latency routing and simple task plans. |
 
 ---
 

@@ -1,14 +1,17 @@
 """Pure-Python OOXML .xlsx spreadsheet writer without third-party dependencies."""
 
-import ast
-import json
-import zipfile
-import xml.etree.ElementTree as ET
+from __future__ import annotations
+
+import asyncio
 from typing import Any
+from xml.sax.saxutils import escape
+import xml.etree.ElementTree as ET
+import zipfile
 
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.core.exceptions import FileAlreadyExistsException
+from backend.app.core.json_utils import parse_json_or_literal
 from backend.app.models.agent import RiskLevel
 from backend.app.services.filesystem_service import FilesystemService
 from backend.app.tools.base import BaseTool
@@ -25,14 +28,9 @@ class FileWriteXlsxArgs(BaseModel):
     def _coerce_rows(cls, value: Any) -> Any:
         """Accept JSON or Python-literal stringified 2D row arrays from LLM tool calls."""
         if isinstance(value, str):
-            raw = value.strip()
-            for parser in (json.loads, ast.literal_eval):
-                try:
-                    parsed = parser(raw)
-                    if isinstance(parsed, list):
-                        return parsed
-                except Exception:
-                    continue
+            parsed = parse_json_or_literal(value)
+            if isinstance(parsed, list):
+                return parsed
         return value
 
 
@@ -80,14 +78,7 @@ class FileWriteXlsxTool(BaseTool):
     def __init__(self, service: FilesystemService):
         self.service = service
 
-    async def execute(
-        self,
-        path: str,
-        rows: list[list[Any]],
-        sheet_name: str = "Sheet1",
-        overwrite: bool = True,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
+    def _write_sync(self, path: str, rows: list[list[Any]], sheet_name: str, overwrite: bool) -> dict[str, Any]:
         target = self.service.resolve_path(path, must_exist=False)
         if target.suffix.lower() != ".xlsx":
             target = target.with_suffix(".xlsx")
@@ -95,7 +86,7 @@ class FileWriteXlsxTool(BaseTool):
             raise FileAlreadyExistsException(f"Workbook '{path}' already exists.")
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        safe_sheet = sheet_name.replace('"', "").strip() or "Sheet1"
+        safe_sheet = escape((sheet_name or "Sheet1").strip() or "Sheet1", {'"': "&quot;"})
         content_types = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -141,7 +132,17 @@ class FileWriteXlsxTool(BaseTool):
 
         return {
             "path": self.service.format_display_path(target),
-            "sheet_name": safe_sheet,
+            "sheet_name": sheet_name,
             "row_count": len(rows),
             "size_bytes": target.stat().st_size,
         }
+
+    async def execute(
+        self,
+        path: str,
+        rows: list[list[Any]],
+        sheet_name: str = "Sheet1",
+        overwrite: bool = True,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(self._write_sync, path, rows, sheet_name, overwrite)

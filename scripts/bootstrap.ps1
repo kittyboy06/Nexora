@@ -4,12 +4,11 @@
 
 .DESCRIPTION
     Configures and initializes a pristine developer or operator machine:
-    1. Validates Python 3.14+ runtime and .NET 8 SDK.
-    2. Provisions required local data/ directory trees.
-    3. Initializes .env configuration from backend/.env.example if missing.
-    4. Installs/updates Python dependencies from backend/requirements.txt.
-    5. Restores and builds the WinUI 3 Desktop Application.
-    6. Runs pre-flight diagnostics (scripts/doctor.ps1).
+    1. Provisions required local data/ directory trees.
+    2. Initializes .env configuration from backend/.env.example if missing.
+    3. Installs/updates Python dependencies from backend/requirements.txt.
+    4. Restores and builds the WinUI 3 Desktop Application.
+    5. Runs pre-flight diagnostics (scripts/doctor.ps1).
 
 .PARAMETER SkipDependencies
     Skips python pip install step if dependencies are already satisfied.
@@ -29,18 +28,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "            NEXORA v1.0 One-Click Setup & Bootstrap       " -ForegroundColor Cyan
+Write-Host "            NEXORA One-Click Setup & Bootstrap            " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 1: Initialize Local Directories
-# -------------------------------------------------------------------------
 Write-Host "[1/6] Provisioning local state and data directories..." -ForegroundColor Yellow
 $requiredDirs = @(
     "data\tasks",
@@ -53,6 +49,10 @@ $requiredDirs = @(
     "data\logs",
     "data\research",
     "data\tools\generated",
+    "data\rag",
+    "data\cache",
+    "data\conversations",
+    "data\models",
     "diagnostics",
     "backups"
 )
@@ -74,9 +74,6 @@ if (-not (Test-Path $localProfiles) -and (Test-Path $defaultProfiles)) {
     Write-Host "      [COPIED] Created local model profile catalogue." -ForegroundColor Green
 }
 
-# -------------------------------------------------------------------------
-# Step 2: Initialize Configuration (.env)
-# -------------------------------------------------------------------------
 Write-Host "[2/6] Configuring local environment (.env)..." -ForegroundColor Yellow
 $rootEnv = Join-Path $ProjectRoot ".env"
 $exampleEnv = Join-Path $ProjectRoot "backend\.env.example"
@@ -89,18 +86,16 @@ if (-not (Test-Path $rootEnv) -and (Test-Path $exampleEnv)) {
 }
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 3: Check & Install Python Dependencies
-# -------------------------------------------------------------------------
 Write-Host "[3/6] Verifying Python runtime and dependencies..." -ForegroundColor Yellow
-$pyVersion = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>&1
-Write-Host "      Python Runtime: $pyVersion" -ForegroundColor Cyan
+$PythonExe = Resolve-NexoraPython $ProjectRoot
+$pyVersion = & $PythonExe -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>&1
+Write-Host "      Python Runtime: $pyVersion ($PythonExe)" -ForegroundColor Cyan
 
 if (-not $SkipDependencies) {
     $reqFile = Join-Path $ProjectRoot "backend\requirements.txt"
     if (Test-Path $reqFile) {
         Write-Host "      Installing/verifying packages from $reqFile..." -ForegroundColor Yellow
-        python -m pip install -r $reqFile --quiet
+        & $PythonExe -m pip install -r $reqFile --quiet
         Write-Host "      [OK] Python dependencies verified." -ForegroundColor Green
     }
 } else {
@@ -108,15 +103,8 @@ if (-not $SkipDependencies) {
 }
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 4: Resolve & Build .NET WinUI 3 Desktop Host
-# -------------------------------------------------------------------------
 Write-Host "[4/6] Verifying .NET 8 SDK and building desktop host..." -ForegroundColor Yellow
-$DotnetCmd = "dotnet"
-$customDotnet = "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe"
-if (Test-Path $customDotnet) {
-    $DotnetCmd = $customDotnet
-}
+$DotnetCmd = Resolve-NexoraDotnet
 
 if (-not $SkipBuild) {
     $desktopSln = Join-Path $ProjectRoot "desktop\Nexora.sln"
@@ -130,9 +118,6 @@ if (-not $SkipBuild) {
 }
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 5: Execute Pre-Flight Diagnostics Doctor
-# -------------------------------------------------------------------------
 Write-Host "[5/6] Running system diagnostics doctor..." -ForegroundColor Yellow
 $doctorScript = Join-Path $ProjectRoot "scripts\doctor.ps1"
 if (Test-Path $doctorScript) {
@@ -140,21 +125,14 @@ if (Test-Path $doctorScript) {
 }
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 6: Summary & Launch Instructions
-# -------------------------------------------------------------------------
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "               BOOTSTRAP COMPLETED SUCCESSFULLY           " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "Next Steps to Run NEXORA:" -ForegroundColor Yellow
-Write-Host "  1. Start Core Backend Engine:" -ForegroundColor White
-Write-Host "     .\start_server.bat" -ForegroundColor Cyan
-Write-Host "     (or: uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload)" -ForegroundColor DarkGray
+Write-Host "  1. Launch Dev Mode (Backend + Desktop):" -ForegroundColor White
+Write-Host "     .\scripts\dev.ps1" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "  2. Launch WinUI 3 Desktop Control Plane:" -ForegroundColor White
-Write-Host "     & `"$DotnetCmd`" run --project desktop\Nexora.Desktop\Nexora.Desktop.csproj" -ForegroundColor Cyan
-Write-Host ""
-Write-Host "  3. Run Full Verification Suite at Any Time:" -ForegroundColor White
+Write-Host "  2. Run Full Verification Suite at Any Time:" -ForegroundColor White
 Write-Host "     .\scripts\run-all-tests.ps1" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan

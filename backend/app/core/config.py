@@ -3,6 +3,8 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from backend.app.core.paths import resolve_project_path
+
 
 class Settings(BaseSettings):
     # Application Configuration
@@ -50,7 +52,6 @@ class Settings(BaseSettings):
     # Phase 8 Universal MCP Platform
     MCP_DATA_DIR: str = "data/mcp"
     MCP_IDLE_TIMEOUT_SECONDS: float = 600.0
-    MCP_TOOL_TIMEOUT_SECONDS: float = 30.0
 
     # Phase 9 Browser and Internet Research
     RESEARCH_DATA_DIR: str = "data/research"
@@ -125,208 +126,29 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    def get_workspace_dir(self) -> Path:
-        """Resolve workspace directory relative to project root or absolute."""
-        p = Path(self.WORKSPACE_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
+    @staticmethod
+    def _resolve_path(raw: str) -> Path:
+        return resolve_project_path(raw)
 
-    def get_task_data_dir(self) -> Path:
-        """Resolve data/tasks directory relative to workspace or absolute."""
-        p = Path(self.TASK_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_skills_data_dir(self) -> Path:
-        """Resolve data/skills directory relative to workspace or absolute."""
-        p = Path(self.SKILLS_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_mcp_data_dir(self) -> Path:
-        """Resolve data/mcp directory relative to workspace or absolute."""
-        p = Path(self.MCP_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_research_data_dir(self) -> Path:
-        """Resolve data/research directory relative to workspace or absolute."""
-        p = Path(self.RESEARCH_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_quarantine_data_dir(self) -> Path:
-        """Resolve data/quarantine directory relative to workspace or absolute."""
-        p = Path(self.QUARANTINE_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_sandbox_data_dir(self) -> Path:
-        """Resolve data/sandbox directory relative to workspace or absolute."""
-        p = Path(self.SANDBOX_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_generated_tools_dir(self) -> Path:
-        """Resolve data/tools/generated directory relative to workspace or absolute."""
-        p = Path(self.GENERATED_TOOLS_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_memory_data_dir(self) -> Path:
-        """Resolve data/memory directory relative to workspace or absolute."""
-        p = Path(self.MEMORY_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_desktop_quarantine_dir(self) -> Path:
-        """Resolve desktop screenshot quarantine directory path."""
-        p = Path(self.DESKTOP_QUARANTINE_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_scheduler_data_dir(self) -> Path:
-        """Resolve data/scheduler directory relative to workspace or absolute."""
-        p = Path(self.SCHEDULER_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_conversation_data_dir(self) -> Path:
-        """Resolve data/conversations directory relative to workspace or absolute."""
-        p = Path(self.CONVERSATION_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_rag_data_dir(self) -> Path:
-        """Resolve data/rag directory relative to workspace or absolute."""
-        p = Path(self.RAG_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_cache_data_dir(self) -> Path:
-        """Resolve data/cache directory relative to workspace or absolute."""
-        p = Path(self.CACHE_DATA_DIR)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_models_dir(self) -> Path:
-        """Resolve local GGUF models directory relative to workspace or absolute."""
-        p = Path(self.MODELS_DIR)
-        if p.is_absolute():
-            return p.resolve()
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_local_model_settings_file(self) -> Path:
-        """Resolve path for persisted local model directory / active model overrides."""
-        return self.get_quarantine_data_dir().parent / "local_model_settings.json"
-
-    def get_airllm_models_file(self) -> Path:
-        """Resolve path for registered AirLLM Hugging Face models."""
-        p = Path(self.AIRLLM_MODELS_FILE)
-        if p.is_absolute():
-            return p.resolve()
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_model_profiles_file(self) -> Path:
-        """Resolve the editable specialist profile catalogue path."""
-        p = Path(self.MODEL_PROFILES_FILE)
-        if p.is_absolute():
-            return p
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
-
-    def get_log_file_path(self) -> Path:
-        """Resolve log file path relative to workspace or as absolute."""
-        p = Path(self.LOG_FILE_PATH)
-        if p.is_absolute():
-            return p
-        # Check if running inside backend/ or from workspace root
-        if Path.cwd().name == "backend":
-            candidate = Path.cwd().parent / p
-        else:
-            candidate = Path.cwd() / p
-        return candidate.resolve()
+    def get_workspace_dir(self) -> Path: return self._resolve_path(self.WORKSPACE_DIR)
+    def get_task_data_dir(self) -> Path: return self._resolve_path(self.TASK_DATA_DIR)
+    def get_skills_data_dir(self) -> Path: return self._resolve_path(self.SKILLS_DATA_DIR)
+    def get_mcp_data_dir(self) -> Path: return self._resolve_path(self.MCP_DATA_DIR)
+    def get_research_data_dir(self) -> Path: return self._resolve_path(self.RESEARCH_DATA_DIR)
+    def get_quarantine_data_dir(self) -> Path: return self._resolve_path(self.QUARANTINE_DATA_DIR)
+    def get_sandbox_data_dir(self) -> Path: return self._resolve_path(self.SANDBOX_DATA_DIR)
+    def get_generated_tools_dir(self) -> Path: return self._resolve_path(self.GENERATED_TOOLS_DIR)
+    def get_memory_data_dir(self) -> Path: return self._resolve_path(self.MEMORY_DATA_DIR)
+    def get_desktop_quarantine_dir(self) -> Path: return self._resolve_path(self.DESKTOP_QUARANTINE_DIR)
+    def get_scheduler_data_dir(self) -> Path: return self._resolve_path(self.SCHEDULER_DATA_DIR)
+    def get_conversation_data_dir(self) -> Path: return self._resolve_path(self.CONVERSATION_DATA_DIR)
+    def get_rag_data_dir(self) -> Path: return self._resolve_path(self.RAG_DATA_DIR)
+    def get_cache_data_dir(self) -> Path: return self._resolve_path(self.CACHE_DATA_DIR)
+    def get_models_dir(self) -> Path: return self._resolve_path(self.MODELS_DIR)
+    def get_local_model_settings_file(self) -> Path: return self.get_quarantine_data_dir().parent / "local_model_settings.json"
+    def get_airllm_models_file(self) -> Path: return self._resolve_path(self.AIRLLM_MODELS_FILE)
+    def get_model_profiles_file(self) -> Path: return self._resolve_path(self.MODEL_PROFILES_FILE)
+    def get_log_file_path(self) -> Path: return self._resolve_path(self.LOG_FILE_PATH)
 
 
 @lru_cache

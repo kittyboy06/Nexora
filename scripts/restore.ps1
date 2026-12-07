@@ -6,7 +6,7 @@
     1. Validates archive integrity and matches against SHA-256 checksum file.
     2. Supports -VerifyOnly mode to test backup health without changing system state.
     3. Takes an automatic rollback snapshot before applying restore.
-    4. Extracts archive contents into the data/ directory.
+    4. Extracts archive contents into the data/ directory after removing stale WAL sidecars.
     5. Runs SQLite PRAGMA integrity_check on all restored databases.
 
 .PARAMETER BackupPath
@@ -33,18 +33,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
+$PythonExe = Resolve-NexoraPython $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "               NEXORA Restore & Recovery Tool             " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 1: Validate Archive & Checksum
-# -------------------------------------------------------------------------
 if (-not (Test-Path $BackupPath)) {
     Write-Host "[ERROR] Backup archive not found: $BackupPath" -ForegroundColor Red
     exit 1
@@ -71,19 +69,16 @@ if (Test-Path $ChecksumFile) {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Step 2: Validate Archive Internal Structure
-# -------------------------------------------------------------------------
 Write-Host "[2/4] Inspecting archive contents and manifest..." -ForegroundColor Yellow
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $tempVerifyDir = Join-Path $env:TEMP "nexora_restore_verify_$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $tempVerifyDir -Force | Out-Null
 
+$verifySucceeded = $false
 try {
     [System.IO.Compression.ZipFile]::ExtractToDirectory($resolvedBackupPath, $tempVerifyDir)
-    
+
     $manifestFile = Join-Path $tempVerifyDir "backup_manifest.json"
     if (Test-Path $manifestFile) {
         $manifest = Get-Content -Path $manifestFile -Raw | ConvertFrom-Json
@@ -92,12 +87,11 @@ try {
         Write-Host "      [WARN] No backup_manifest.json inside archive." -ForegroundColor DarkYellow
     }
 
-    # Verify SQLite database files in archive
     $dbFiles = Get-ChildItem -Path $tempVerifyDir -Recurse -Filter "*.db"
     foreach ($db in $dbFiles) {
         $dbCheckScript = @"
-import sqlite3
-conn = sqlite3.connect(r'$($db.FullName)')
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
 try:
     cursor = conn.cursor()
     cursor.execute('PRAGMA integrity_check;')
@@ -108,17 +102,17 @@ try:
 finally:
     conn.close()
 "@
-        $res = python -c $dbCheckScript 2>&1
-        if ($res -notmatch "DB_OK") {
+        $res = & $PythonExe -c $dbCheckScript $db.FullName 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($res -notmatch "DB_OK")) {
             Write-Host "      [FAIL] Database integrity check failed for $($db.Name): $res" -ForegroundColor Red
-            Remove-Item -Path $tempVerifyDir -Recurse -Force
             exit 1
         }
         Write-Host "      [OK] Database $($db.Name) passed SQLite integrity check." -ForegroundColor Green
     }
+    $verifySucceeded = $true
 } finally {
-    if ($VerifyOnly) {
-        Remove-Item -Path $tempVerifyDir -Recurse -Force
+    if ($VerifyOnly -or -not $verifySucceeded) {
+        Remove-Item -Path $tempVerifyDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -130,11 +124,16 @@ if ($VerifyOnly) {
     exit 0
 }
 
-Write-Host ""
+if (-not $Force) {
+    $confirm = Read-Host "Proceed with restoring backup into data/ (existing state will be overwritten)? (Type 'YES' to confirm)"
+    if ($confirm -ne "YES") {
+        Remove-Item -Path $tempVerifyDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Restore cancelled by operator." -ForegroundColor DarkYellow
+        exit 0
+    }
+}
 
-# -------------------------------------------------------------------------
-# Step 3: Safety Snapshot of Current State
-# -------------------------------------------------------------------------
+Write-Host ""
 Write-Host "[3/4] Creating pre-restore rollback snapshot..." -ForegroundColor Yellow
 $DataDir = Join-Path $ProjectRoot "data"
 $RollbackDir = Join-Path $env:TEMP "nexora_pre_restore_rollback_$([guid]::NewGuid().ToString('N'))"
@@ -148,13 +147,11 @@ if (Test-Path $DataDir) {
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Step 4: Apply Restored Data
-# -------------------------------------------------------------------------
 Write-Host "[4/4] Applying restored data to $DataDir..." -ForegroundColor Yellow
 try {
-    # Copy from verified extraction
+    # Remove stale SQLite WAL/SHM sidecars in data/ before copying restored DB files
+    Get-ChildItem -Path $DataDir -Recurse -Include "*.db-wal", "*.db-shm" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
     Get-ChildItem -Path $tempVerifyDir | ForEach-Object {
         if ($_.Name -ne "backup_manifest.json") {
             $dest = Join-Path $DataDir $_.Name
@@ -165,17 +162,17 @@ try {
             }
         }
     }
-    Remove-Item -Path $tempVerifyDir -Recurse -Force
     Write-Host "      [OK] Files successfully extracted to data/ directory." -ForegroundColor Green
 } catch {
     Write-Host "      [ERROR] Restore failed! Reverting from rollback snapshot: $_" -ForegroundColor Red
     Copy-Item -Path "$RollbackDir\*" -Destination $DataDir -Recurse -Force
-    Remove-Item -Path $RollbackDir -Recurse -Force
+    Remove-Item -Path $RollbackDir -Recurse -Force -ErrorAction SilentlyContinue
     exit 1
+} finally {
+    Remove-Item -Path $tempVerifyDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Clean rollback directory upon success
-Remove-Item -Path $RollbackDir -Recurse -Force
+Remove-Item -Path $RollbackDir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan

@@ -1,82 +1,61 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Nexora.Desktop.Models;
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+/// <summary>
+/// Serializes and deserializes snake_case wire enum values in System.Text.Json.
+/// </summary>
+public sealed class SnakeCaseEnumConverter<TEnum>()
+    : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.SnakeCaseLower)
+    where TEnum : struct, Enum;
+
+[JsonConverter(typeof(SnakeCaseEnumConverter<ChatMode>))]
 public enum ChatMode
 {
-    [JsonPropertyName("auto")]
     Auto,
-    [JsonPropertyName("answer_only")]
     AnswerOnly,
-    [JsonPropertyName("task")]
     Task,
-    [JsonPropertyName("research")]
     Research,
-    [JsonPropertyName("desktop_vision")]
     DesktopVision,
-    [JsonPropertyName("schedule")]
     Schedule
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(SnakeCaseEnumConverter<WorkItemIntent>))]
 public enum WorkItemIntent
 {
-    [JsonPropertyName("answer")]
     Answer,
-    [JsonPropertyName("task")]
     Task,
-    [JsonPropertyName("research")]
     Research,
-    [JsonPropertyName("skill_import")]
     SkillImport,
-    [JsonPropertyName("mcp_onboard")]
     McpOnboard,
-    [JsonPropertyName("desktop_vision")]
     DesktopVision,
-    [JsonPropertyName("schedule")]
     Schedule
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(SnakeCaseEnumConverter<WorkItemStatus>))]
 public enum WorkItemStatus
 {
-    [JsonPropertyName("draft")]
     Draft,
-    [JsonPropertyName("awaiting_confirmation")]
     AwaitingConfirmation,
-    [JsonPropertyName("running")]
     Running,
-    [JsonPropertyName("waiting_approval")]
     WaitingApproval,
-    [JsonPropertyName("completed")]
     Completed,
-    [JsonPropertyName("failed")]
     Failed,
-    [JsonPropertyName("cancelled")]
     Cancelled
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(SnakeCaseEnumConverter<AuthorizationState>))]
 public enum AuthorizationState
 {
-    [JsonPropertyName("none")]
     None,
-    [JsonPropertyName("confirmation_needed")]
     ConfirmationNeeded,
-    [JsonPropertyName("approval_pending")]
     ApprovalPending,
-    [JsonPropertyName("approved")]
     Approved,
-    [JsonPropertyName("rejected")]
     Rejected,
-    [JsonPropertyName("expired")]
     Expired
 }
 
@@ -123,7 +102,7 @@ public sealed class ChatTurnItem : ObservableObject
 {
     public ConversationMessage Message { get; private set; }
     public ConversationWorkItem? LinkedWorkItem { get; private set; }
-    private (string Thinking, string Answer, bool IsThinkingActive)? _cachedParsed;
+    private ThinkingParseResult? _cachedParsed;
 
     public ChatTurnItem(ConversationMessage message, ConversationWorkItem? linkedWorkItem)
     {
@@ -176,148 +155,8 @@ public sealed class ChatTurnItem : ObservableObject
 
     public string DisplayContent => CleanPlainText(AnswerContent);
 
-    private (string Thinking, string Answer, bool IsThinkingActive) ExtractThinkingAndAnswer()
-    {
-        if (_cachedParsed.HasValue)
-        {
-            return _cachedParsed.Value;
-        }
-        var raw = RawContent;
-        var thinkingParts = new List<string>();
-        var answerBuilder = new StringBuilder();
-        var isThinkingActive = false;
-
-        if (!string.IsNullOrEmpty(raw))
-        {
-            const string openTag = "<think>";
-            const string closeTag = "</think>";
-
-            var firstOpen = raw.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
-            var firstClose = raw.IndexOf(closeTag, StringComparison.OrdinalIgnoreCase);
-
-            // Case C: chat template pre-filled <think> in prompt, so model output starts inside thinking and emits </think>.
-            if (firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen))
-            {
-                var pre = raw[..firstClose].Trim();
-                if (!string.IsNullOrEmpty(pre))
-                {
-                    thinkingParts.Add(pre);
-                }
-                raw = raw[(firstClose + closeTag.Length)..];
-            }
-
-            var idx = 0;
-            while (idx < raw.Length)
-            {
-                var openIdx = raw.IndexOf(openTag, idx, StringComparison.OrdinalIgnoreCase);
-                if (openIdx < 0)
-                {
-                    answerBuilder.Append(raw[idx..]);
-                    break;
-                }
-
-                if (openIdx > idx)
-                {
-                    answerBuilder.Append(raw[idx..openIdx]);
-                }
-
-                var contentStart = openIdx + openTag.Length;
-                var closeIdx = raw.IndexOf(closeTag, contentStart, StringComparison.OrdinalIgnoreCase);
-                if (closeIdx < 0)
-                {
-                    // Unclosed <think> while streaming
-                    var partial = raw[contentStart..].Trim();
-                    if (!string.IsNullOrEmpty(partial))
-                    {
-                        thinkingParts.Add(partial);
-                    }
-                    isThinkingActive = true;
-                    break;
-                }
-
-                var block = raw[contentStart..closeIdx].Trim();
-                if (!string.IsNullOrEmpty(block))
-                {
-                    thinkingParts.Add(block);
-                }
-                idx = closeIdx + closeTag.Length;
-            }
-        }
-
-        if (LinkedWorkItem != null)
-        {
-            var liveThought = ExtractWorkLiveThinking(LinkedWorkItem);
-            if (!string.IsNullOrWhiteSpace(liveThought))
-            {
-                thinkingParts.Add(liveThought);
-            }
-
-            var workSteps = ExtractWorkThinkingSteps(LinkedWorkItem);
-            if (workSteps.Count > 0)
-            {
-                thinkingParts.Add(string.Join("\n", workSteps));
-            }
-            else if (LinkedWorkItem.IsInProgress && !string.IsNullOrWhiteSpace(LinkedWorkItem.ProgressLabel))
-            {
-                thinkingParts.Add($"• {LinkedWorkItem.ProgressLabel}");
-            }
-        }
-
-        var thinking = string.Join("\n\n", thinkingParts.Where(p => !string.IsNullOrWhiteSpace(p))).Trim();
-        var answer = answerBuilder.ToString().Trim();
-        if (answer == "..." && !string.IsNullOrEmpty(thinking))
-        {
-            answer = string.Empty;
-        }
-
-        var result = (thinking, answer, isThinkingActive);
-        _cachedParsed = result;
-        return result;
-    }
-
-    private static string ExtractWorkLiveThinking(ConversationWorkItem workItem)
-    {
-        if (workItem.Routing != null && workItem.Routing.TryGetValue("live_thinking", out var raw) && raw != null)
-        {
-            if (raw is JsonElement el && el.ValueKind == JsonValueKind.String)
-            {
-                return el.GetString()?.Trim() ?? string.Empty;
-            }
-            return raw.ToString()?.Trim() ?? string.Empty;
-        }
-        return string.Empty;
-    }
-
-    private static List<string> ExtractWorkThinkingSteps(ConversationWorkItem workItem)
-    {
-        var steps = new List<string>();
-        if (workItem.Routing != null && workItem.Routing.TryGetValue("thinking_log", out var rawLog) && rawLog != null)
-        {
-            if (rawLog is JsonElement el && el.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in el.EnumerateArray())
-                {
-                    var s = item.GetString()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(s))
-                    {
-                        steps.Add(s);
-                    }
-                }
-            }
-            else if (rawLog is IEnumerable<object> enumerable)
-            {
-                foreach (var obj in enumerable)
-                {
-                    var s = obj?.ToString()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(s))
-                    {
-                        steps.Add(s);
-                    }
-                }
-            }
-        }
-        return steps;
-    }
+    private ThinkingParseResult ExtractThinkingAndAnswer()
+        => _cachedParsed ??= ThinkingBlockParser.Parse(RawContent, LinkedWorkItem);
 
     public bool ShowInlineProgress => LinkedWorkItem?.ShowProgressBar == true;
     public bool ShowConfirmAction => LinkedWorkItem != null
@@ -342,7 +181,7 @@ public sealed class ChatTurnItem : ObservableObject
     {
         WorkItemIntent.McpOnboard => "Open MCP",
         WorkItemIntent.SkillImport => "Open Skills",
-        WorkItemIntent.Schedule => "Open Schedule",
+        WorkItemIntent.Schedule or WorkItemIntent.DesktopVision => "Open Tasks",
         _ => "Review approval"
     };
 
@@ -378,25 +217,9 @@ public record ConversationCreateRequest(
 
 public record ConversationMessageRequest(
     [property: JsonPropertyName("content")] string Content,
-    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("mode")] ChatMode Mode = ChatMode.Auto,
     [property: JsonPropertyName("model_override")] string? ModelOverride = null
-)
-{
-    public ConversationMessageRequest(string content, ChatMode mode = ChatMode.Auto, string? modelOverride = null)
-        : this(content, ToWireMode(mode), modelOverride)
-    {
-    }
-
-    public static string ToWireMode(ChatMode mode) => mode switch
-    {
-        ChatMode.AnswerOnly => "answer_only",
-        ChatMode.Task => "task",
-        ChatMode.Research => "research",
-        ChatMode.DesktopVision => "desktop_vision",
-        ChatMode.Schedule => "schedule",
-        _ => "auto"
-    };
-}
+);
 
 public record ConversationResponse(
     [property: JsonPropertyName("conversation")] Conversation Conversation

@@ -173,8 +173,9 @@ class Win32DesktopAdapter(DesktopAdapter):
             self._user32.GetClassNameW(child_hwnd, class_buffer, 256)
             class_name = class_buffer.value
 
-            is_password = "password" in class_name.lower() or "edit" in class_name.lower() and bool(
-                self._user32.GetWindowLongW(child_hwnd, -16) & 0x0020  # ES_PASSWORD
+            is_password = ("password" in class_name.lower()) or (
+                "edit" in class_name.lower()
+                and bool(self._user32.GetWindowLongW(child_hwnd, -16) & 0x0020)  # ES_PASSWORD
             )
 
             children.append(
@@ -209,11 +210,19 @@ class Win32DesktopAdapter(DesktopAdapter):
             img.save(buf, format="PNG")
             return buf.getvalue(), width, height
 
+        hwnd_dc = None
+        mem_dc = None
+        bitmap = None
+        old_obj = None
         try:
             hwnd_dc = self._user32.GetWindowDC(hwnd)
+            if not hwnd_dc:
+                raise RuntimeError(f"GetWindowDC returned null for HWND {hwnd}")
             mem_dc = self._gdi32.CreateCompatibleDC(hwnd_dc)
             bitmap = self._gdi32.CreateCompatibleBitmap(hwnd_dc, width, height)
-            self._gdi32.SelectObject(mem_dc, bitmap)
+            if not mem_dc or not bitmap:
+                raise RuntimeError("Failed to allocate GDI DC or bitmap")
+            old_obj = self._gdi32.SelectObject(mem_dc, bitmap)
 
             # PW_RENDERFULLCONTENT = 0x00000002
             pw_res = self._user32.PrintWindow(hwnd, mem_dc, 2)
@@ -221,7 +230,6 @@ class Win32DesktopAdapter(DesktopAdapter):
                 # SRCCOPY = 0x00CC0020
                 self._gdi32.BitBlt(mem_dc, 0, 0, width, height, hwnd_dc, 0, 0, 0x00CC0020)
 
-            # Extract DIB bits
             bmi = BITMAPINFO()
             bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
             bmi.bmiHeader.biWidth = width
@@ -230,16 +238,10 @@ class Win32DesktopAdapter(DesktopAdapter):
             bmi.bmiHeader.biBitCount = 32
             bmi.bmiHeader.biCompression = 0  # BI_RGB
 
-            buffer_size = width * height * 4
-            pixel_data = ctypes.create_string_buffer(buffer_size)
-
+            pixel_data = ctypes.create_string_buffer(width * height * 4)
             self._gdi32.GetDIBits(
                 mem_dc, bitmap, 0, height, pixel_data, ctypes.byref(bmi), 0
             )
-
-            self._gdi32.DeleteObject(bitmap)
-            self._gdi32.DeleteDC(mem_dc)
-            self._user32.ReleaseDC(hwnd, hwnd_dc)
 
             from PIL import Image
             img = Image.frombuffer("RGBA", (width, height), pixel_data, "raw", "BGRA", 0, 1)
@@ -253,6 +255,15 @@ class Win32DesktopAdapter(DesktopAdapter):
             buf = io.BytesIO()
             img.save(buf, format="PNG")
             return buf.getvalue(), width, height
+        finally:
+            if mem_dc and old_obj:
+                self._gdi32.SelectObject(mem_dc, old_obj)
+            if bitmap:
+                self._gdi32.DeleteObject(bitmap)
+            if mem_dc:
+                self._gdi32.DeleteDC(mem_dc)
+            if hwnd_dc:
+                self._user32.ReleaseDC(hwnd, hwnd_dc)
 
     def click_element(self, hwnd: int, element_id: str) -> bool:
         """Click UI element center by extracting HWND from ID or finding its rect."""

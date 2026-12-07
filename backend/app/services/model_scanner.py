@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
 import logging
 from pathlib import Path
 import re
 from typing import Any
 
+from backend.app.core.json_utils import read_json_file
 from backend.app.models.local_models import ModelItem
 
 logger = logging.getLogger("nexora.models.scanner")
@@ -55,14 +55,8 @@ class ModelDirectoryScanner:
     @staticmethod
     def _read_sidecar_meta(gguf_path: Path) -> dict[str, Any]:
         meta_path = gguf_path.with_name(f"{gguf_path.name}.meta.json")
-        if not meta_path.is_file():
-            return {}
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception as exc:
-            logger.debug("Ignoring unreadable metadata sidecar %s: %s", meta_path, exc)
-            return {}
+        data = read_json_file(meta_path, default={})
+        return data if isinstance(data, dict) else {}
 
     def scan(self) -> list[ModelItem]:
         """Scan models_dir recursively and return validated logical GGUF models."""
@@ -75,7 +69,11 @@ class ModelDirectoryScanner:
         for path in sorted(self.models_dir.rglob("*.gguf")):
             if path.name.startswith(".") or path.suffix.lower() != ".gguf":
                 continue
-            if any(part.lower() in {"quarantine", ".tmp", "__pycache__"} for part in path.parts):
+            try:
+                rel_parts = path.relative_to(self.models_dir).parts
+            except ValueError:
+                rel_parts = ()
+            if any(part.lower() in {"quarantine", ".tmp", "__pycache__"} for part in rel_parts):
                 continue
             if not self._is_within_root(path):
                 logger.warning("Skipping GGUF outside models_dir boundary: %s", path)

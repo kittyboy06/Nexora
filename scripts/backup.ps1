@@ -3,9 +3,9 @@
     Creates an atomic, consistent backup archive of NEXORA state and data.
 
 .DESCRIPTION
-    1. Flushes and truncates SQLite Write-Ahead Logs (WAL) for memory and scheduler databases.
-    2. Packages tasks, memory, schedules, MCP configurations, skills, and model profiles into a ZIP archive.
-    3. Excludes ephemeral logs and quarantine folders.
+    1. Flushes and truncates SQLite Write-Ahead Logs (WAL) for all NEXORA databases.
+    2. Packages state directories and model settings into a ZIP archive.
+    3. Excludes ephemeral logs, models weights, and quarantine folders.
     4. Computes and generates a SHA-256 checksum file alongside the archive.
 
 .PARAMETER BackupPath
@@ -23,9 +23,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $PSScriptRoot "common.ps1")
+$ProjectRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $ProjectRoot
+$PythonExe = Resolve-NexoraPython $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "               NEXORA Atomic Backup Utility               " -ForegroundColor Cyan
@@ -38,7 +39,7 @@ if (-not (Test-Path $BackupsDir)) {
     New-Item -ItemType Directory -Path $BackupsDir -Force | Out-Null
 }
 
-$Timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss")
+$Timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss_fff")
 if (-not $BackupPath) {
     $BackupPath = Join-Path $BackupsDir "nexora-backup-$Timestamp.zip"
 } else {
@@ -50,9 +51,6 @@ if (-not $BackupPath) {
 
 $ChecksumPath = "$BackupPath.sha256"
 
-# -------------------------------------------------------------------------
-# Step 1: Flushes & Checkpoints SQLite WAL Databases
-# -------------------------------------------------------------------------
 Write-Host "[1/4] Checkpointing SQLite WAL logs (atomic truncate)..." -ForegroundColor Yellow
 $checkpointScript = @"
 import sqlite3
@@ -61,6 +59,9 @@ from pathlib import Path
 db_targets = [
     Path('data/memory/nexora_memory.db'),
     Path('data/scheduler/nexora_scheduler.db'),
+    Path('data/rag/nexora_rag.db'),
+    Path('data/cache/nexora_cache.db'),
+    Path('data/tools/execution_history.db'),
 ]
 
 for db in db_targets:
@@ -74,17 +75,13 @@ for db in db_targets:
 "@
 
 try {
-    python -c $checkpointScript
+    & $PythonExe -c $checkpointScript
     Write-Host "      [OK] SQLite WAL logs truncated successfully." -ForegroundColor Green
 } catch {
     Write-Host "      [WARN] SQLite checkpoint threw warning: $_" -ForegroundColor DarkYellow
 }
 
 Write-Host ""
-
-# -------------------------------------------------------------------------
-# Step 2: Assemble Backup Payload Staging
-# -------------------------------------------------------------------------
 Write-Host "[2/4] Assembling state data into archive..." -ForegroundColor Yellow
 $stagingDir = Join-Path $env:TEMP "nexora_backup_staging_$Timestamp"
 if (Test-Path $stagingDir) { Remove-Item -Path $stagingDir -Recurse -Force }
@@ -93,58 +90,62 @@ New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 $itemsToInclude = @(
     "memory",
     "scheduler",
+    "rag",
+    "cache",
+    "conversations",
     "tasks",
     "skills",
     "mcp",
+    "research",
+    "sandbox",
+    "tools",
+    "workspace",
     "model_profiles.json",
-    "workspace"
+    "local_model_settings.json",
+    "airllm_models.json"
 )
 
-$copiedCount = 0
-foreach ($item in $itemsToInclude) {
-    $srcPath = Join-Path $DataDir $item
-    if (Test-Path $srcPath) {
-        $destPath = Join-Path $stagingDir $item
-        if ((Get-Item $srcPath).PSIsContainer) {
-            Copy-Item -Path $srcPath -Destination $destPath -Recurse -Force
-        } else {
-            Copy-Item -Path $srcPath -Destination $destPath -Force
+try {
+    $copiedCount = 0
+    foreach ($item in $itemsToInclude) {
+        $srcPath = Join-Path $DataDir $item
+        if (Test-Path $srcPath) {
+            $destPath = Join-Path $stagingDir $item
+            if ((Get-Item $srcPath).PSIsContainer) {
+                Copy-Item -Path $srcPath -Destination $destPath -Recurse -Force
+            } else {
+                Copy-Item -Path $srcPath -Destination $destPath -Force
+            }
+            $copiedCount++
         }
-        $copiedCount++
     }
+
+    $manifest = @{
+        backup_timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
+        version = "1.2.0"
+        machine = $env:COMPUTERNAME
+        user = $env:USERNAME
+        items_backed_up = $copiedCount
+    } | ConvertTo-Json -Depth 3
+
+    Set-Content -Path (Join-Path $stagingDir "backup_manifest.json") -Value $manifest -Encoding utf8
+
+    Write-Host "[3/4] Compressing to $BackupPath..." -ForegroundColor Yellow
+    if (Test-Path $BackupPath) {
+        Remove-Item -Path $BackupPath -Force
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stagingDir, $BackupPath)
+} finally {
+    if (Test-Path $stagingDir) { Remove-Item -Path $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
-
-# Write backup metadata manifest
-$manifest = @{
-    backup_timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
-    version = "1.0.0"
-    machine = $env:COMPUTERNAME
-    user = $env:USERNAME
-    items_backed_up = $copiedCount
-} | ConvertTo-Json -Depth 3
-
-Set-Content -Path (Join-Path $stagingDir "backup_manifest.json") -Value $manifest -Encoding utf8
-
-# -------------------------------------------------------------------------
-# Step 3: Compress to ZIP Archive
-# -------------------------------------------------------------------------
-Write-Host "[3/4] Compressing to $BackupPath..." -ForegroundColor Yellow
-if (Test-Path $BackupPath) {
-    Remove-Item -Path $BackupPath -Force
-}
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($stagingDir, $BackupPath)
-Remove-Item -Path $stagingDir -Recurse -Force
 
 $zipFileInfo = Get-Item $BackupPath
 $sizeKb = [math]::Round($zipFileInfo.Length / 1024, 2)
 Write-Host "      [OK] Archive created ($sizeKb KB)." -ForegroundColor Green
 Write-Host ""
 
-# -------------------------------------------------------------------------
-# Step 4: Compute SHA-256 Checksum
-# -------------------------------------------------------------------------
 Write-Host "[4/4] Computing SHA-256 checksum..." -ForegroundColor Yellow
 $hashResult = Get-FileHash -Path $BackupPath -Algorithm SHA256
 $hashString = "$($hashResult.Hash)  $([System.IO.Path]::GetFileName($BackupPath))"
@@ -153,7 +154,6 @@ Set-Content -Path $ChecksumPath -Value $hashString -Encoding utf8
 Write-Host "      [OK] SHA-256: $($hashResult.Hash)" -ForegroundColor Green
 Write-Host "      [OK] Saved checksum file to: $ChecksumPath" -ForegroundColor Green
 Write-Host ""
-
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   BACKUP COMPLETED SUCCESSFULLY                          " -ForegroundColor Green
 Write-Host "   Destination: $BackupPath                               " -ForegroundColor Green

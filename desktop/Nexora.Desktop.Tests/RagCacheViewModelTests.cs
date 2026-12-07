@@ -47,7 +47,7 @@ public class RagCacheViewModelTests
     }
 
     [Fact]
-    public async Task MemoryViewModel_LoadsQueriesIngestsAndClearsRagAndCache()
+    public async Task RagAndCacheViewModel_LoadsQueriesIngestsAndClearsRagAndCache()
     {
         var mockClient = new Mock<INexoraApiClient>();
         mockClient.Setup(c => c.GetRagStatusAsync(It.IsAny<CancellationToken>()))
@@ -109,7 +109,7 @@ public class RagCacheViewModelTests
                 };
             });
 
-        var vm = new MemoryViewModel(mockClient.Object);
+        var vm = new RagAndCacheViewModel(mockClient.Object);
 
         await vm.LoadKnowledgeAndCacheAsync();
         Assert.Contains("2 documents", vm.RagStatusSummary);

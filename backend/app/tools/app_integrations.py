@@ -7,10 +7,11 @@ from pathlib import Path
 import shutil
 import subprocess
 from typing import Any, Literal, Optional
+
 from pydantic import BaseModel, Field
 
 from backend.app.models.agent import RiskLevel
-from backend.app.tools.base import BaseTool
+from backend.app.tools.base import BaseTool, WorkspaceTool
 from backend.app.tools.registry import ToolRegistry
 
 _CURATED_APP_PRESETS: list[dict[str, Any]] = [
@@ -71,7 +72,7 @@ class AppIntegrationPresetsTool(BaseTool):
     args_schema = _EmptyAppArgs
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
-        presets: list[dict[str, Any]] = []
+        presets = []
         for entry in _CURATED_APP_PRESETS:
             resolved = shutil.which(entry["binary"])
             presets.append({
@@ -97,21 +98,15 @@ class AppVscodeArgs(BaseModel):
     )
 
 
-class AppVscodeTool(BaseTool):
+class AppVscodeTool(WorkspaceTool):
     name = "app_vscode_command"
     description = "Run bounded VS Code CLI commands (list extensions, status, or open a path)."
     risk_level = RiskLevel.CONTROLLED
     category = "06 App Integrations"
     args_schema = AppVscodeArgs
 
-    def __init__(self, workspace_root: Path, allow_unrestricted: bool = True):
-        self.workspace_root = workspace_root
-        self.allow_unrestricted = allow_unrestricted
-
     def get_risk_level(self, raw_args: dict[str, Any]) -> RiskLevel:
-        if raw_args.get("action") == "open_path":
-            return RiskLevel.SENSITIVE
-        return RiskLevel.SAFE
+        return RiskLevel.SENSITIVE if raw_args.get("action") == "open_path" else RiskLevel.SAFE
 
     async def execute(
         self,
@@ -130,13 +125,7 @@ class AppVscodeTool(BaseTool):
         elif action == "open_path":
             if not target_path:
                 raise ValueError("target_path is required for action='open_path'.")
-            p = Path(target_path)
-            resolved = p.resolve() if p.is_absolute() else (self.workspace_root / p).resolve()
-            if not self.allow_unrestricted:
-                ws = self.workspace_root.resolve()
-                if resolved != ws and ws not in resolved.parents:
-                    raise ValueError(f"Path '{resolved}' is outside workspace '{ws}'.")
-            cmd = [code_bin, str(resolved)]
+            cmd = [code_bin, str(self.resolve_path(target_path))]
         else:
             raise ValueError(f"Unsupported VS Code action: {action}")
 
@@ -144,11 +133,7 @@ class AppVscodeTool(BaseTool):
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
             if proc.returncode != 0:
                 raise RuntimeError(f"VS Code CLI failed: {proc.stderr.strip() or proc.stdout.strip()}")
-            return {
-                "action": action,
-                "command": cmd,
-                "output": proc.stdout.strip()[:4000],
-            }
+            return {"action": action, "command": cmd, "output": proc.stdout.strip()[:4000]}
 
         return await asyncio.to_thread(_exec)
 
@@ -158,6 +143,13 @@ class AppDockerArgs(BaseModel):
         default="ps",
         description="Read-only Docker inspection action",
     )
+
+
+_DOCKER_CMD_MAP: dict[str, list[str]] = {
+    "ps": ["ps", "--all", "--format", "{{.ID}}\t{{.Image}}\t{{.Status}}\t{{.Names}}"],
+    "images": ["images", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"],
+    "version": ["version", "--format", "{{.Client.Version}}"],
+}
 
 
 class AppDockerStatusTool(BaseTool):
@@ -171,15 +163,10 @@ class AppDockerStatusTool(BaseTool):
         docker_bin = shutil.which("docker")
         if not docker_bin:
             raise RuntimeError("Docker CLI ('docker') was not found on PATH.")
-
-        if action == "ps":
-            cmd = [docker_bin, "ps", "--all", "--format", "{{.ID}}\t{{.Image}}\t{{.Status}}\t{{.Names}}"]
-        elif action == "images":
-            cmd = [docker_bin, "images", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]
-        elif action == "version":
-            cmd = [docker_bin, "version", "--format", "{{.Client.Version}}"]
-        else:
+        sub_args = _DOCKER_CMD_MAP.get(action)
+        if not sub_args:
             raise ValueError(f"Unsupported Docker action: {action}")
+        cmd = [docker_bin, *sub_args]
 
         def _exec() -> dict[str, Any]:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)

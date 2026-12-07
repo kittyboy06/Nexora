@@ -2,14 +2,16 @@
 
 from datetime import datetime, timezone
 import hashlib
-import json
 import logging
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
+
 import httpx
 
-from backend.app.research.engines.http import DEFAULT_HEADERS
+from backend.app.core.http_client import DEFAULT_WEB_HEADERS, safe_ssrf_fetch_stream
+from backend.app.core.json_utils import read_json_file, write_json_atomic
+from backend.app.core.paths import sanitize_identifier_segment
 from backend.app.research.models import QuarantineItem
 from backend.app.research.policy import DomainPolicy, SsrfSecurityError, validate_url_against_ssrf
 from backend.app.research.sanitizer import sanitize_quarantine_filename
@@ -24,26 +26,22 @@ class QuarantineManager:
         self.base_dir = base_dir or (Path("data") / "quarantine")
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _task_dir(self, task_id: str) -> Path:
-        p = self.base_dir / task_id
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+    def _task_dir(self, task_id: str, *, create: bool = True) -> Path:
+        safe_task = sanitize_identifier_segment(task_id, label="task_id")
+        path = self.base_dir / safe_task
+        if create:
+            path.mkdir(parents=True, exist_ok=True)
+        return path
 
-    def _manifest_file(self, task_id: str) -> Path:
-        return self._task_dir(task_id) / "manifest.json"
+    def _manifest_file(self, task_id: str, *, create: bool = True) -> Path:
+        return self._task_dir(task_id, create=create) / "manifest.json"
 
     def _load_manifest(self, task_id: str) -> list[dict]:
-        mf = self._manifest_file(task_id)
-        if not mf.exists():
-            return []
-        try:
-            return json.loads(mf.read_text(encoding="utf-8"))
-        except Exception:
-            return []
+        data = read_json_file(self._manifest_file(task_id, create=False), default=[])
+        return data if isinstance(data, list) else []
 
     def _save_manifest(self, task_id: str, items: list[dict]) -> None:
-        mf = self._manifest_file(task_id)
-        mf.write_text(json.dumps(items, indent=2), encoding="utf-8")
+        write_json_atomic(self._manifest_file(task_id, create=True), items)
 
     async def download_file(
         self,
@@ -55,90 +53,62 @@ class QuarantineManager:
         """Download remote asset into task quarantine directory with SHA-256 and size verification."""
         pol = policy or DomainPolicy()
         validated_url = validate_url_against_ssrf(url, pol)
+        safe_task = sanitize_identifier_segment(task_id, label="task_id")
 
-        # Determine target safe filename
-        if not filename or not filename.strip():
-            parsed_path = urlparse(validated_url).path
-            guessed_name = Path(parsed_path).name or "download.bin"
-        else:
-            guessed_name = filename.strip()
-
+        guessed_name = (
+            filename.strip()
+            if filename and filename.strip()
+            else (Path(urlparse(validated_url).path).name or "download.bin")
+        )
         safe_name = sanitize_quarantine_filename(guessed_name)
-        task_folder = self._task_dir(task_id)
-        dest_path = task_folder / safe_name
+        dest_path = self._task_dir(safe_task) / safe_name
 
         hasher = hashlib.sha256()
         total_bytes = 0
-        content_type = "application/octet-stream"
+        try:
+            with open(dest_path, "wb") as handle:
+                def _write_chunk(chunk: bytes) -> None:
+                    nonlocal total_bytes
+                    total_bytes += len(chunk)
+                    hasher.update(chunk)
+                    handle.write(chunk)
 
-        async with httpx.AsyncClient(
-            timeout=pol.timeout_seconds,
-            follow_redirects=False,
-            headers=DEFAULT_HEADERS,
-        ) as client:
-            current_url = validated_url
-            redirect_count = 0
-            while True:
-                validate_url_against_ssrf(current_url, pol)
-                async with client.stream("GET", current_url) as resp:
-                    if resp.is_redirect:
-                        redirect_count += 1
-                        if redirect_count > pol.max_redirects:
-                            raise SsrfSecurityError(
-                                f"Too many redirects ({redirect_count} > {pol.max_redirects}) for URL '{url}'."
-                            )
-                        location = resp.headers.get("location")
-                        if not location:
-                            raise SsrfSecurityError("Redirect encountered without Location header.")
-                        current_url = str(httpx.URL(current_url).join(location))
-                        continue
+                stream_res = await safe_ssrf_fetch_stream(
+                    validated_url,
+                    policy=pol,
+                    validate_fn=validate_url_against_ssrf,
+                    security_exc_cls=SsrfSecurityError,
+                    headers=DEFAULT_WEB_HEADERS,
+                    async_client_cls=httpx.AsyncClient,
+                    require_ok_status=True,
+                    chunk_sink=_write_chunk,
+                    size_error_prefix="Downloaded file exceeded maximum size",
+                )
+        except Exception:
+            dest_path.unlink(missing_ok=True)
+            raise
 
-                    if resp.status_code != 200:
-                        raise RuntimeError(f"Download failed with HTTP status {resp.status_code}.")
-
-                    content_type = resp.headers.get("content-type", content_type)
-
-                    try:
-                        with open(dest_path, "wb") as f:
-                            async for chunk in resp.aiter_bytes():
-                                total_bytes += len(chunk)
-                                if total_bytes > pol.max_response_bytes:
-                                    raise SsrfSecurityError(
-                                        f"Downloaded file exceeded maximum size ({total_bytes} > {pol.max_response_bytes} bytes)."
-                                    )
-                                hasher.update(chunk)
-                                f.write(chunk)
-                    except Exception:
-                        dest_path.unlink(missing_ok=True)
-                        raise
-                    validated_url = current_url
-                    break
-
+        content_type = stream_res.headers.get("content-type", "application/octet-stream")
         sha256_hash = hasher.hexdigest()
-        now_iso = datetime.now(timezone.utc).isoformat()
-
         item = QuarantineItem(
-            task_id=task_id,
+            task_id=safe_task,
             filename=safe_name,
-            original_url=validated_url,
+            original_url=stream_res.final_url,
             file_size=total_bytes,
             content_type=content_type,
             sha256_hash=sha256_hash,
             quarantine_path=str(dest_path),
-            downloaded_at=now_iso,
+            downloaded_at=datetime.now(timezone.utc).isoformat(),
         )
 
-        # Update manifest
-        manifest = self._load_manifest(task_id)
-        # Replace if same filename exists
-        manifest = [m for m in manifest if m.get("filename") != safe_name]
+        manifest = [m for m in self._load_manifest(safe_task) if m.get("filename") != safe_name]
         manifest.append(item.model_dump())
-        self._save_manifest(task_id, manifest)
+        self._save_manifest(safe_task, manifest)
 
         logger.info(
             "Quarantined download '%s' for task '%s' (%d bytes, sha256=%s)",
             safe_name,
-            task_id,
+            safe_task,
             total_bytes,
             sha256_hash[:12],
         )
@@ -146,19 +116,18 @@ class QuarantineManager:
 
     def list_quarantined_files(self, task_id: str) -> list[QuarantineItem]:
         """List all quarantined files for a given task."""
-        manifest = self._load_manifest(task_id)
         items: list[QuarantineItem] = []
-        for m in manifest:
+        for entry in self._load_manifest(task_id):
             try:
-                items.append(QuarantineItem.model_validate(m))
-            except Exception as e:
-                logger.warning("Failed parsing quarantine manifest entry: %s", e)
+                items.append(QuarantineItem.model_validate(entry))
+            except Exception as exc:
+                logger.warning("Failed parsing quarantine manifest entry: %s", exc)
         return items
 
     def delete_quarantined_file(self, task_id: str, filename: str) -> bool:
         """Remove a quarantined file and update manifest."""
         safe_name = sanitize_quarantine_filename(filename)
-        dest = self._task_dir(task_id) / safe_name
+        dest = self._task_dir(task_id, create=False) / safe_name
         dest.unlink(missing_ok=True)
 
         manifest = self._load_manifest(task_id)

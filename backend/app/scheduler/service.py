@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import List, Optional
 
 from backend.app.agent.task_manager import TaskManager
@@ -74,7 +73,7 @@ class SchedulerService:
         logger.info("SchedulerService background ticker loop started (interval: %.1fs).", self.tick_interval_seconds)
 
     async def stop(self) -> None:
-        """Gracefully stop scheduler ticker loop."""
+        """Gracefully stop scheduler ticker loop and background monitors."""
         if not self._running:
             return
 
@@ -86,6 +85,7 @@ class SchedulerService:
             except asyncio.CancelledError:
                 pass
         self._ticker_task = None
+        await self.dispatcher.shutdown()
         logger.info("SchedulerService stopped cleanly.")
 
     async def tick_once(self) -> int:
@@ -250,14 +250,17 @@ class SchedulerService:
             raise ValueError(f"Schedule '{schedule_id}' not found.")
 
         now = self.clock.now_utc()
-        schedule.status = ScheduleStatus.ACTIVE
-        schedule.template_hash = compute_template_hash(schedule.prompt_template, schedule.model_profile_id)
-        schedule.next_run_at = RecurrenceEngine.calculate_next_run(
+        next_run = RecurrenceEngine.calculate_next_run(
             trigger_type=schedule.trigger_type,
             trigger_expression=schedule.trigger_expression,
             timezone_str=schedule.timezone,
             reference_utc=now,
         )
+        if next_run is None:
+            raise ValueError(f"Cannot resume schedule '{schedule_id}': trigger timestamp has already passed.")
+        schedule.status = ScheduleStatus.ACTIVE
+        schedule.template_hash = compute_template_hash(schedule.prompt_template, schedule.model_profile_id)
+        schedule.next_run_at = next_run
         schedule.updated_at = now
         return self.store.update_schedule(schedule)
 

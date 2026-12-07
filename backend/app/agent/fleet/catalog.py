@@ -41,7 +41,10 @@ DEFAULT_SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
             "locate relevant source files, read configurations, and summarize factual evidence for downstream specialists. "
             "You may inspect and read files, but you cannot modify any state or execute commands."
         ),
-        capability_allowlist=["list_directory", "read_file", "search_files"],
+        capability_allowlist=[
+            "file_list", "file_read", "file_search",
+            "list_directory", "read_file", "search_files",
+        ],
         default_token_budget=2048,
         recommended_model_tier="general",
     ),
@@ -54,7 +57,10 @@ DEFAULT_SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
             "create or edit files, and run build commands based strictly on the input artifacts and your subtask objective. "
             "Do not execute commands or modify files outside your explicit subtask objective."
         ),
-        capability_allowlist=["read_file", "write_file", "execute_command"],
+        capability_allowlist=[
+            "file_read", "file_create", "file_edit", "terminal_run_allowlisted", "terminal_run_script",
+            "read_file", "write_file", "execute_command",
+        ],
         default_token_budget=4096,
         recommended_model_tier="coder",
     ),
@@ -67,7 +73,10 @@ DEFAULT_SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
             "and verify that the objective's postconditions are met. Verify factual test output and report "
             "whether the implementation passes all quality gates without claiming unverified outcomes."
         ),
-        capability_allowlist=["read_file", "execute_command"],
+        capability_allowlist=[
+            "file_read", "file_list", "terminal_run_allowlisted",
+            "read_file", "execute_command",
+        ],
         default_token_budget=2048,
         recommended_model_tier="general",
     ),

@@ -9,7 +9,7 @@ namespace Nexora.Desktop.ViewModels;
 
 public partial class ApprovalDialogViewModel : ObservableObject
 {
-    private readonly INexoraApiClient _apiClient;
+    private readonly ITaskApi _apiClient;
 
     [ObservableProperty]
     private ActionApproval? _approval;
@@ -18,14 +18,14 @@ public partial class ApprovalDialogViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanDecide))]
     private bool _isDeciding;
 
-    public bool CanDecide => !IsDeciding;
-
     [ObservableProperty]
     private string? _errorMessage;
 
+    public bool CanDecide => !IsDeciding;
+
     public event Action<AgentTask>? DecisionCompleted;
 
-    public ApprovalDialogViewModel(INexoraApiClient apiClient)
+    public ApprovalDialogViewModel(ITaskApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
     }
@@ -37,16 +37,10 @@ public partial class ApprovalDialogViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ApproveAsync()
-    {
-        await DecideAsync(approved: true);
-    }
+    private Task ApproveAsync() => DecideAsync(approved: true);
 
     [RelayCommand]
-    private async Task RejectAsync()
-    {
-        await DecideAsync(approved: false);
-    }
+    private Task RejectAsync() => DecideAsync(approved: false);
 
     private async Task DecideAsync(bool approved)
     {
@@ -57,7 +51,6 @@ public partial class ApprovalDialogViewModel : ObservableObject
 
         IsDeciding = true;
         ErrorMessage = null;
-
         try
         {
             var task = await _apiClient.DecideApprovalAsync(Approval.TaskId, Approval.ApprovalId, approved);

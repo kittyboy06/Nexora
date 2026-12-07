@@ -33,6 +33,19 @@ def compute_manifest_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
+def fingerprint_for_config(config: "McpServerConfig") -> str:
+    """Compute the canonical SHA-256 fingerprint for a server configuration."""
+    return compute_manifest_fingerprint(
+        command=config.command,
+        args=config.args,
+        env=config.env,
+        working_dir=config.working_dir,
+        transport=config.transport,
+        url=config.url,
+        headers=config.headers,
+    )
+
+
 class McpServerStatus(str, Enum):
     """Lifecycle and operational state of a registered MCP server."""
 

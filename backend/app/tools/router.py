@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from backend.app.api.dependencies import require_app_state
 from backend.app.models.agent import RiskLevel
 from backend.app.tools.ledger import ToolExecutionLedger
 from backend.app.tools.registry import ToolRegistry
 
 router = APIRouter(prefix="/api/tools", tags=["Tools Marketplace"])
 
-
-def get_central_tool_registry(request: Request) -> ToolRegistry:
-    reg = getattr(request.app.state, "tool_registry", None)
-    if reg is None:
-        raise HTTPException(status_code=503, detail="ToolRegistry not initialized.")
-    return reg
+get_central_tool_registry = require_app_state("tool_registry", "ToolRegistry not initialized.")
 
 
 def get_tool_ledger(request: Request) -> Optional[ToolExecutionLedger]:

@@ -1,19 +1,10 @@
-"""SQLite connection manager, schema setup, and migrations for NEXORA Scheduler."""
+"""SQLite connection manager and schema setup for NEXORA Scheduler."""
 
-import contextlib
-import logging
-import sqlite3
 from pathlib import Path
-from typing import Generator
 
-logger = logging.getLogger("nexora.scheduler.database")
+from backend.app.core.sqlite import BaseSqliteDatabase
 
 INIT_SQL = """
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA busy_timeout = 5000;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS schedules (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -55,35 +46,14 @@ CREATE INDEX IF NOT EXISTS idx_schedule_runs_scheduled_for ON schedule_runs(sche
 """
 
 
-class SchedulerDatabase:
-    """Manages SQLite connections and schema initialization in WAL mode."""
+class SchedulerDatabase(BaseSqliteDatabase):
+    """Manages SQLite WAL connections and schema initialization for NEXORA Scheduler."""
 
     def __init__(self, db_path: Path):
-        self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_database()
-
-    def _init_database(self) -> None:
-        """Apply schema and set WAL mode."""
-        with self.get_connection() as conn:
-            conn.executescript(INIT_SQL)
-        logger.info("Initialized Scheduler SQLite database at %s", self.db_path)
-
-    @contextlib.contextmanager
-    def get_connection(self) -> Generator[sqlite3.Connection, None, None]:
-        """Provide a configured SQLite connection with row factory and WAL pragmas."""
-        conn = sqlite3.connect(
-            str(self.db_path),
+        super().__init__(
+            db_path=db_path,
+            init_sql=INIT_SQL,
             timeout=10.0,
-            check_same_thread=False,
-            isolation_level=None,  # Autocommit mode; transactions handled explicitly
+            autocommit=True,
+            log_name="nexora.scheduler.database",
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        try:
-            yield conn
-        finally:
-            conn.close()

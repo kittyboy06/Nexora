@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+import asyncio
+from typing import Any
 
+from fastapi import APIRouter, Depends
+
+from backend.app.api.dependencies import require_app_state
 from backend.app.cache.models import (
     CacheActionResponse,
     CacheClearRequest,
@@ -12,23 +16,17 @@ from backend.app.cache.models import (
 
 router = APIRouter(prefix="/api/cache", tags=["cache"])
 
-
-def _get_cache_service(request: Request):
-    svc = getattr(request.app.state, "cache_service", None)
-    if svc is None:
-        raise HTTPException(status_code=503, detail="Cache service is not initialized")
-    return svc
+_get_cache_service = require_app_state("cache_service", "Cache service is not initialized")
 
 
 @router.get("/stats", response_model=CacheStatsResponse, summary="Get L1/L2 cache statistics")
-async def get_cache_stats(request: Request) -> CacheStatsResponse:
-    return _get_cache_service(request).get_stats()
+async def get_cache_stats(svc: Any = Depends(_get_cache_service)) -> CacheStatsResponse:
+    return await asyncio.to_thread(svc.get_stats)
 
 
 @router.post("/clear", response_model=CacheActionResponse, summary="Clear all or a specific cache namespace")
-async def clear_cache(payload: CacheClearRequest, request: Request) -> CacheActionResponse:
-    svc = _get_cache_service(request)
-    cleared = svc.clear_namespace(payload.namespace)
+async def clear_cache(payload: CacheClearRequest, svc: Any = Depends(_get_cache_service)) -> CacheActionResponse:
+    cleared = await asyncio.to_thread(svc.clear_namespace, payload.namespace)
     return CacheActionResponse(
         status="ok",
         cleared_entries=cleared,
@@ -37,9 +35,8 @@ async def clear_cache(payload: CacheClearRequest, request: Request) -> CacheActi
 
 
 @router.post("/prune", response_model=CacheActionResponse, summary="Prune expired and over-budget cache entries")
-async def prune_cache(request: Request) -> CacheActionResponse:
-    svc = _get_cache_service(request)
-    expired, evicted = svc.prune_expired()
+async def prune_cache(svc: Any = Depends(_get_cache_service)) -> CacheActionResponse:
+    expired, evicted = await asyncio.to_thread(svc.prune_expired)
     return CacheActionResponse(
         status="ok",
         pruned_expired=expired,

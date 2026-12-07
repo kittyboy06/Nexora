@@ -64,12 +64,12 @@ flowchart TD
 
 ---
 
-## 14-Phase Capability Matrix
+## Capability Matrix (Phases 0–16)
 
 | Phase | Subsystem | Description | Status |
 | :--- | :--- | :--- | :--- |
-| **0** | **Workspace Scaffolding** | Strict project layout, isolation bounds, and reproducible Python 3.14+ environment. | Completed |
-| **1** | **Local Model Engine** | Model-independent Ollama integration, GPU inference concurrency guard, streaming, and error handling. | Completed |
+| **0** | **Workspace Scaffolding** | Strict project layout, isolation bounds, and reproducible Python 3.13+ environment. | Completed |
+| **1** | **Local Model Engine** | In-process `llama-cpp-python` GGUF runtime, GPU inference concurrency guard, streaming, and error handling. | Completed |
 | **2** | **Task Engine & State** | Finite state machine, structured execution plans, and human approval gates. | Completed |
 | **3** | **Governed Tool Ecosystem**| Pure production filesystem, tokenized terminal runner, and Windows application supervisor. | Completed |
 | **4** | **Model Router & Profiler**| Dynamic latency calibration, benchmark profiler, and task complexity routing with `auto` model discovery. | Completed |
@@ -113,13 +113,13 @@ To run components separately during development:
 NEXORA provides a complete suite of native PowerShell automation scripts in `scripts/`:
 
 * **`scripts/package-standalone.ps1`**: Freezes the backend and publishes the unified standalone single-file `Nexora.exe`.
-* **`scripts/doctor.ps1`**: Pre-flight diagnostics checking Python 3.14+, .NET 8, Ollama, Win32 Job Objects, and SQLite WAL storage.
+* **`scripts/doctor.ps1`**: Pre-flight diagnostics checking Python 3.13+, .NET 8 SDK, `llama-cpp-python` + `MODELS_DIR`, Win32 Job Objects, and SQLite WAL storage.
 * **`scripts/export-diagnostics.ps1`**: Assembles a sanitized support bundle (`diagnostics/`) with system metrics and secret-scrubbed logs.
 * **`scripts/security-audit.ps1`**: Executes supply chain audits, adversarial security tests, and validates `docs/SBOM.json`.
 * **`scripts/backup.ps1`**: Checkpoints SQLite WAL logs (`PRAGMA wal_checkpoint(TRUNCATE)`) and generates an atomic backup ZIP with SHA-256 hash.
 * **`scripts/restore.ps1`**: Validates checksums, tests database integrity, and restores state with automatic rollback protection.
 * **`scripts/uninstall-clean.ps1`**: Safely purges state data (`DataOnly` mode) or resets build artifacts (`FactoryReset` mode).
-* **`scripts/run-all-tests.ps1`**: Runs the complete tiered test runner (337 backend tests + 50 desktop tests + WinUI 3 build). Add `-IncludeLive` for live local Ollama testing.
+* **`scripts/run-all-tests.ps1`**: Runs the complete tiered test runner (backend pytest suite + desktop .NET unit tests + WinUI 3 build). Add `-IncludeLive` for opt-in live Hugging Face and local GGUF smoke tests.
 
 ---
 

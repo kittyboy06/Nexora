@@ -1,5 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -9,9 +11,9 @@ using Nexora.Desktop.Services;
 
 namespace Nexora.Desktop.ViewModels;
 
-public partial class SkillsViewModel : ObservableObject
+public partial class SkillsViewModel : ViewModelBase
 {
-    private readonly INexoraApiClient _apiClient;
+    private readonly ISkillApi _apiClient;
 
     [ObservableProperty]
     private bool _isLoadingInstalled;
@@ -21,9 +23,6 @@ public partial class SkillsViewModel : ObservableObject
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
-
-    [ObservableProperty]
-    private string _statusMessage = string.Empty;
 
     [ObservableProperty]
     private SkillSummaryDto? _selectedSkill;
@@ -40,24 +39,11 @@ public partial class SkillsViewModel : ObservableObject
     [ObservableProperty]
     private string _installedSearchQuery = string.Empty;
 
-    partial void OnInstalledSearchQueryChanged(string value) => SyncFilteredInstalledSkills();
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsFilterAll))]
     [NotifyPropertyChangedFor(nameof(IsFilterActive))]
     [NotifyPropertyChangedFor(nameof(IsFilterDisabled))]
     private string _installedStatusFilter = "all";
-
-    partial void OnInstalledStatusFilterChanged(string value) => SyncFilteredInstalledSkills();
-
-    public bool IsFilterAll => InstalledStatusFilter == "all";
-    public bool IsFilterActive => InstalledStatusFilter == "active";
-    public bool IsFilterDisabled => InstalledStatusFilter == "disabled";
-
-    public int InstalledTotalCount => InstalledSkills.Count;
-    public int InstalledActiveCount => InstalledSkills.Count(s => s.IsEnabled);
-    public int InstalledDisabledCount => InstalledSkills.Count(s => !s.IsEnabled);
-    public string InstalledSummaryLabel => $"{InstalledTotalCount} installed · {InstalledActiveCount} active";
 
     [ObservableProperty]
     private SkillDiscoveryCandidateDto? _selectedCandidate;
@@ -87,7 +73,18 @@ public partial class SkillsViewModel : ObservableObject
     public ObservableCollection<SkillSummaryDto> FilteredInstalledSkills { get; } = new();
     public ObservableCollection<SkillDiscoveryCandidateDto> DiscoveryCandidates { get; } = new();
 
-    public SkillsViewModel(INexoraApiClient apiClient)
+    public bool IsFilterAll => InstalledStatusFilter == "all";
+    public bool IsFilterActive => InstalledStatusFilter == "active";
+    public bool IsFilterDisabled => InstalledStatusFilter == "disabled";
+    public int InstalledTotalCount => InstalledSkills.Count;
+    public int InstalledActiveCount => InstalledSkills.Count(s => s.IsEnabled);
+    public int InstalledDisabledCount => InstalledSkills.Count(s => !s.IsEnabled);
+    public string InstalledSummaryLabel => $"{InstalledTotalCount} installed · {InstalledActiveCount} active";
+
+    partial void OnInstalledSearchQueryChanged(string value) => SyncFilteredInstalledSkills();
+    partial void OnInstalledStatusFilterChanged(string value) => SyncFilteredInstalledSkills();
+
+    public SkillsViewModel(ISkillApi apiClient)
     {
         _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
         InstalledSkills.CollectionChanged += (_, _) => SyncFilteredInstalledSkills();
@@ -105,10 +102,7 @@ public partial class SkillsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void ToggleImportBar()
-    {
-        IsImportBarVisible = !IsImportBarVisible;
-    }
+    public void ToggleImportBar() => IsImportBarVisible = !IsImportBarVisible;
 
     [RelayCommand]
     public void CloseInspector()
@@ -120,26 +114,17 @@ public partial class SkillsViewModel : ObservableObject
     private void SyncFilteredInstalledSkills()
     {
         var query = InstalledSearchQuery?.Trim() ?? string.Empty;
-        FilteredInstalledSkills.Clear();
+        var filtered = InstalledSkills.Where(s =>
+            (InstalledStatusFilter != "active" || s.IsEnabled)
+            && (InstalledStatusFilter != "disabled" || !s.IsEnabled)
+            && (string.IsNullOrEmpty(query)
+                || s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Author.Contains(query, StringComparison.OrdinalIgnoreCase)));
 
-        foreach (var s in InstalledSkills)
-        {
-            if (InstalledStatusFilter == "active" && !s.IsEnabled) continue;
-            if (InstalledStatusFilter == "disabled" && s.IsEnabled) continue;
-
-            if (!string.IsNullOrEmpty(query)
-                && !s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !s.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !s.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !s.Category.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !s.Author.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            FilteredInstalledSkills.Add(s);
-        }
-
+        FilteredInstalledSkills.ReplaceAll(filtered);
         OnPropertyChanged(nameof(InstalledTotalCount));
         OnPropertyChanged(nameof(InstalledActiveCount));
         OnPropertyChanged(nameof(InstalledDisabledCount));
@@ -154,11 +139,7 @@ public partial class SkillsViewModel : ObservableObject
         try
         {
             var skills = await _apiClient.ListSkillsAsync();
-            InstalledSkills.Clear();
-            foreach (var s in skills)
-            {
-                InstalledSkills.Add(s);
-            }
+            InstalledSkills.ReplaceAll(skills);
             StatusMessage = $"Loaded {skills.Count} installed skills.";
         }
         catch (Exception ex)
@@ -172,61 +153,49 @@ public partial class SkillsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task ToggleSkillAsync(SkillSummaryDto? skill)
-    {
-        if (skill == null) return;
-        try
-        {
-            var updated = await _apiClient.PatchSkillAsync(skill.Id, isEnabled: !skill.IsEnabled);
-            skill.IsEnabled = updated.IsEnabled;
-            StatusMessage = $"Skill '{skill.Id}' is now {(skill.IsEnabled ? "Enabled" : "Disabled")}.";
-            await LoadInstalledSkillsAsync();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to toggle skill: {ex.Message}";
-        }
-    }
-
-    [RelayCommand]
-    public async Task InspectSkillAsync(SkillSummaryDto? skill)
-    {
-        if (skill == null) return;
-        try
-        {
-            SelectedSkill = skill;
-            var bundle = await _apiClient.GetSkillAsync(skill.Id);
-            InspectedBundle = bundle;
-            MarkdownPreview = bundle.Instructions;
-            StatusMessage = $"Viewing guidance for '{skill.Name}' v{skill.Version}.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to inspect skill: {ex.Message}";
-        }
-    }
-
-    [RelayCommand]
-    public async Task DeleteSkillAsync(SkillSummaryDto? skill)
-    {
-        if (skill == null) return;
-        try
-        {
-            await _apiClient.DeleteSkillAsync(skill.Id);
-            StatusMessage = $"Deleted skill '{skill.Id}'.";
-            if (SelectedSkill?.Id == skill.Id)
+    public Task ToggleSkillAsync(SkillSummaryDto? skill) => skill == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
             {
-                SelectedSkill = null;
-                InspectedBundle = null;
-                MarkdownPreview = null;
-            }
-            await LoadInstalledSkillsAsync();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to delete skill: {ex.Message}";
-        }
-    }
+                var updated = await _apiClient.PatchSkillAsync(skill.Id, isEnabled: !skill.IsEnabled);
+                skill.IsEnabled = updated.IsEnabled;
+                StatusMessage = $"Skill '{skill.Id}' is now {(skill.IsEnabled ? "Enabled" : "Disabled")}.";
+                await LoadInstalledSkillsAsync();
+            },
+            ex => $"Failed to toggle skill: {ex.Message}");
+
+    [RelayCommand]
+    public Task InspectSkillAsync(SkillSummaryDto? skill) => skill == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
+            {
+                SelectedSkill = skill;
+                var bundle = await _apiClient.GetSkillAsync(skill.Id);
+                InspectedBundle = bundle;
+                MarkdownPreview = bundle.Instructions;
+                StatusMessage = $"Viewing guidance for '{skill.Name}' v{skill.Version}.";
+            },
+            ex => $"Failed to inspect skill: {ex.Message}");
+
+    [RelayCommand]
+    public Task DeleteSkillAsync(SkillSummaryDto? skill) => skill == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
+            {
+                await _apiClient.DeleteSkillAsync(skill.Id);
+                StatusMessage = $"Deleted skill '{skill.Id}'.";
+                if (SelectedSkill?.Id == skill.Id)
+                {
+                    SelectedSkill = null;
+                    InspectedBundle = null;
+                    MarkdownPreview = null;
+                }
+                await LoadInstalledSkillsAsync();
+            },
+            ex => $"Failed to delete skill: {ex.Message}");
 
     [RelayCommand]
     public async Task SearchGitHubAsync()
@@ -236,11 +205,7 @@ public partial class SkillsViewModel : ObservableObject
         try
         {
             var candidates = await _apiClient.SearchDiscoveryAsync(SearchQuery);
-            DiscoveryCandidates.Clear();
-            foreach (var c in candidates)
-            {
-                DiscoveryCandidates.Add(c);
-            }
+            DiscoveryCandidates.ReplaceAll(candidates);
             await RefreshRateLimitAsync();
             StatusMessage = $"Found {candidates.Count} repository candidates.";
         }
@@ -255,48 +220,39 @@ public partial class SkillsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task PreviewCandidateAsync(SkillDiscoveryCandidateDto? candidate)
-    {
-        if (candidate == null) return;
-        try
-        {
-            SelectedCandidate = candidate;
-            StatusMessage = $"Fetching preview from {candidate.Owner}/{candidate.Repo}...";
-            var preview = await _apiClient.PreviewDiscoveryAsync(candidate.Owner, candidate.Repo, candidate.DefaultBranch);
-            SelectedCandidate = preview;
-            MarkdownPreview = preview.SkillMdPreview ?? "(No SKILL.md found in this repository)";
-            StatusMessage = preview.HasManifest && preview.HasSkillMd
-                ? "Repository verified. Ready to install."
-                : "Notice: Repository is missing manifest.json or SKILL.md.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Preview error: {ex.Message}";
-        }
-    }
+    public Task PreviewCandidateAsync(SkillDiscoveryCandidateDto? candidate) => candidate == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
+            {
+                SelectedCandidate = candidate;
+                StatusMessage = $"Fetching preview from {candidate.Owner}/{candidate.Repo}...";
+                var preview = await _apiClient.PreviewDiscoveryAsync(candidate.Owner, candidate.Repo, candidate.DefaultBranch);
+                SelectedCandidate = preview;
+                MarkdownPreview = preview.SkillMdPreview ?? "(No SKILL.md found in this repository)";
+                StatusMessage = preview.HasManifest && preview.HasSkillMd
+                    ? "Repository verified. Ready to install."
+                    : "Notice: Repository is missing manifest.json or SKILL.md.";
+            },
+            ex => $"Preview error: {ex.Message}");
 
     [RelayCommand]
-    public async Task InstallCandidateAsync(SkillDiscoveryCandidateDto? candidate)
-    {
-        if (candidate == null) return;
-        try
-        {
-            StatusMessage = $"Installing skill from {candidate.Owner}/{candidate.Repo}...";
-            var request = new InstallSkillRequestDto
+    public Task InstallCandidateAsync(SkillDiscoveryCandidateDto? candidate) => candidate == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
             {
-                Owner = candidate.Owner,
-                Repo = candidate.Repo,
-                Branch = candidate.DefaultBranch,
-            };
-            var installed = await _apiClient.InstallSkillAsync(request);
-            StatusMessage = $"Successfully installed '{installed.Manifest.Name}' v{installed.Manifest.Version}!";
-            await LoadInstalledSkillsAsync();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Installation failed: {ex.Message}";
-        }
-    }
+                StatusMessage = $"Installing skill from {candidate.Owner}/{candidate.Repo}...";
+                var installed = await _apiClient.InstallSkillAsync(new InstallSkillRequestDto
+                {
+                    Owner = candidate.Owner,
+                    Repo = candidate.Repo,
+                    Branch = candidate.DefaultBranch,
+                });
+                StatusMessage = $"Successfully installed '{installed.Manifest.Name}' v{installed.Manifest.Version}!";
+                await LoadInstalledSkillsAsync();
+            },
+            ex => $"Installation failed: {ex.Message}");
 
     [RelayCommand]
     public async Task RefreshRateLimitAsync()
@@ -312,81 +268,71 @@ public partial class SkillsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task ImportFromFolderAsync(string? path = null)
+    public Task ImportFromFolderAsync(string? path = null)
     {
         var targetPath = !string.IsNullOrWhiteSpace(path) ? path : ImportFolderPath;
         if (string.IsNullOrWhiteSpace(targetPath))
         {
             StatusMessage = "Please specify a folder path to import.";
-            return;
+            return Task.CompletedTask;
         }
 
-        try
-        {
-            StatusMessage = $"Importing skill from folder: {targetPath}...";
-            var request = new SkillImportFolderRequestDto
+        return TrySkillActionAsync(
+            async () =>
             {
-                FolderPath = targetPath,
-                EnableImmediately = EnableOnImport,
-            };
-            var bundle = await _apiClient.ImportSkillFolderAsync(request);
-            ImportFolderPath = string.Empty;
-            await LoadInstalledSkillsAsync();
-            StatusMessage = $"Imported '{bundle.Manifest.Name}' (v{bundle.Manifest.Version}). Status: {(bundle.IsEnabled ? "Enabled" : "Disabled (review required)")}";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Import failed: {ex.Message}";
-        }
+                StatusMessage = $"Importing skill from folder: {targetPath}...";
+                var bundle = await _apiClient.ImportSkillFolderAsync(new SkillImportFolderRequestDto
+                {
+                    FolderPath = targetPath,
+                    EnableImmediately = EnableOnImport,
+                });
+                ImportFolderPath = string.Empty;
+                await LoadInstalledSkillsAsync();
+                StatusMessage = $"Imported '{bundle.Manifest.Name}' (v{bundle.Manifest.Version}). Status: {(bundle.IsEnabled ? "Enabled" : "Disabled (review required)")}";
+            },
+            ex => $"Import failed: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task ImportFromPasteAsync()
+    public Task ImportFromPasteAsync()
     {
         if (string.IsNullOrWhiteSpace(ImportManifestYaml) || string.IsNullOrWhiteSpace(ImportInstructions))
         {
             StatusMessage = "Both manifest YAML and instructions Markdown are required.";
-            return;
+            return Task.CompletedTask;
         }
 
-        try
-        {
-            StatusMessage = "Importing pasted skill...";
-            var request = new SkillImportPasteRequestDto
+        return TrySkillActionAsync(
+            async () =>
             {
-                ManifestYaml = ImportManifestYaml,
-                Instructions = ImportInstructions,
-                EnableImmediately = EnableOnImport,
-                SourceNote = "pasted",
-            };
-            var bundle = await _apiClient.ImportSkillPasteAsync(request);
-            ImportManifestYaml = string.Empty;
-            ImportInstructions = string.Empty;
-            await LoadInstalledSkillsAsync();
-            StatusMessage = $"Pasted skill '{bundle.Manifest.Name}' imported! Status: {(bundle.IsEnabled ? "Enabled" : "Disabled (review required)")}";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Paste import failed: {ex.Message}";
-        }
+                StatusMessage = "Importing pasted skill...";
+                var bundle = await _apiClient.ImportSkillPasteAsync(new SkillImportPasteRequestDto
+                {
+                    ManifestYaml = ImportManifestYaml,
+                    Instructions = ImportInstructions,
+                    EnableImmediately = EnableOnImport,
+                    SourceNote = "pasted",
+                });
+                ImportManifestYaml = string.Empty;
+                ImportInstructions = string.Empty;
+                await LoadInstalledSkillsAsync();
+                StatusMessage = $"Pasted skill '{bundle.Manifest.Name}' imported! Status: {(bundle.IsEnabled ? "Enabled" : "Disabled (review required)")}";
+            },
+            ex => $"Paste import failed: {ex.Message}");
     }
 
     [RelayCommand]
-    public async Task PreviewReadmeAsync(SkillDiscoveryCandidateDto? candidate)
-    {
-        if (candidate == null) return;
-        try
-        {
-            StatusMessage = $"Fetching sanitized README from {candidate.Owner}/{candidate.Repo}...";
-            var res = await _apiClient.PreviewSkillReadmeAsync(candidate.Owner, candidate.Repo, candidate.DefaultBranch);
-            ReadmePreview = res.SanitizedMarkdown;
-            StatusMessage = $"README loaded ({res.Length} chars, sanitized).";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed loading README: {ex.Message}";
-        }
-    }
+    public Task PreviewReadmeAsync(SkillDiscoveryCandidateDto? candidate) => candidate == null
+        ? Task.CompletedTask
+        : TrySkillActionAsync(
+            async () =>
+            {
+                StatusMessage = $"Fetching sanitized README from {candidate.Owner}/{candidate.Repo}...";
+                var res = await _apiClient.PreviewSkillReadmeAsync(candidate.Owner, candidate.Repo, candidate.DefaultBranch);
+                ReadmePreview = res.SanitizedMarkdown;
+                StatusMessage = $"README loaded ({res.Length} chars, sanitized).";
+            },
+            ex => $"Failed loading README: {ex.Message}");
 
     [RelayCommand]
     public void OpenSkillsDirectory()
@@ -394,12 +340,12 @@ public partial class SkillsViewModel : ObservableObject
         try
         {
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var skillsDir = System.IO.Path.Combine(localAppData, "Nexora", "skills");
-            if (!System.IO.Directory.Exists(skillsDir))
+            var skillsDir = Path.Combine(localAppData, "Nexora", "skills");
+            if (!Directory.Exists(skillsDir))
             {
-                System.IO.Directory.CreateDirectory(skillsDir);
+                Directory.CreateDirectory(skillsDir);
             }
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            Process.Start(new ProcessStartInfo
             {
                 FileName = skillsDir,
                 UseShellExecute = true,
@@ -409,6 +355,18 @@ public partial class SkillsViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusMessage = $"Could not open directory: {ex.Message}";
+        }
+    }
+
+    private async Task TrySkillActionAsync(Func<Task> action, Func<Exception, string> errorFormatter)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = errorFormatter(ex);
         }
     }
 }

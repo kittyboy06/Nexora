@@ -1,5 +1,6 @@
 """Vault-backed Email IMAP/SMTP tools using stdlib imaplib/smtplib and McpVaultService."""
 
+import asyncio
 import email
 from email.message import EmailMessage
 import imaplib
@@ -56,28 +57,29 @@ class EmailListInboxTool(BaseTool):
         password = _get_vault_value(self.vault, "email_password")
         port = int(_get_vault_value(self.vault, "email_imap_port", default="993"))
 
-        criteria = "UNSEEN" if unread_only else "ALL"
-        messages: list[dict[str, Any]] = []
-        with imaplib.IMAP4_SSL(host, port) as client:
-            client.login(user, password)
-            client.select(folder, readonly=True)
-            status, data = client.search(None, criteria)
-            if status != "OK" or not data or not data[0]:
-                return {"folder": folder, "count": 0, "messages": []}
+        def _fetch() -> list[dict[str, Any]]:
+            criteria = "UNSEEN" if unread_only else "ALL"
+            messages: list[dict[str, Any]] = []
+            with imaplib.IMAP4_SSL(host, port) as client:
+                client.login(user, password)
+                client.select(folder, readonly=True)
+                status, data = client.search(None, criteria)
+                if status != "OK" or not data or not data[0]:
+                    return []
+                for mid in reversed(data[0].split()[-limit:]):
+                    st, msg_data = client.fetch(mid, "(RFC822.HEADER)")
+                    if st != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                        continue
+                    parsed = email.message_from_bytes(msg_data[0][1])
+                    messages.append({
+                        "id": mid.decode("utf-8", errors="replace"),
+                        "from": str(parsed.get("From", "")),
+                        "subject": str(parsed.get("Subject", "")),
+                        "date": str(parsed.get("Date", "")),
+                    })
+            return messages
 
-            msg_ids = data[0].split()[-limit:]
-            for mid in reversed(msg_ids):
-                st, msg_data = client.fetch(mid, "(RFC822.HEADER)")
-                if st != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
-                    continue
-                parsed = email.message_from_bytes(msg_data[0][1])
-                messages.append({
-                    "id": mid.decode("utf-8", errors="replace"),
-                    "from": str(parsed.get("From", "")),
-                    "subject": str(parsed.get("Subject", "")),
-                    "date": str(parsed.get("Date", "")),
-                })
-
+        messages = await asyncio.to_thread(_fetch)
         return {"folder": folder, "count": len(messages), "messages": messages}
 
 
@@ -110,16 +112,18 @@ class EmailSendTool(BaseTool):
         msg["Subject"] = subject.strip()
         msg.set_content(body)
 
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=15) as server:
-                server.login(user, password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as server:
-                server.starttls()
-                server.login(user, password)
-                server.send_message(msg)
+        def _send() -> None:
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+                    server.login(user, password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=15) as server:
+                    server.starttls()
+                    server.login(user, password)
+                    server.send_message(msg)
 
+        await asyncio.to_thread(_send)
         return {
             "status": "sent",
             "from": user,

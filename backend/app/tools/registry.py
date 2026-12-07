@@ -1,7 +1,8 @@
-import json
 import logging
 from pathlib import Path
 from typing import Any
+
+from backend.app.core.json_utils import read_json_file, write_json_atomic
 from backend.app.models.agent import RiskLevel
 from backend.app.tools.base import BaseTool
 
@@ -65,23 +66,17 @@ class ToolRegistry:
             logger.debug("Tool->RAG live sync skipped for %s: %s", name, exc)
 
     def _load_overrides(self) -> None:
-        if not self._overrides_file or not self._overrides_file.exists():
+        if not self._overrides_file:
             return
-        try:
-            data = json.loads(self._overrides_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                self._overrides = data
-        except Exception as exc:
-            logger.warning("Could not load tool overrides %s: %s", self._overrides_file, exc)
+        data = read_json_file(self._overrides_file)
+        if isinstance(data, dict):
+            self._overrides = data
 
     def _save_overrides(self) -> None:
         if not self._overrides_file:
             return
         try:
-            self._overrides_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._overrides_file.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(self._overrides, indent=2), encoding="utf-8")
-            tmp.replace(self._overrides_file)
+            write_json_atomic(self._overrides_file, self._overrides)
         except Exception as exc:
             logger.warning("Could not persist tool overrides %s: %s", self._overrides_file, exc)
 

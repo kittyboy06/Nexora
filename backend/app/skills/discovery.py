@@ -8,6 +8,7 @@ from typing import Optional
 import httpx
 
 from backend.app.core.config import get_settings
+from backend.app.core.http_client import get_shared_async_client
 from backend.app.skills.models import (
     GitHubRateLimitStatus,
     SkillDiscoveryCandidate,
@@ -94,15 +95,10 @@ class GitHubDiscoveryService:
         """Execute HTTP request with rate-limit tracking and error classification."""
         headers = self._get_headers()
 
-        if self._external_client:
-            resp = await self._external_client.request(
-                method, url, headers=headers, params=params, timeout=10.0
-            )
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.request(
-                    method, url, headers=headers, params=params
-                )
+        client = self._external_client or get_shared_async_client()
+        resp = await client.request(
+            method, url, headers=headers, params=params, timeout=10.0
+        )
 
         self._update_rate_limits(resp.headers)
 

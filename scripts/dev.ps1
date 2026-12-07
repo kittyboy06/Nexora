@@ -30,28 +30,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "common.ps1")
+$RepoRoot = Get-NexoraRepoRoot $PSScriptRoot
 Set-Location -Path $RepoRoot
-
-function Resolve-PythonExe {
-    $venvPy = Join-Path $RepoRoot ".venv\Scripts\python.exe"
-    if (Test-Path $venvPy) { return $venvPy }
-    $backendVenvPy = Join-Path $RepoRoot "backend\.venv\Scripts\python.exe"
-    if (Test-Path $backendVenvPy) { return $backendVenvPy }
-    return "python"
-}
-
-function Resolve-DotnetExe {
-    if (Get-Command "dotnet" -ErrorAction SilentlyContinue) { return "dotnet" }
-    $candidates = @(
-        "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe",
-        "C:\Program Files\dotnet\dotnet.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
-    }
-    throw ".NET SDK (dotnet.exe) not found."
-}
 
 function Test-BackendHealth {
     param([string]$BaseUrl)
@@ -66,12 +47,11 @@ function Test-BackendHealth {
 function Start-DevBackendProcess {
     param([string]$PythonExe, [int]$ListenPort)
     $env:PYTHONPATH = $RepoRoot
-    $proc = Start-Process -FilePath $PythonExe `
+    return Start-Process -FilePath $PythonExe `
         -ArgumentList @("-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", "$ListenPort", "--reload", "--no-use-colors", "--no-access-log", "--log-level", "warning") `
         -WorkingDirectory $RepoRoot `
         -PassThru `
         -WindowStyle Minimized
-    return $proc
 }
 
 function Wait-ForBackend {
@@ -86,7 +66,7 @@ function Wait-ForBackend {
     return $false
 }
 
-$PythonExe = Resolve-PythonExe
+$PythonExe = Resolve-NexoraPython $RepoRoot
 $BaseUrl = "http://127.0.0.1:$Port"
 
 switch ($Mode) {
@@ -138,7 +118,7 @@ switch ($Mode) {
         try {
             foreach ($ep in $endpoints) {
                 try {
-                    $res = Invoke-RestMethod -Uri "$BaseUrl$ep" -TimeoutSec 5 -ErrorAction Stop
+                    $null = Invoke-RestMethod -Uri "$BaseUrl$ep" -TimeoutSec 5 -ErrorAction Stop
                     Write-Host ("  [PASS] {0}" -f $ep) -ForegroundColor Green
                 } catch {
                     Write-Host ("  [FAIL] {0} -> {1}" -f $ep, $_.Exception.Message) -ForegroundColor Red
@@ -161,7 +141,7 @@ switch ($Mode) {
     }
 
     "launch" {
-        $DotnetExe = Resolve-DotnetExe
+        $DotnetExe = Resolve-NexoraDotnet
         $startedProc = $null
         $env:PYTHONPATH = $RepoRoot
 
@@ -188,9 +168,8 @@ switch ($Mode) {
             if (-not (Test-Path $exePath)) {
                 throw "Built executable not found at $exePath"
             }
-            $dotnetCmd = Get-Command $DotnetExe -ErrorAction SilentlyContinue
-            if ($dotnetCmd -and -not $env:DOTNET_ROOT) {
-                $env:DOTNET_ROOT = Split-Path -Parent $dotnetCmd.Source
+            if (-not $env:DOTNET_ROOT) {
+                $env:DOTNET_ROOT = Split-Path -Parent $DotnetExe
             }
             & $exePath
         } finally {

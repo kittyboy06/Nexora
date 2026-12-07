@@ -5,56 +5,49 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
-import sqlite3
 import threading
 from typing import Any, Optional
 from uuid import uuid4
 
 from backend.app.core.security_scrubber import scrub_secrets
+from backend.app.core.sqlite import BaseSqliteDatabase
 
 logger = logging.getLogger("nexora.tools.ledger")
 
+_LEDGER_INIT_SQL = """
+CREATE TABLE IF NOT EXISTS tool_executions (
+    execution_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    status TEXT NOT NULL,
+    risk_level TEXT NOT NULL,
+    duration_ms REAL NOT NULL,
+    summary TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL
+);
 
-class ToolExecutionLedger:
+CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(created_at DESC);
+"""
+
+
+class ToolExecutionLedger(BaseSqliteDatabase):
     """Records governed tool executions into a bounded SQLite WAL ledger."""
 
     MAX_ROWS = 5000
+    _PRUNE_INTERVAL = 50
 
     def __init__(self, db_path: Path):
-        self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        super().__init__(
+            db_path=db_path,
+            init_sql=_LEDGER_INIT_SQL,
+            timeout=10.0,
+            enable_foreign_keys=False,
+            log_name="nexora.tools.ledger",
+        )
         self._lock = threading.Lock()
-        self._init_schema()
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _init_schema(self) -> None:
-        with self._lock:
-            with self._connect() as conn:
-                conn.execute("PRAGMA journal_mode=WAL;")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS tool_executions (
-                        execution_id TEXT PRIMARY KEY,
-                        task_id TEXT NOT NULL,
-                        tool_name TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        risk_level TEXT NOT NULL,
-                        duration_ms REAL NOT NULL,
-                        summary TEXT NOT NULL,
-                        error TEXT,
-                        created_at TEXT NOT NULL
-                    );
-                    """
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_tool_exec_created ON tool_executions(created_at DESC);"
-                )
-                conn.commit()
+        self._writes_since_prune = 0
 
     def record(
         self,
@@ -67,7 +60,7 @@ class ToolExecutionLedger:
         summary: str = "",
         error: Optional[str] = None,
     ) -> str:
-        """Persist a single tool execution entry and prune old rows beyond MAX_ROWS."""
+        """Persist a single tool execution entry and periodically prune overflow rows."""
         execution_id = f"tex_{uuid4().hex[:12]}"
         created_at = datetime.now(timezone.utc).isoformat()
         clean_summary = scrub_secrets((summary or "")[:400])
@@ -75,7 +68,7 @@ class ToolExecutionLedger:
 
         with self._lock:
             try:
-                with self._connect() as conn:
+                with self.transaction() as conn:
                     conn.execute(
                         """
                         INSERT INTO tool_executions (
@@ -96,17 +89,19 @@ class ToolExecutionLedger:
                             created_at,
                         ),
                     )
-                    conn.execute(
-                        """
-                        DELETE FROM tool_executions
-                        WHERE execution_id NOT IN (
-                            SELECT execution_id FROM tool_executions
-                            ORDER BY created_at DESC LIMIT ?
+                    self._writes_since_prune += 1
+                    if self._writes_since_prune >= self._PRUNE_INTERVAL:
+                        self._writes_since_prune = 0
+                        conn.execute(
+                            """
+                            DELETE FROM tool_executions
+                            WHERE execution_id IN (
+                                SELECT execution_id FROM tool_executions
+                                ORDER BY created_at DESC LIMIT -1 OFFSET ?
+                            )
+                            """,
+                            (self.MAX_ROWS,),
                         )
-                        """,
-                        (self.MAX_ROWS,),
-                    )
-                    conn.commit()
             except Exception as exc:
                 logger.warning("Failed to record tool execution ledger entry: %s", exc)
         return execution_id
@@ -128,13 +123,13 @@ class ToolExecutionLedger:
             params.append(source)
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
-            f"SELECT execution_id, task_id, tool_name, source, status, risk_level, "
-            f"duration_ms, summary, error, created_at FROM tool_executions "
+            "SELECT execution_id, task_id, tool_name, source, status, risk_level, "
+            "duration_ms, summary, error, created_at FROM tool_executions "
             f"{where_sql} ORDER BY created_at DESC LIMIT ?"
         )
         params.append(max(1, min(int(limit), 500)))
 
         with self._lock:
-            with self._connect() as conn:
+            with self.connect() as conn:
                 rows = conn.execute(sql, tuple(params)).fetchall()
                 return [dict(row) for row in rows]

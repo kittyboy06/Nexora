@@ -155,6 +155,8 @@ class DesktopClipboardWriteTool(BaseTool):
             kernel32 = ctypes.windll.kernel32
             kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
             kernel32.GlobalAlloc.restype = ctypes.c_void_p
+            kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalFree.restype = ctypes.c_void_p
             kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
             kernel32.GlobalLock.restype = ctypes.c_void_p
             kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
@@ -166,22 +168,28 @@ class DesktopClipboardWriteTool(BaseTool):
             hmem = kernel32.GlobalAlloc(_GMEM_MOVEABLE, len(encoded))
             if not hmem:
                 raise MemoryError("Failed to allocate clipboard global memory.")
-            ptr = kernel32.GlobalLock(hmem)
-            if not ptr:
-                raise MemoryError("Failed to lock clipboard global memory.")
+            owned_by_clipboard = False
             try:
-                ctypes.memmove(ptr, encoded, len(encoded))
-            finally:
-                kernel32.GlobalUnlock(hmem)
+                ptr = kernel32.GlobalLock(hmem)
+                if not ptr:
+                    raise MemoryError("Failed to lock clipboard global memory.")
+                try:
+                    ctypes.memmove(ptr, encoded, len(encoded))
+                finally:
+                    kernel32.GlobalUnlock(hmem)
 
-            if not user32.OpenClipboard(None):
-                raise RuntimeError("Unable to open Windows clipboard.")
-            try:
-                user32.EmptyClipboard()
-                if not user32.SetClipboardData(_CF_UNICODETEXT, hmem):
-                    raise RuntimeError("SetClipboardData failed.")
+                if not user32.OpenClipboard(None):
+                    raise RuntimeError("Unable to open Windows clipboard.")
+                try:
+                    user32.EmptyClipboard()
+                    if not user32.SetClipboardData(_CF_UNICODETEXT, hmem):
+                        raise RuntimeError("SetClipboardData failed.")
+                    owned_by_clipboard = True
+                finally:
+                    user32.CloseClipboard()
             finally:
-                user32.CloseClipboard()
+                if not owned_by_clipboard:
+                    kernel32.GlobalFree(hmem)
             return len(text)
 
         written_chars = await asyncio.to_thread(_write_clip)

@@ -4,34 +4,32 @@ Inspects environment prerequisites, dependencies, Windows capabilities,
 local GGUF model runtime availability, and SQLite WAL storage permissions.
 """
 
+from __future__ import annotations
+
 import ctypes
 import json
 import os
-import platform
+from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
-import urllib.request
-import zipfile
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
+from backend.app.cli.support_bundle import export_support_bundle, get_sanitized_config
 from backend.app.core.config import get_settings
-from backend.app.memory.security import MemorySecurityGate
 
 
 class CheckResult:
     """Encapsulates the result of a single diagnostic check."""
 
-    def __init__(self, name: str, status: str, message: str, details: Optional[Dict[str, Any]] = None):
+    def __init__(self, name: str, status: str, message: str, details: Optional[dict[str, Any]] = None):
         self.name = name
         self.status = status  # "PASS", "WARN", "FAIL"
         self.message = message
         self.details = details or {}
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "status": self.status,
@@ -40,16 +38,21 @@ class CheckResult:
         }
 
 
+def _resolve_base_dir(base_dir: Optional[Path]) -> Path:
+    if base_dir is not None:
+        return base_dir
+    cwd = Path.cwd()
+    return cwd.parent if cwd.name == "backend" else cwd
+
+
 def check_python_environment() -> CheckResult:
     """Validate Python version and critical runtime dependencies."""
     major, minor, micro = sys.version_info.major, sys.version_info.minor, sys.version_info.micro
     version_str = f"{major}.{minor}.{micro}"
 
-    critical_packages = ["fastapi", "pydantic", "httpx", "pytest"]
     installed = {}
     missing = []
-
-    for pkg in critical_packages:
+    for pkg in ("fastapi", "pydantic", "httpx", "pytest"):
         try:
             mod = __import__(pkg)
             installed[pkg] = getattr(mod, "__version__", "installed")
@@ -87,12 +90,7 @@ def check_dotnet_environment() -> CheckResult:
         os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe"),
         r"C:\Program Files\dotnet\dotnet.exe",
     ]
-
-    dotnet_path = None
-    for cand in candidates:
-        if cand and os.path.isfile(cand):
-            dotnet_path = cand
-            break
+    dotnet_path = next((cand for cand in candidates if cand and os.path.isfile(cand)), None)
 
     if not dotnet_path:
         return CheckResult(
@@ -174,9 +172,7 @@ def check_windows_capabilities() -> CheckResult:
             details={"platform": sys.platform},
         )
 
-    details = {}
-
-    # Test Win32 Job Object creation
+    details: dict[str, Any] = {}
     try:
         kernel32 = ctypes.windll.kernel32
         handle = kernel32.CreateJobObjectW(None, None)
@@ -188,51 +184,38 @@ def check_windows_capabilities() -> CheckResult:
     except Exception as exc:
         details["job_objects"] = f"error: {exc}"
 
-    # Test UI Automation Core library
     try:
         uia = ctypes.windll.LoadLibrary("UIAutomationCore.dll")
-        if uia:
-            details["ui_automation"] = "supported"
-        else:
-            details["ui_automation"] = "failed_load_dll"
+        details["ui_automation"] = "supported" if uia else "failed_load_dll"
     except Exception as exc:
         details["ui_automation"] = f"error: {exc}"
 
-    if details.get("job_objects") == "supported" and details.get("ui_automation") == "supported":
-        return CheckResult(
-            name="Windows OS Capabilities",
-            status="PASS",
-            message="Win32 Job Objects and UI Automation Core are verified.",
-            details=details,
-        )
-    else:
-        return CheckResult(
-            name="Windows OS Capabilities",
-            status="WARN",
-            message="Some Windows native subsystems could not be initialized.",
-            details=details,
-        )
+    ok = details.get("job_objects") == "supported" and details.get("ui_automation") == "supported"
+    return CheckResult(
+        name="Windows OS Capabilities",
+        status="PASS" if ok else "WARN",
+        message=(
+            "Win32 Job Objects and UI Automation Core are verified."
+            if ok
+            else "Some Windows native subsystems could not be initialized."
+        ),
+        details=details,
+    )
 
 
 def check_storage_and_wal(base_dir: Optional[Path] = None) -> CheckResult:
     """Verify read/write permissions and SQLite Write-Ahead Logging (WAL) support."""
-    if not base_dir:
-        # Detect repo root
-        cwd = Path.cwd()
-        base_dir = cwd.parent if cwd.name == "backend" else cwd
-
-    data_dir = base_dir / "data"
+    root = _resolve_base_dir(base_dir)
+    data_dir = root / "data"
     subdirs = ["memory", "scheduler", "tasks", "workspace", "quarantine", "logs"]
     created = []
 
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
-        for s in subdirs:
-            p = data_dir / s
-            p.mkdir(parents=True, exist_ok=True)
-            created.append(s)
+        for sub in subdirs:
+            (data_dir / sub).mkdir(parents=True, exist_ok=True)
+            created.append(sub)
 
-        # Test SQLite WAL mode file creation
         test_db = data_dir / "test_wal_probe.db"
         wal_mode = "unknown"
         conn = sqlite3.connect(str(test_db))
@@ -245,14 +228,8 @@ def check_storage_and_wal(base_dir: Optional[Path] = None) -> CheckResult:
         finally:
             conn.close()
 
-        # Clean probe files
-        for ext in ["", "-wal", "-shm"]:
-            f = Path(str(test_db) + ext)
-            if f.exists():
-                try:
-                    f.unlink(missing_ok=True)
-                except Exception:
-                    pass
+        for ext in ("", "-wal", "-shm"):
+            Path(str(test_db) + ext).unlink(missing_ok=True)
 
         return CheckResult(
             name="Storage & SQLite WAL",
@@ -272,17 +249,13 @@ def check_storage_and_wal(base_dir: Optional[Path] = None) -> CheckResult:
 def check_rag_and_cache_storage(base_dir: Optional[Path] = None) -> CheckResult:
     """Verify RAG (FTS5 + vector DB) and Cache (SQLite WAL) storage readiness."""
     try:
-        if not base_dir:
-            cwd = Path.cwd()
-            base_dir = cwd.parent if cwd.name == "backend" else cwd
-
+        root = _resolve_base_dir(base_dir)
         settings = get_settings()
-        rag_dir = settings.get_rag_data_dir() if base_dir == Path.cwd() else (base_dir / "data" / "rag")
-        cache_dir = settings.get_cache_data_dir() if base_dir == Path.cwd() else (base_dir / "data" / "cache")
+        rag_dir = settings.get_rag_data_dir() if root == Path.cwd() else (root / "data" / "rag")
+        cache_dir = settings.get_cache_data_dir() if root == Path.cwd() else (root / "data" / "cache")
         rag_dir.mkdir(parents=True, exist_ok=True)
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-        # Verify SQLite FTS5 compile support + numpy availability
         import numpy as np  # noqa: F401
         conn = sqlite3.connect(":memory:")
         try:
@@ -306,12 +279,13 @@ def check_rag_and_cache_storage(base_dir: Optional[Path] = None) -> CheckResult:
         )
 
 
-def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
+def run_all_checks(base_dir: Optional[Path] = None) -> dict[str, Any]:
     """Execute all pre-flight diagnostic checks and return structured results."""
+    models_dir = (base_dir / "data" / "models") if base_dir is not None else None
     checks = [
         check_python_environment(),
         check_dotnet_environment(),
-        check_local_model_runtime(),
+        check_local_model_runtime(models_dir=models_dir),
         check_windows_capabilities(),
         check_storage_and_wal(base_dir),
         check_rag_and_cache_storage(base_dir),
@@ -319,7 +293,6 @@ def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     has_fail = any(c.status == "FAIL" for c in checks)
     has_warn = any(c.status == "WARN" for c in checks)
-
     overall_status = "FAIL" if has_fail else ("WARN" if has_warn else "PASS")
 
     return {
@@ -328,133 +301,28 @@ def run_all_checks(base_dir: Optional[Path] = None) -> Dict[str, Any]:
     }
 
 
-def print_doctor_report(results: Dict[str, Any]) -> int:
+def print_doctor_report(results: dict[str, Any]) -> int:
     """Render a human-readable CLI report with status indicators."""
     print("\n" + "=" * 60)
     print("        NEXORA Pre-Flight Diagnostics Doctor")
     print("=" * 60 + "\n")
 
-    symbols = {
-        "PASS": "[ OK ]",
-        "WARN": "[WARN]",
-        "FAIL": "[FAIL]",
-    }
-
+    symbols = {"PASS": "[ OK ]", "WARN": "[WARN]", "FAIL": "[FAIL]"}
     for check in results.get("checks", []):
         st = check.get("status", "INFO")
-        sym = symbols.get(st, "[ ? ]")
-        name = check.get("name", "Unknown Check")
-        msg = check.get("message", "")
-        print(f"{sym} {name}")
-        print(f"       {msg}\n")
+        print(f"{symbols.get(st, '[ ? ]')} {check.get('name', 'Unknown Check')}")
+        print(f"       {check.get('message', '')}\n")
 
     overall = results.get("overall_status", "UNKNOWN")
     print("-" * 60)
     if overall == "PASS":
         print("RESULT: READY - All pre-flight requirements satisfied.\n")
         return 0
-    elif overall == "WARN":
+    if overall == "WARN":
         print("RESULT: COMPATIBLE WITH WARNINGS - Core capabilities ready; optional components noted above.\n")
         return 0
-    else:
-        print("RESULT: PREREQUISITES FAILED - Address the FAIL issues above before running NEXORA.\n")
-        return 1
-
-
-def get_sanitized_config() -> Dict[str, Any]:
-    """Retrieve application configuration with all sensitive credentials scrubbed."""
-    try:
-        cfg = get_settings().model_dump()
-        sanitized = {}
-        sensitive_substrings = ("token", "secret", "password", "key", "auth", "credential")
-        for k, v in cfg.items():
-            if any(sub in k.lower() for sub in sensitive_substrings) and v:
-                sanitized[k] = "[REDACTED_SECRET]"
-            elif isinstance(v, (set, tuple)):
-                sanitized[k] = sorted(list(v)) if isinstance(v, set) else list(v)
-            elif isinstance(v, Path):
-                sanitized[k] = str(v)
-            else:
-                sanitized[k] = v
-        return sanitized
-    except Exception as exc:
-        return {"error": f"Failed to dump config: {exc}"}
-
-
-def export_support_bundle(base_dir: Optional[Path] = None, output_zip: Optional[Path] = None) -> Path:
-    """
-    Collect system diagnostics, component health, and scrubbed logs into a sanitized ZIP archive.
-    Strictly scrubs all secrets, API keys, and auth tokens.
-    Excludes quarantined desktop screenshots and raw user prompts.
-    """
-    if not base_dir:
-        cwd = Path.cwd()
-        base_dir = cwd.parent if cwd.name == "backend" else cwd
-
-    diag_dir = base_dir / "diagnostics"
-    diag_dir.mkdir(parents=True, exist_ok=True)
-
-    if not output_zip:
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        output_zip = diag_dir / f"nexora-diagnostics-{timestamp}.zip"
-
-    # 1. System Information
-    system_info = {
-        "os_name": platform.system(),
-        "os_release": platform.release(),
-        "os_version": platform.version(),
-        "architecture": platform.machine(),
-        "processor": platform.processor(),
-        "python_executable": sys.executable,
-        "python_version": sys.version,
-        "cpu_count": os.cpu_count(),
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-    }
-
-    # 2. Diagnostics Report
-    diagnostics_report = run_all_checks(base_dir)
-
-    # 3. Component Status
-    data_dir = base_dir / "data"
-    component_status = {
-        "tasks_dir_present": (data_dir / "tasks").exists(),
-        "task_count": len(list((data_dir / "tasks").glob("*.json"))) if (data_dir / "tasks").exists() else 0,
-        "memory_db_present": (data_dir / "memory" / "nexora_memory.db").exists(),
-        "rag_db_present": (data_dir / "rag" / "nexora_rag.db").exists(),
-        "cache_db_present": (data_dir / "cache" / "nexora_cache.db").exists(),
-        "scheduler_db_present": (data_dir / "scheduler" / "nexora_scheduler.db").exists(),
-        "skills_installed": len(list((data_dir / "skills").iterdir())) if (data_dir / "skills").exists() else 0,
-        "mcp_servers_installed": len(list((data_dir / "mcp").glob("*.json"))) if (data_dir / "mcp").exists() else 0,
-        "generated_tools_count": len(list((data_dir / "tools" / "generated").glob("*.py"))) if (data_dir / "tools" / "generated").exists() else 0,
-    }
-
-    # 4. Recent Logs (Last 500 lines, scrubbed)
-    log_file = data_dir / "logs" / "nexora.log"
-    recent_logs_text = "No log file found."
-    if log_file.exists():
-        try:
-            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
-                recent_lines = lines[-500:] if len(lines) > 500 else lines
-                recent_logs_text = "".join(recent_lines)
-        except Exception as exc:
-            recent_logs_text = f"Error reading log file: {exc}"
-
-    # Pass through Phase 11 Secret Scrubber
-    scrubbed_logs = MemorySecurityGate.scrub_secrets(recent_logs_text)
-
-    # 5. Sanitized Config
-    sanitized_config = get_sanitized_config()
-
-    # Create ZIP archive
-    with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("system_info.json", json.dumps(system_info, indent=2, default=str))
-        zf.writestr("diagnostics_report.json", json.dumps(diagnostics_report, indent=2, default=str))
-        zf.writestr("component_status.json", json.dumps(component_status, indent=2, default=str))
-        zf.writestr("sanitized_config.json", json.dumps(sanitized_config, indent=2, default=str))
-        zf.writestr("recent_logs.log", scrubbed_logs)
-
-    return output_zip
+    print("RESULT: PREREQUISITES FAILED - Address the FAIL issues above before running NEXORA.\n")
+    return 1
 
 
 def main() -> int:

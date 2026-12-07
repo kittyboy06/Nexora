@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import OrderedDict, defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 import hashlib
 import json
 import logging
@@ -20,13 +19,11 @@ from backend.app.cache.models import (
     CacheStatsResponse,
 )
 from backend.app.core.security_scrubber import scrub_secrets
+from backend.app.core.sqlite import BaseSqliteDatabase
 
 logger = logging.getLogger("nexora.cache")
 
 _INIT_SQL = """
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-
 CREATE TABLE IF NOT EXISTS cache_entries (
     namespace TEXT NOT NULL,
     cache_key TEXT NOT NULL,
@@ -74,7 +71,6 @@ def _scrub_value(value: Any) -> Any:
 
 
 def _serialize_value(value: Any, scrub: bool = True) -> tuple[bytes, str, int]:
-    """Serialize Python objects, bytes, or float vectors for L2 SQLite storage."""
     if isinstance(value, (bytes, bytearray)):
         raw = bytes(value)
         return raw, "bytes", len(raw)
@@ -90,6 +86,128 @@ def _deserialize_value(blob: bytes, value_type: str) -> Any:
     return json.loads(blob.decode("utf-8"))
 
 
+class _L1LruCache:
+    """Bounded in-memory LRU cache supporting entry-count and byte-size budgets."""
+
+    def __init__(self, max_entries: int, max_bytes: int) -> None:
+        self.max_entries = max(16, int(max_entries))
+        self.max_bytes = max(65_536, int(max_bytes))
+        self._entries: OrderedDict[tuple[str, str], tuple[Any, int, Optional[float]]] = OrderedDict()
+        self.total_bytes = 0
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, ns: str, key: str, now: float) -> tuple[bool, Any]:
+        composite = (ns, key)
+        entry = self._entries.get(composite)
+        if entry is None:
+            return False, None
+        val, sz, expires_at = entry
+        if expires_at is not None and expires_at <= now:
+            self._entries.pop(composite, None)
+            self.total_bytes = max(0, self.total_bytes - sz)
+            return False, None
+        self._entries.move_to_end(composite)
+        return True, val
+
+    def put(self, ns: str, key: str, value: Any, size_bytes: int, expires_at: Optional[float]) -> int:
+        composite = (ns, key)
+        if composite in self._entries:
+            _, old_sz, _ = self._entries.pop(composite)
+            self.total_bytes = max(0, self.total_bytes - old_sz)
+
+        if size_bytes > self.max_bytes // 2:
+            return 0
+
+        evicted = 0
+        while self._entries and (len(self._entries) >= self.max_entries or self.total_bytes + size_bytes > self.max_bytes):
+            _, (_, evicted_sz, _) = self._entries.popitem(last=False)
+            self.total_bytes = max(0, self.total_bytes - evicted_sz)
+            evicted += 1
+
+        self._entries[composite] = (value, size_bytes, expires_at)
+        self.total_bytes += size_bytes
+        return evicted
+
+    def pop(self, composite: tuple[str, str]) -> None:
+        popped = self._entries.pop(composite, None)
+        if popped is not None:
+            self.total_bytes = max(0, self.total_bytes - popped[1])
+
+    def drop_namespace(self, ns: str) -> None:
+        for k in [k for k in self._entries if k[0] == ns]:
+            self.pop(k)
+
+    def drop_expired(self, now: float) -> None:
+        for k in [k for k, (_, _, exp) in self._entries.items() if exp is not None and exp <= now]:
+            self.pop(k)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self.total_bytes = 0
+
+    def counts_by_namespace(self) -> dict[str, int]:
+        counts: dict[str, int] = defaultdict(int)
+        for ns_name, _ in self._entries:
+            counts[ns_name] += 1
+        return counts
+
+
+class _L2SqliteCacheStore(BaseSqliteDatabase):
+    """Durable SQLite WAL storage tier for L2 cache persistence."""
+
+    def __init__(self, db_path: Path, max_bytes: int) -> None:
+        super().__init__(
+            db_path=db_path,
+            init_sql=_INIT_SQL,
+            timeout=10.0,
+            enable_foreign_keys=False,
+            log_name="nexora.cache",
+        )
+        self.max_bytes = max(262_144, int(max_bytes))
+
+    def load_versions(self) -> dict[str, int]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT namespace, version FROM cache_versions;").fetchall()
+            return {str(r["namespace"]): int(r["version"]) for r in rows}
+
+    def save_version(self, ns: str, version: int, now: float) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cache_versions (namespace, version, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(namespace) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at;
+                """,
+                (ns, version, now),
+            )
+
+    def enforce_budget(self, conn: sqlite3.Connection, l1: _L1LruCache) -> int:
+        row = conn.execute("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM cache_entries;").fetchone()
+        total = int(row["total"]) if row else 0
+        if total <= self.max_bytes:
+            return 0
+
+        target = int(self.max_bytes * 0.85)
+        evicted = 0
+        to_delete: list[tuple[str, str]] = []
+        cursor = conn.execute(
+            "SELECT namespace, cache_key, size_bytes FROM cache_entries ORDER BY last_accessed_at ASC;"
+        )
+        for r in cursor:
+            if total <= target:
+                break
+            to_delete.append((str(r["namespace"]), str(r["cache_key"])))
+            total -= int(r["size_bytes"])
+            evicted += 1
+        if to_delete:
+            conn.executemany("DELETE FROM cache_entries WHERE namespace = ? AND cache_key = ?;", to_delete)
+            for ns_k in to_delete:
+                l1.pop(ns_k)
+        return evicted
+
+
 class CacheService:
     """Thread-safe two-tier cache: fast L1 in-memory LRU backed by durable L2 SQLite."""
 
@@ -101,46 +219,17 @@ class CacheService:
         l2_max_bytes: int = 268_435_456,
     ) -> None:
         self.db_path = (db_path or Path("data/cache/nexora_cache.db")).resolve()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.l1_max_entries = max(16, int(l1_max_entries))
         self.l1_max_bytes = max(65_536, int(l1_max_bytes))
         self.l2_max_bytes = max(262_144, int(l2_max_bytes))
 
         self._lock = threading.RLock()
-        # key: (namespace, cache_key) -> (value, size_bytes, expires_at)
-        self._l1: OrderedDict[tuple[str, str], tuple[Any, int, Optional[float]]] = OrderedDict()
-        self._l1_bytes: int = 0
+        self._l1 = _L1LruCache(self.l1_max_entries, self.l1_max_bytes)
+        self._l2 = _L2SqliteCacheStore(self.db_path, self.l2_max_bytes)
 
         self._metrics: dict[str, int] = defaultdict(int)
         self._ns_metrics: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-        self._versions: dict[str, int] = {}
-
-        self._init_db()
-        self._load_versions()
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        return conn
-
-    def _init_db(self) -> None:
-        conn = self._connect()
-        try:
-            conn.executescript(_INIT_SQL)
-            conn.commit()
-        finally:
-            conn.close()
-
-    def _load_versions(self) -> None:
-        conn = self._connect()
-        try:
-            rows = conn.execute("SELECT namespace, version FROM cache_versions;").fetchall()
-            for row in rows:
-                self._versions[str(row["namespace"])] = int(row["version"])
-        finally:
-            conn.close()
+        self._versions: dict[str, int] = self._l2.load_versions()
 
     @staticmethod
     def _ns_str(namespace: CacheNamespace | str) -> str:
@@ -158,106 +247,60 @@ class CacheService:
         with self._lock:
             next_ver = self._versions.get(ns, 1) + 1
             self._versions[ns] = next_ver
-            # Also drop stale L1 entries for that namespace immediately
-            keys_to_remove = [k for k in self._l1 if k[0] == ns]
-            for k in keys_to_remove:
-                _, sz, _ = self._l1.pop(k)
-                self._l1_bytes = max(0, self._l1_bytes - sz)
+            self._l1.drop_namespace(ns)
             self._metrics["invalidations"] += 1
             self._ns_metrics[ns]["invalidations"] += 1
-            conn = self._connect()
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO cache_versions (namespace, version, updated_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(namespace) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at;
-                    """,
-                    (ns, next_ver, now),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            self._l2.save_version(ns, next_ver, now)
             return next_ver
-
-    def _l1_put(self, ns: str, key: str, value: Any, size_bytes: int, expires_at: Optional[float]) -> None:
-        composite = (ns, key)
-        if composite in self._l1:
-            _, old_sz, _ = self._l1.pop(composite)
-            self._l1_bytes = max(0, self._l1_bytes - old_sz)
-
-        # Skip caching single huge items in L1 if they exceed half of L1 budget (still persisted in L2)
-        if size_bytes > self.l1_max_bytes // 2:
-            return
-
-        while self._l1 and (len(self._l1) >= self.l1_max_entries or self._l1_bytes + size_bytes > self.l1_max_bytes):
-            _, (_, evicted_sz, _) = self._l1.popitem(last=False)
-            self._l1_bytes = max(0, self._l1_bytes - evicted_sz)
-            self._metrics["evictions"] += 1
-
-        self._l1[composite] = (value, size_bytes, expires_at)
-        self._l1_bytes += size_bytes
 
     def get(self, namespace: CacheNamespace | str, cache_key: str, default: Any = None) -> Any:
         """Retrieve a value from L1 or L2 cache, returning `default` on miss or expiry."""
         ns = self._ns_str(namespace)
         now = time.time()
-        composite = (ns, cache_key)
 
         with self._lock:
-            entry = self._l1.get(composite)
-            if entry is not None:
-                val, sz, expires_at = entry
-                if expires_at is not None and expires_at <= now:
-                    self._l1.pop(composite, None)
-                    self._l1_bytes = max(0, self._l1_bytes - sz)
-                else:
-                    self._l1.move_to_end(composite)
-                    self._metrics["l1_hits"] += 1
-                    self._ns_metrics[ns]["l1_hits"] += 1
-                    return val
-
-            conn = self._connect()
-            try:
-                row = conn.execute(
-                    "SELECT value_blob, value_type, size_bytes, expires_at FROM cache_entries WHERE namespace = ? AND cache_key = ?;",
-                    (ns, cache_key),
-                ).fetchone()
-                if row is None:
-                    self._metrics["misses"] += 1
-                    self._ns_metrics[ns]["misses"] += 1
-                    return default
-
-                expires_at = row["expires_at"]
-                if expires_at is not None and float(expires_at) <= now:
-                    conn.execute(
-                        "DELETE FROM cache_entries WHERE namespace = ? AND cache_key = ?;",
-                        (ns, cache_key),
-                    )
-                    conn.commit()
-                    self._metrics["misses"] += 1
-                    self._ns_metrics[ns]["misses"] += 1
-                    return default
-
-                val = _deserialize_value(row["value_blob"], row["value_type"])
-                size_bytes = int(row["size_bytes"])
-                conn.execute(
-                    "UPDATE cache_entries SET last_accessed_at = ?, hit_count = hit_count + 1 WHERE namespace = ? AND cache_key = ?;",
-                    (now, ns, cache_key),
-                )
-                conn.commit()
-
-                self._l1_put(ns, cache_key, val, size_bytes, expires_at)
-                self._metrics["l2_hits"] += 1
-                self._ns_metrics[ns]["l2_hits"] += 1
+            hit, val = self._l1.get(ns, cache_key, now)
+            if hit:
+                self._metrics["l1_hits"] += 1
+                self._ns_metrics[ns]["l1_hits"] += 1
                 return val
+
+            try:
+                with self._l2.transaction() as conn:
+                    row = conn.execute(
+                        "SELECT value_blob, value_type, size_bytes, expires_at FROM cache_entries WHERE namespace = ? AND cache_key = ?;",
+                        (ns, cache_key),
+                    ).fetchone()
+                    if row is None:
+                        self._metrics["misses"] += 1
+                        self._ns_metrics[ns]["misses"] += 1
+                        return default
+
+                    expires_at = row["expires_at"]
+                    if expires_at is not None and float(expires_at) <= now:
+                        conn.execute(
+                            "DELETE FROM cache_entries WHERE namespace = ? AND cache_key = ?;",
+                            (ns, cache_key),
+                        )
+                        self._metrics["misses"] += 1
+                        self._ns_metrics[ns]["misses"] += 1
+                        return default
+
+                    val = _deserialize_value(row["value_blob"], row["value_type"])
+                    size_bytes = int(row["size_bytes"])
+                    conn.execute(
+                        "UPDATE cache_entries SET last_accessed_at = ?, hit_count = hit_count + 1 WHERE namespace = ? AND cache_key = ?;",
+                        (now, ns, cache_key),
+                    )
+                    self._metrics["evictions"] += self._l1.put(ns, cache_key, val, size_bytes, expires_at)
+                    self._metrics["l2_hits"] += 1
+                    self._ns_metrics[ns]["l2_hits"] += 1
+                    return val
             except Exception as exc:
                 logger.debug("Cache get error for (%s, %s): %s", ns, cache_key, exc)
                 self._metrics["misses"] += 1
                 self._ns_metrics[ns]["misses"] += 1
                 return default
-            finally:
-                conn.close()
 
     def set(
         self,
@@ -269,7 +312,7 @@ class CacheService:
         scrub: bool = True,
     ) -> None:
         """Persist a value into both L1 and L2 cache."""
-        return self.set_and_return(namespace, cache_key, value, ttl_seconds=ttl_seconds, meta=meta, scrub=scrub)
+        self.set_and_return(namespace, cache_key, value, ttl_seconds=ttl_seconds, meta=meta, scrub=scrub)
 
     def set_and_return(
         self,
@@ -287,16 +330,14 @@ class CacheService:
         blob, value_type, size_bytes = _serialize_value(value, scrub=scrub)
         sha = hashlib.sha256(blob).hexdigest()
         meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
-
         safe_l1_val = _deserialize_value(blob, value_type) if scrub and value_type == "json" else value
 
         with self._lock:
-            self._l1_put(ns, cache_key, safe_l1_val, size_bytes, expires_at)
+            self._metrics["evictions"] += self._l1.put(ns, cache_key, safe_l1_val, size_bytes, expires_at)
             self._metrics["sets"] += 1
             self._ns_metrics[ns]["sets"] += 1
 
-            conn = self._connect()
-            try:
+            with self._l2.transaction() as conn:
                 conn.execute(
                     """
                     INSERT INTO cache_entries (
@@ -315,106 +356,54 @@ class CacheService:
                     """,
                     (ns, cache_key, blob, value_type, sha, size_bytes, now, expires_at, now, meta_json),
                 )
-                conn.commit()
-                self._enforce_l2_budget_locked(conn)
-            finally:
-                conn.close()
+                self._metrics["evictions"] += self._l2.enforce_budget(conn, self._l1)
         return safe_l1_val
-
-    def _enforce_l2_budget_locked(self, conn: sqlite3.Connection) -> int:
-        row = conn.execute("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM cache_entries;").fetchone()
-        total = int(row["total"]) if row else 0
-        if total <= self.l2_max_bytes:
-            return 0
-
-        target = int(self.l2_max_bytes * 0.85)
-        evicted = 0
-        rows = conn.execute(
-            "SELECT namespace, cache_key, size_bytes FROM cache_entries ORDER BY last_accessed_at ASC;"
-        ).fetchall()
-        to_delete: list[tuple[str, str]] = []
-        for r in rows:
-            if total <= target:
-                break
-            to_delete.append((str(r["namespace"]), str(r["cache_key"])))
-            total -= int(r["size_bytes"])
-            evicted += 1
-        if to_delete:
-            conn.executemany("DELETE FROM cache_entries WHERE namespace = ? AND cache_key = ?;", to_delete)
-            conn.commit()
-            for ns_k in to_delete:
-                popped = self._l1.pop(ns_k, None)
-                if popped is not None:
-                    self._l1_bytes = max(0, self._l1_bytes - popped[1])
-            self._metrics["evictions"] += evicted
-        return evicted
 
     def delete(self, namespace: CacheNamespace | str, cache_key: str) -> bool:
         ns = self._ns_str(namespace)
         with self._lock:
-            popped = self._l1.pop((ns, cache_key), None)
-            if popped is not None:
-                self._l1_bytes = max(0, self._l1_bytes - popped[1])
-            conn = self._connect()
-            try:
+            self._l1.pop((ns, cache_key))
+            with self._l2.transaction() as conn:
                 cur = conn.execute(
                     "DELETE FROM cache_entries WHERE namespace = ? AND cache_key = ?;",
                     (ns, cache_key),
                 )
-                conn.commit()
                 if cur.rowcount > 0:
                     self._metrics["invalidations"] += 1
                     self._ns_metrics[ns]["invalidations"] += 1
                     return True
                 return False
-            finally:
-                conn.close()
 
     def clear_namespace(self, namespace: Optional[CacheNamespace | str] = None) -> int:
         """Clear a single namespace or the entire cache."""
         with self._lock:
-            conn = self._connect()
-            try:
+            with self._l2.transaction() as conn:
                 if namespace is None:
                     cur = conn.execute("DELETE FROM cache_entries;")
-                    conn.commit()
                     self._l1.clear()
-                    self._l1_bytes = 0
                     self._metrics["invalidations"] += cur.rowcount
                     return int(cur.rowcount)
 
                 ns = self._ns_str(namespace)
                 cur = conn.execute("DELETE FROM cache_entries WHERE namespace = ?;", (ns,))
-                conn.commit()
-                for k in [key for key in self._l1 if key[0] == ns]:
-                    _, sz, _ = self._l1.pop(k)
-                    self._l1_bytes = max(0, self._l1_bytes - sz)
+                self._l1.drop_namespace(ns)
                 self._metrics["invalidations"] += cur.rowcount
                 self._ns_metrics[ns]["invalidations"] += cur.rowcount
                 return int(cur.rowcount)
-            finally:
-                conn.close()
 
     def prune_expired(self) -> tuple[int, int]:
         """Remove expired entries and enforce L2 storage budget."""
         now = time.time()
         with self._lock:
-            expired_keys = [k for k, (_, _, exp) in self._l1.items() if exp is not None and exp <= now]
-            for k in expired_keys:
-                _, sz, _ = self._l1.pop(k)
-                self._l1_bytes = max(0, self._l1_bytes - sz)
-
-            conn = self._connect()
-            try:
+            self._l1.drop_expired(now)
+            with self._l2.transaction() as conn:
                 cur = conn.execute(
                     "DELETE FROM cache_entries WHERE expires_at IS NOT NULL AND expires_at <= ?;",
                     (now,),
                 )
-                conn.commit()
-                evicted = self._enforce_l2_budget_locked(conn)
+                evicted = self._l2.enforce_budget(conn, self._l1)
+                self._metrics["evictions"] += evicted
                 return int(cur.rowcount), evicted
-            finally:
-                conn.close()
 
     def get_or_compute(
         self,
@@ -432,26 +421,6 @@ class CacheService:
             return cached, True
         value = compute_fn()
         stored = self.set_and_return(namespace, cache_key, value, ttl_seconds=ttl_seconds, meta=meta, scrub=scrub)
-        return stored, False
-
-    async def aget_or_compute(
-        self,
-        namespace: CacheNamespace | str,
-        cache_key: str,
-        compute_fn: Callable[[], Awaitable[Any] | Any],
-        ttl_seconds: Optional[float] = None,
-        meta: Optional[dict[str, Any]] = None,
-        scrub: bool = True,
-    ) -> tuple[Any, bool]:
-        """Async variant returning `(value, cache_hit)`."""
-        sentinel = object()
-        cached = self.get(namespace, cache_key, default=sentinel)
-        if cached is not sentinel:
-            return cached, True
-        result = compute_fn()
-        if asyncio.iscoroutine(result) or hasattr(result, "__await__"):
-            result = await result
-        stored = self.set_and_return(namespace, cache_key, result, ttl_seconds=ttl_seconds, meta=meta, scrub=scrub)
         return stored, False
 
     def get_file_cached(
@@ -480,41 +449,33 @@ class CacheService:
     def get_stats(self) -> CacheStatsResponse:
         """Return detailed L1/L2 hit, miss, and storage statistics."""
         with self._lock:
-            conn = self._connect()
-            try:
+            with self._l2.connect() as conn:
                 agg = conn.execute(
                     "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total FROM cache_entries;"
                 ).fetchone()
                 l2_entries = int(agg["cnt"]) if agg else 0
                 l2_bytes = int(agg["total"]) if agg else 0
-
                 ns_rows = conn.execute(
                     "SELECT namespace, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total FROM cache_entries GROUP BY namespace;"
                 ).fetchall()
                 l2_by_ns = {str(r["namespace"]): (int(r["cnt"]), int(r["total"])) for r in ns_rows}
-            finally:
-                conn.close()
 
-            l1_counts: dict[str, int] = defaultdict(int)
-            for ns_name, _ in self._l1:
-                l1_counts[ns_name] += 1
-
+            l1_counts = self._l1.counts_by_namespace()
             all_ns = set(l2_by_ns.keys()) | set(self._ns_metrics.keys()) | set(l1_counts.keys())
-            ns_stats: dict[str, CacheNamespaceStats] = {}
-            for ns in sorted(all_ns):
-                cnt, b = l2_by_ns.get(ns, (0, 0))
-                m = self._ns_metrics.get(ns, {})
-                ns_stats[ns] = CacheNamespaceStats(
+            ns_stats = {
+                ns: CacheNamespaceStats(
                     namespace=ns,
-                    entries=cnt,
-                    total_bytes=b,
+                    entries=l2_by_ns.get(ns, (0, 0))[0],
+                    total_bytes=l2_by_ns.get(ns, (0, 0))[1],
                     l1_entries=l1_counts.get(ns, 0),
-                    l1_hits=m.get("l1_hits", 0),
-                    l2_hits=m.get("l2_hits", 0),
-                    misses=m.get("misses", 0),
-                    sets=m.get("sets", 0),
-                    invalidations=m.get("invalidations", 0),
+                    l1_hits=self._ns_metrics.get(ns, {}).get("l1_hits", 0),
+                    l2_hits=self._ns_metrics.get(ns, {}).get("l2_hits", 0),
+                    misses=self._ns_metrics.get(ns, {}).get("misses", 0),
+                    sets=self._ns_metrics.get(ns, {}).get("sets", 0),
+                    invalidations=self._ns_metrics.get(ns, {}).get("invalidations", 0),
                 )
+                for ns in sorted(all_ns)
+            }
 
             total_hits = self._metrics["l1_hits"] + self._metrics["l2_hits"]
             total_reqs = total_hits + self._metrics["misses"]
@@ -523,7 +484,7 @@ class CacheService:
             return CacheStatsResponse(
                 db_path=str(self.db_path),
                 l1_entries=len(self._l1),
-                l1_bytes=self._l1_bytes,
+                l1_bytes=self._l1.total_bytes,
                 l1_max_entries=self.l1_max_entries,
                 l1_max_bytes=self.l1_max_bytes,
                 l2_entries=l2_entries,

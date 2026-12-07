@@ -1,10 +1,10 @@
 """Dynamic MCP Capability Bridge Mapping Advertised Tools into NEXORA BaseTool Instances."""
 
 import logging
-import re
 from typing import Any, Optional, Type
 from pydantic import BaseModel, ConfigDict, create_model
 
+from backend.app.core.security_scrubber import scrub_secrets
 from backend.app.mcp.models import McpToolDefinition
 from backend.app.mcp.session import McpClientSession
 from backend.app.models.agent import RiskLevel
@@ -13,28 +13,19 @@ from backend.app.tools.registry import ToolRegistry
 
 logger = logging.getLogger("nexora.mcp.bridge")
 
-# Redaction pattern for common secret tokens
-SECRET_REDACTION_REGEX = re.compile(
-    r"(ghp_[a-zA-Z0-9]{30,}|Bearer\s+[a-zA-Z0-9_\-\.]{20,}|(?:password|token|secret)\s*[:=]\s*['\"]?[^\s'\",]+)",
-    re.IGNORECASE,
-)
+_SCHEMA_TYPE_MAP: dict[str, Type[Any]] = {
+    "string": str,
+    "integer": int,
+    "number": float,
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+}
 
 
 def _schema_type_to_python_type(type_name: Optional[str]) -> Type:
     """Map JSON Schema primitive type strings to Python types."""
-    if type_name == "string":
-        return str
-    elif type_name == "integer":
-        return int
-    elif type_name == "number":
-        return float
-    elif type_name == "boolean":
-        return bool
-    elif type_name == "array":
-        return list
-    elif type_name == "object":
-        return dict
-    return Any
+    return _SCHEMA_TYPE_MAP.get(type_name or "", Any)
 
 
 def create_dynamic_args_model(tool_name: str, input_schema: dict[str, Any]) -> Type[BaseModel]:
@@ -84,10 +75,10 @@ class McpToolWrapper(BaseTool):
     def _sanitize_output(output: Any) -> Any:
         """Scan and redact any accidental secret exposure from untrusted tool output."""
         if isinstance(output, str):
-            return SECRET_REDACTION_REGEX.sub("[REDACTED_SECRET]", output)
-        elif isinstance(output, dict):
+            return scrub_secrets(output, include_kv=True)
+        if isinstance(output, dict):
             return {k: McpToolWrapper._sanitize_output(v) for k, v in output.items()}
-        elif isinstance(output, list):
+        if isinstance(output, list):
             return [McpToolWrapper._sanitize_output(item) for item in output]
         return output
 
