@@ -77,7 +77,7 @@ call :find_python
 if not defined PYTHON_EXE goto :prompt_install_python
 
 for /f "tokens=2 delims= " %%V in ('""!PYTHON_EXE!" --version 2^>^&1"') do set "PY_VER=%%V"
-"!PYTHON_EXE%" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+"!PYTHON_EXE!" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
 if %ERRORLEVEL% neq 0 (
     echo [WARN] Python !PY_VER! found at "!PYTHON_EXE!", but Python 3.11+ is required.
     goto :prompt_install_python
@@ -104,7 +104,7 @@ if not defined PYTHON_EXE (
     goto :after_python_check
 )
 for /f "tokens=2 delims= " %%V in ('""!PYTHON_EXE!" --version 2^>^&1"') do set "PY_VER=%%V"
-"!PYTHON_EXE%" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+"!PYTHON_EXE!" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
 if %ERRORLEVEL% neq 0 (
     echo [FAIL] Python !PY_VER! at "!PYTHON_EXE!" is still below 3.11.
     set "DEP_FAILED=1"
