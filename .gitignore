@@ -1,3 +1,28 @@
+# Rust / Cargo
+target/
+**/*.rs.bk
+*.pdb
+
+# Tauri / Node / Vite
+node_modules/
+ui/node_modules/
+ui/dist/
+ui/.vite/
+src-tauri/gen/
+src-tauri/binaries/
+*.local
+npm-debug.log*
+
+# Cross-Platform OS & Sidecar Binaries
+.DS_Store
+Thumbs.db
+*.AppImage
+*.deb
+*.dmg
+
+# Legacy Backup
+backup/
+
 # Python
 __pycache__/
 *.py[cod]
