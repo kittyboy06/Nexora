@@ -141,11 +141,23 @@ echo [INFO] Installing Python dependencies...
 if %ERRORLEVEL% neq 0 (
     "!PYTHON_EXE!" -m ensurepip --upgrade
 )
-"!PYTHON_EXE!" -m pip install -r "%ROOT_DIR%\backend\requirements.txt"
+"!PYTHON_EXE!" -m pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r "%ROOT_DIR%\backend\requirements.txt"
 if %ERRORLEVEL% neq 0 (
-    echo [FAIL] pip install failed.
-    set "DEP_FAILED=1"
-    goto :after_python_check
+    echo [WARN] Full requirements install failed ^(often due to llama-cpp-python needing C++ Build Tools^).
+    echo [INFO] Installing core Python dependencies without llama-cpp-python...
+    set "TMP_REQ=%TEMP%\nexora_req_nolcpp.txt"
+    findstr /v /i "llama-cpp-python" "%ROOT_DIR%\backend\requirements.txt" > "!TMP_REQ!"
+    "!PYTHON_EXE!" -m pip install --prefer-binary -r "!TMP_REQ!"
+    set "CORE_PIP_ERR=!ERRORLEVEL!"
+    if exist "!TMP_REQ!" del /q "!TMP_REQ!" >nul 2>&1
+    if !CORE_PIP_ERR! neq 0 (
+        echo [FAIL] pip install failed.
+        set "DEP_FAILED=1"
+        goto :after_python_check
+    )
+    echo [WARN] Core dependencies installed. Local GGUF inference ^(llama-cpp-python^) was skipped.
+    echo        To enable local GGUF models later, install VS Build Tools ^(C++^) or run:
+    echo        "!PYTHON_EXE!" -m pip install llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 )
 
 "!PYTHON_EXE!" -c "import importlib.util, sys; pkgs=[p.strip() for p in '!CHECK_PKGS!'.split(',')]; missing=[p for p in pkgs if importlib.util.find_spec(p) is None]; print('[FAIL] Still missing Python packages: ' + ', '.join(missing)) if missing else print('[OK]   Python core packages installed and verified.'); sys.exit(1 if missing else 0)"
