@@ -335,8 +335,23 @@ class LocalModelService:
         return resolved.name, inst, lock
 
     @staticmethod
-    def _run_chat_sync(llama_instance: Any, request: ChatRequest) -> dict[str, Any]:
-        messages = [{"role": m.role, "content": m.content} for m in request.messages]
+    def _normalize_messages(messages: list[ChatMessage]) -> list[dict[str, str]]:
+        """Merge all system messages into index 0 so strict Jinja templates (e.g. Qwen3.5) never reject mid-list system messages."""
+        system_parts: list[str] = []
+        other_messages: list[dict[str, str]] = []
+        for m in messages:
+            if m.role == "system":
+                if m.content.strip():
+                    system_parts.append(m.content.strip())
+            else:
+                other_messages.append({"role": m.role, "content": m.content})
+        if system_parts:
+            return [{"role": "system", "content": "\n\n".join(system_parts)}, *other_messages]
+        return other_messages
+
+    @classmethod
+    def _run_chat_sync(cls, llama_instance: Any, request: ChatRequest) -> dict[str, Any]:
+        messages = cls._normalize_messages(request.messages)
         kwargs: dict[str, Any] = {"messages": messages}
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
@@ -392,7 +407,7 @@ class LocalModelService:
 
         def _worker(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue[tuple[str, Any]]) -> None:
             try:
-                messages = [{"role": m.role, "content": m.content} for m in request.messages]
+                messages = self._normalize_messages(request.messages)
                 kwargs: dict[str, Any] = {"messages": messages, "stream": True}
                 if request.temperature is not None:
                     kwargs["temperature"] = request.temperature

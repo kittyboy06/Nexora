@@ -238,3 +238,18 @@ def test_full_gpu_offload_and_auto_context_scaling(tmp_path: Path):
         assert captured[0]["n_batch"] == 2048
         assert captured[0]["offload_kqv"] is True
         assert captured[0]["op_offload"] is True
+
+
+def test_normalize_messages_moves_and_merges_system_messages_to_start():
+    msgs = [
+        ChatMessage(role="system", content="First system"),
+        ChatMessage(role="user", content="Hello"),
+        ChatMessage(role="system", content="Second system"),
+        ChatMessage(role="assistant", content="Hi"),
+    ]
+    normalized = LocalModelService._normalize_messages(msgs)
+    assert normalized == [
+        {"role": "system", "content": "First system\n\nSecond system"},
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hi"},
+    ]
