@@ -1,0 +1,15 @@
+{
+  "id": "shadcn-ui",
+  "name": "shadcn-ui",
+  "version": "1.0.0",
+  "description": "Expert guidance for integrating and building applications with shadcn/ui components, including component discovery, installation, customization, and best practices.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

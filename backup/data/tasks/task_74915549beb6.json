@@ -1,0 +1,52 @@
+{
+  "task_id": "task_74915549beb6",
+  "prompt": "Delete another file",
+  "model_profile_id": null,
+  "status": "CANCELLED",
+  "routing": {
+    "profile_id": "general-planner",
+    "model": "qwen3.5:9b",
+    "task_kind": "general",
+    "reason": "capability fallback after uncertain classification",
+    "escalated": false
+  },
+  "plan": {
+    "plan_id": "plan_test_api",
+    "goal": "Delete temporary test file",
+    "steps": [
+      {
+        "step_id": 1,
+        "description": "Delete temporary file",
+        "tool_call": {
+          "tool_name": "file_delete",
+          "arguments": {
+            "path": "test_delete.txt",
+            "recursive": false
+          }
+        },
+        "dependencies": [],
+        "risk_level": "SENSITIVE",
+        "status": "PENDING",
+        "retries_attempted": 0
+      }
+    ],
+    "created_at": "2026-11-07T15:04:59.986572Z"
+  },
+  "fleet_plan": null,
+  "artifacts": [],
+  "execution_trace": [],
+  "pending_approval": {
+    "approval_id": "appr_92c8d003",
+    "task_id": "task_74915549beb6",
+    "step_id": 1,
+    "tool_name": "file_delete",
+    "argument_hash": "93aab50754828f78f9ca632469ae59a4dc3acd0f343c9f3919d5be9fb58afbcb",
+    "expires_at": "2026-11-07T15:14:59.988449Z",
+    "created_at": "2026-11-07T15:04:59.988449Z"
+  },
+  "iterations_used": 0,
+  "created_at": "2026-11-07T15:04:59.948757Z",
+  "updated_at": "2026-11-07T15:05:00.060896Z",
+  "completed_at": "2026-11-07T15:05:00.060896Z",
+  "error_message": "Cancelled by user."
+}

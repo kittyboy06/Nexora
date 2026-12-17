@@ -1,0 +1,15 @@
+{
+  "id": "javascript-typescript-typescript-scaffold",
+  "name": "javascript-typescript-typescript-scaffold",
+  "version": "1.0.0",
+  "description": "You are a TypeScript project architecture expert specializing in scaffolding production-ready Node.js and frontend applications. Generate complete project structures with modern tooling (pnpm, Vite, N",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

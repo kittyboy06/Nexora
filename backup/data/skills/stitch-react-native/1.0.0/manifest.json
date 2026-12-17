@@ -1,0 +1,15 @@
+{
+  "id": "stitch-react-native",
+  "name": "stitch::react-native",
+  "version": "1.0.0",
+  "description": "Convert Stitch HTML designs to React Native components with StyleSheet",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

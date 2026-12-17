@@ -1,0 +1,15 @@
+{
+  "id": "skill-developer",
+  "name": "skill-developer",
+  "version": "1.0.0",
+  "description": "Create and manage Claude Code skills following Anthropic best practices. Use when creating new skills, modifying skill-rules.json, understanding trigger patterns, working with hooks, debugging skil...",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

@@ -1,0 +1,14 @@
+{
+  "id": "skill-creator",
+  "name": "skill-creator",
+  "version": "1.0.0",
+  "description": "This skill should be used when the user asks to create a new skill, build a skill, make a custom skill, develop a CLI skill, or wants to extend the CLI with new capabilities. Automates the entire s...",
+  "tags": [
+    "[automation, scaffolding, skill-creation, meta-skill]"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "meta"
+}

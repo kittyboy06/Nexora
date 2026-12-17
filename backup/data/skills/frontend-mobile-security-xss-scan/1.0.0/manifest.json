@@ -1,0 +1,15 @@
+{
+  "id": "frontend-mobile-security-xss-scan",
+  "name": "frontend-mobile-security-xss-scan",
+  "version": "1.0.0",
+  "description": "You are a frontend security specialist focusing on Cross-Site Scripting (XSS) vulnerability detection and prevention. Analyze React, Vue, Angular, and vanilla JavaScript code to identify injection poi",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

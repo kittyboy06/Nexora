@@ -1,0 +1,15 @@
+{
+  "id": "gemini-api-dev",
+  "name": "gemini-api-dev",
+  "version": "1.0.0",
+  "description": "Use this skill when building applications with Gemini models, Gemini API, working with multimodal content (text, images, audio, video), implementing function calling, using structured outputs, or n...",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

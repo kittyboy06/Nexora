@@ -1,0 +1,15 @@
+{
+  "id": "speckit-checklist",
+  "name": "speckit-checklist",
+  "version": "1.0.0",
+  "description": "Generate a custom checklist for the current feature based on user requirements.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

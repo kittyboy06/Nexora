@@ -1,0 +1,15 @@
+{
+  "id": "nextjs-supabase-auth",
+  "name": "nextjs-supabase-auth",
+  "version": "1.0.0",
+  "description": "Expert integration of Supabase Auth with Next.js App Router Use when: supabase auth next, authentication next.js, login supabase, auth middleware, protected route.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

@@ -1,0 +1,15 @@
+{
+  "id": "subagent-driven-development",
+  "name": "subagent-driven-development",
+  "version": "1.0.0",
+  "description": "Use when executing implementation plans with independent tasks in the current session",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

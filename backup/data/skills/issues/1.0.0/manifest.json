@@ -1,0 +1,15 @@
+{
+  "id": "issues",
+  "name": "issues",
+  "version": "1.0.0",
+  "description": "Interact with GitHub issues - create, list, and view issues.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

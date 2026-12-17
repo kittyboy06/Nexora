@@ -1,0 +1,17 @@
+{
+  "id": "task-intelligence",
+  "name": "task-intelligence",
+  "version": "1.0.0",
+  "description": "Protocolo de Inteligência Pré-Tarefa — ativa TODOS os agentes relevantes do ecossistema ANTES de executar qualquer tarefa solicitada pelo usuário. Enriquece o contexto com análise paralela...",
+  "tags": [
+    "planning",
+    "pre-task",
+    "risk-analysis",
+    "orchestration"
+  ],
+  "author": "renat",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

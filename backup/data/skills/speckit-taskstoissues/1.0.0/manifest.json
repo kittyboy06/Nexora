@@ -1,0 +1,15 @@
+{
+  "id": "speckit-taskstoissues",
+  "name": "speckit-taskstoissues",
+  "version": "1.0.0",
+  "description": "Convert existing tasks into actionable, dependency-ordered GitHub issues for the feature based on available design artifacts.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

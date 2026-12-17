@@ -1,0 +1,32 @@
+{
+  "conversation_id": "conv_372b183190ac",
+  "title": "New Conversation",
+  "created_at": "2026-12-09T05:56:18.608641Z",
+  "updated_at": "2026-12-09T05:57:18.353147Z",
+  "archived": false,
+  "messages": [
+    {
+      "message_id": "msg_dee7ad93af52",
+      "conversation_id": "conv_372b183190ac",
+      "role": "user",
+      "content": "Hiii",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-09T05:56:27.491004Z"
+    },
+    {
+      "message_id": "msg_557a7286aab4",
+      "conversation_id": "conv_372b183190ac",
+      "role": "assistant",
+      "content": "Hello! How can I assist you today? If you want to execute any tasks or have any questions, feel free to let me know.",
+      "mode": "auto",
+      "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-09T05:57:18.353147Z"
+    }
+  ],
+  "work_items": []
+}

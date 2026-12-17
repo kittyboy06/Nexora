@@ -1,0 +1,15 @@
+{
+  "id": "react-ui-patterns",
+  "name": "react-ui-patterns",
+  "version": "1.0.0",
+  "description": "Modern React UI patterns for loading states, error handling, and data fetching. Use when building UI components, handling async data, or managing UI states.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

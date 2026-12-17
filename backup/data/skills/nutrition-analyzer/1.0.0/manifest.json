@@ -1,0 +1,15 @@
+{
+  "id": "nutrition-analyzer",
+  "name": "nutrition-analyzer",
+  "version": "1.0.0",
+  "description": "分析营养数据、识别营养模式、评估营养状况，并提供个性化营养建议。支持与运动、睡眠、慢性病数据的关联分析。",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

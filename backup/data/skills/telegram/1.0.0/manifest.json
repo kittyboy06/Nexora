@@ -1,0 +1,17 @@
+{
+  "id": "telegram",
+  "name": "telegram",
+  "version": "1.0.0",
+  "description": "Integracao completa com Telegram Bot API. Setup com BotFather, mensagens, webhooks, inline keyboards, grupos, canais. Boilerplates Node.js e Python.",
+  "tags": [
+    "messaging",
+    "telegram",
+    "bots",
+    "webhooks"
+  ],
+  "author": "renat",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

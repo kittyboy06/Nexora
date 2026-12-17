@@ -1,0 +1,15 @@
+{
+  "id": "tavily-web",
+  "name": "tavily-web",
+  "version": "1.0.0",
+  "description": "Web search, content extraction, crawling, and research capabilities using Tavily API",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

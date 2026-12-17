@@ -1,0 +1,15 @@
+{
+  "id": "full-stack-orchestration-full-stack-feature",
+  "name": "full-stack-orchestration-full-stack-feature",
+  "version": "1.0.0",
+  "description": "Use when working with full stack orchestration full stack feature",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

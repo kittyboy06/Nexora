@@ -1,0 +1,117 @@
+{
+  "conversation_id": "conv_833adff6494f",
+  "title": "MCP server setup",
+  "created_at": "2026-11-30T09:06:39.101133Z",
+  "updated_at": "2026-11-30T09:40:36.386497Z",
+  "archived": false,
+  "messages": [
+    {
+      "message_id": "msg_270ba4ef5301",
+      "conversation_id": "conv_833adff6494f",
+      "role": "user",
+      "content": "https://stitch.google.com/docs/mcp/setup\r\rSetup this mcp",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-11-30T09:06:44.581642Z"
+    },
+    {
+      "message_id": "msg_335786775c0c",
+      "conversation_id": "conv_833adff6494f",
+      "role": "user",
+      "content": "https://stitch.google.com/docs/mcp/setup\r\rSetup this mcp",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-11-30T09:10:21.256232Z"
+    },
+    {
+      "message_id": "msg_28061c87b649",
+      "conversation_id": "conv_833adff6494f",
+      "role": "user",
+      "content": "https://stitch.google.com/docs/mcp/setup\r\rSetup this mcp",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-11-30T09:37:39.106536Z"
+    },
+    {
+      "message_id": "msg_303dc69d890d",
+      "conversation_id": "conv_833adff6494f",
+      "role": "assistant",
+      "content": "Prepared **MCP server setup**.\n\nReview and confirm below to proceed.",
+      "mode": "auto",
+      "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "routing": null,
+      "work_item_ids": [
+        "work_e81c1249c12a"
+      ],
+      "created_at": "2026-11-30T09:38:38.955579Z"
+    },
+    {
+      "message_id": "msg_e29641f766c1",
+      "conversation_id": "conv_833adff6494f",
+      "role": "user",
+      "content": "Proceed",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-11-30T09:38:50.057930Z"
+    },
+    {
+      "message_id": "msg_73f09a2ee01a",
+      "conversation_id": "conv_833adff6494f",
+      "role": "assistant",
+      "content": "Sure, let's proceed. Here are the directories we have:\n\n- **Current Working Directory**: `D:\\\\Projects\\\\Works\\\\Nexora`\n- **Workspace Directory**: `D:\\\\Projects\\\\Works\\\\Nexora\\\\data\\\\workspace`\n\nFeel free to let me know what you'd like to do next!",
+      "mode": "auto",
+      "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+      "routing": null,
+      "work_item_ids": [
+        "work_e2f43524a770"
+      ],
+      "created_at": "2026-11-30T09:39:00.051529Z"
+    }
+  ],
+  "work_items": [
+    {
+      "work_item_id": "work_e81c1249c12a",
+      "conversation_id": "conv_833adff6494f",
+      "source_message_id": "msg_28061c87b649",
+      "intent": "mcp_onboard",
+      "target_module": "mcp",
+      "target_id": null,
+      "status": "draft",
+      "summary": "MCP server setup",
+      "routing": null,
+      "authorization_state": "confirmation_needed",
+      "progress_percent": 0,
+      "progress_label": null,
+      "result_summary": null,
+      "evidence_refs": [],
+      "created_at": "2026-11-30T09:38:38.954485Z",
+      "updated_at": "2026-11-30T09:38:38.954491Z"
+    },
+    {
+      "work_item_id": "work_e2f43524a770",
+      "conversation_id": "conv_833adff6494f",
+      "source_message_id": "msg_e29641f766c1",
+      "intent": "task",
+      "target_module": "tasks",
+      "target_id": "task_507f5d43b983",
+      "status": "completed",
+      "summary": "proceed with a task",
+      "routing": null,
+      "authorization_state": "none",
+      "progress_percent": 100,
+      "progress_label": "Completed",
+      "result_summary": "Sure, let's proceed. Here are the directories we have:\n\n- **Current Working Directory**: `D:\\\\Projects\\\\Works\\\\Nexora`\n- **Workspace Directory**: `D:\\\\Projects\\\\Works\\\\Nexora\\\\data\\\\workspace`\n\nFeel free to let me know what you'd like to do next!",
+      "evidence_refs": [],
+      "created_at": "2026-11-30T09:39:00.043425Z",
+      "updated_at": "2026-11-30T09:40:36.386458Z"
+    }
+  ]
+}

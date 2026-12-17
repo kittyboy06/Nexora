@@ -1,0 +1,15 @@
+{
+  "id": "speckit-implement",
+  "name": "speckit-implement",
+  "version": "1.0.0",
+  "description": "Execute the implementation plan by processing and executing all tasks defined in tasks.md",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

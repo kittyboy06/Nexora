@@ -1,0 +1,15 @@
+{
+  "id": "design-md",
+  "name": "design-md",
+  "version": "1.0.0",
+  "description": "Analyze Stitch projects and synthesize a semantic design system into DESIGN.md files",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

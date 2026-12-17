@@ -1,0 +1,54 @@
+{
+  "conversation_id": "conv_631d3428389c",
+  "title": "New Conversation",
+  "created_at": "2026-12-05T16:12:23.969107Z",
+  "updated_at": "2026-12-05T16:12:24.147851Z",
+  "archived": false,
+  "messages": [
+    {
+      "message_id": "msg_75ab5177b735",
+      "conversation_id": "conv_631d3428389c",
+      "role": "user",
+      "content": "hi!",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-05T16:12:23.982637Z"
+    },
+    {
+      "message_id": "msg_3836b4afdfeb",
+      "conversation_id": "conv_631d3428389c",
+      "role": "assistant",
+      "content": "Hello! I am NEXORA, your local autonomous assistant.",
+      "mode": "auto",
+      "model": "mock-model.gguf",
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-05T16:12:24.059161Z"
+    },
+    {
+      "message_id": "msg_4e99073e94aa",
+      "conversation_id": "conv_631d3428389c",
+      "role": "user",
+      "content": "Can you explain how SQLite WAL checkpointing works?",
+      "mode": "auto",
+      "model": null,
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-05T16:12:24.072490Z"
+    },
+    {
+      "message_id": "msg_22e422d39164",
+      "conversation_id": "conv_631d3428389c",
+      "role": "assistant",
+      "content": "Hello! I am NEXORA, your local autonomous assistant.",
+      "mode": "auto",
+      "model": "mock-model.gguf",
+      "routing": null,
+      "work_item_ids": [],
+      "created_at": "2026-12-05T16:12:24.147851Z"
+    }
+  ],
+  "work_items": []
+}

@@ -1,0 +1,15 @@
+{
+  "id": "obsidian-knowledge-base",
+  "name": "obsidian-knowledge-base",
+  "version": "1.0.0",
+  "description": "Manages the project's local Obsidian knowledge base vault under `.notes/`.\nProvides structured rules, guidelines, and templates for creating, editing,\nand inter-linking Architecture Decision Records (ADRs), bug logs, design patterns,\nand the project overview.\n",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

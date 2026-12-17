@@ -1,0 +1,15 @@
+{
+  "id": "notion-template-business",
+  "name": "notion-template-business",
+  "version": "1.0.0",
+  "description": "Expert in building and selling Notion templates as a business - not just making templates, but building a sustainable digital product business. Covers template design, pricing, marketplaces, market...",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

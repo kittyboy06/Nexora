@@ -1,0 +1,15 @@
+{
+  "id": "speckit-constitution",
+  "name": "speckit-constitution",
+  "version": "1.0.0",
+  "description": "Create or update the project constitution from interactive or provided principle inputs, ensuring all dependent templates stay in sync.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

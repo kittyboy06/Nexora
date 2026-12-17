@@ -1,0 +1,15 @@
+{
+  "id": "react-components",
+  "name": "react:components",
+  "version": "1.0.0",
+  "description": "Converts Stitch designs into modular Vite and React components using system-level networking and AST-based validation.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

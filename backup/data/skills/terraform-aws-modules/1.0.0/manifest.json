@@ -1,0 +1,15 @@
+{
+  "id": "terraform-aws-modules",
+  "name": "terraform-aws-modules",
+  "version": "1.0.0",
+  "description": "Terraform module creation for AWS — reusable modules, state management, and HCL best practices. Use when building or reviewing Terraform AWS infrastructure.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

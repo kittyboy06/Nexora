@@ -1,0 +1,15 @@
+{
+  "id": "red-team-tactics",
+  "name": "red-team-tactics",
+  "version": "1.0.0",
+  "description": "Red team tactics principles based on MITRE ATT&CK. Attack phases, detection evasion, reporting.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

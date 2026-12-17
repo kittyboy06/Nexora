@@ -1,0 +1,15 @@
+{
+  "id": "superpowers-lab",
+  "name": "superpowers-lab",
+  "version": "1.0.0",
+  "description": "Lab environment for Claude superpowers",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

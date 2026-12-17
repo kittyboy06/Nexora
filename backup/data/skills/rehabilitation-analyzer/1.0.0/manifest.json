@@ -1,0 +1,15 @@
+{
+  "id": "rehabilitation-analyzer",
+  "name": "rehabilitation-analyzer",
+  "version": "1.0.0",
+  "description": "分析康复训练数据、识别康复模式、评估康复进展，并提供个性化康复建议",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

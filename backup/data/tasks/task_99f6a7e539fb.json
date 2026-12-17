@@ -1,0 +1,19 @@
+{
+  "task_id": "task_99f6a7e539fb",
+  "prompt": "Do work with no local models",
+  "model_profile_id": null,
+  "status": "FAILED",
+  "routing": null,
+  "plan": null,
+  "fleet_plan": null,
+  "artifacts": [],
+  "execution_trace": [],
+  "pending_approval": null,
+  "result_summary": null,
+  "live_thinking": "Analyzing request and selecting specialist model profile...",
+  "iterations_used": 0,
+  "created_at": "2026-12-05T16:48:07.492985Z",
+  "updated_at": "2026-12-05T16:48:07.516202Z",
+  "completed_at": "2026-12-05T16:48:07.516202Z",
+  "error_message": "Model 'auto' was not found in the local models directory."
+}

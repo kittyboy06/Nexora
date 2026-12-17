@@ -1,0 +1,15 @@
+{
+  "id": "game-development",
+  "name": "game-development",
+  "version": "1.0.0",
+  "description": "Game development orchestrator. Routes to platform-specific skills based on project needs.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

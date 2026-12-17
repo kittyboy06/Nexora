@@ -1,0 +1,60 @@
+{
+  "task_id": "task_fbf7abbcbe3d",
+  "prompt": "Delete the test file",
+  "model_profile_id": null,
+  "status": "COMPLETED",
+  "routing": {
+    "profile_id": "coding-planner",
+    "model": "qwen3.5-9b.gguf",
+    "task_kind": "code",
+    "reason": "capability fallback after uncertain classification",
+    "escalated": false
+  },
+  "plan": {
+    "plan_id": "plan_test_api",
+    "goal": "Delete temporary test file",
+    "steps": [
+      {
+        "step_id": 1,
+        "description": "Delete temporary file",
+        "tool_call": {
+          "tool_name": "file_delete",
+          "arguments": {
+            "path": "test_delete.txt",
+            "recursive": false
+          }
+        },
+        "dependencies": [],
+        "risk_level": "SENSITIVE",
+        "status": "SUCCEEDED",
+        "retries_attempted": 0
+      }
+    ],
+    "created_at": "2026-12-05T16:47:54.719976Z"
+  },
+  "fleet_plan": null,
+  "artifacts": [],
+  "execution_trace": [
+    {
+      "step_id": 1,
+      "tool_name": "file_delete",
+      "status": "SUCCEEDED",
+      "output": {
+        "path": "test_delete.txt",
+        "deleted": true,
+        "recursive": false
+      },
+      "error": null,
+      "duration_ms": 0.94,
+      "retry_classification": null
+    }
+  ],
+  "pending_approval": null,
+  "result_summary": "- **Path:** test_delete.txt\n- **Deleted:** True\n- **Recursive:** False",
+  "live_thinking": "Goal: Delete temporary test file\nDrafting step 1: Delete temporary file",
+  "iterations_used": 1,
+  "created_at": "2026-12-05T16:47:54.539521Z",
+  "updated_at": "2026-12-05T16:47:54.807001Z",
+  "completed_at": "2026-12-05T16:47:54.807001Z",
+  "error_message": null
+}

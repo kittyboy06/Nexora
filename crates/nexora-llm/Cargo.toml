@@ -1,0 +1,13 @@
+[package]
+name = "nexora-llm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-core = { path = "../nexora-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+thiserror.workspace = true

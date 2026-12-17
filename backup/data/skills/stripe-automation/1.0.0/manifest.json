@@ -1,0 +1,15 @@
+{
+  "id": "stripe-automation",
+  "name": "stripe-automation",
+  "version": "1.0.0",
+  "description": "Automate Stripe tasks via Rube MCP (Composio): customers, charges, subscriptions, invoices, products, refunds. Always search tools first for current schemas.",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

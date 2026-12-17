@@ -1,0 +1,15 @@
+{
+  "id": "react-flow-architect",
+  "name": "react-flow-architect",
+  "version": "1.0.0",
+  "description": "Expert ReactFlow architect for building interactive graph applications with hierarchical node-edge systems, performance optimization, and auto-layout integration. Use when Claude needs to create or...",
+  "tags": [
+    "imported",
+    "local"
+  ],
+  "author": "operator",
+  "license": "MIT",
+  "target_roles": [],
+  "required_tools": [],
+  "category": "local"
+}

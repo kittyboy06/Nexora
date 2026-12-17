@@ -1,0 +1,14 @@
+[package]
+name = "nexora-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-core = { path = "../nexora-core" }
+nexora-llm = { path = "../nexora-llm" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
