@@ -1,3 +1,23 @@
+pub mod conversation;
+pub mod mcp;
+pub mod mcp_registry;
+pub mod memory;
+pub mod rag;
+pub mod research;
 pub mod runtime;
+pub mod scheduler;
+pub mod skills;
+pub mod thinking;
+pub mod tools;
 
-pub use runtime::AgentRuntime;
+pub use conversation::{Conversation, ConversationStore, StoredMessage};
+pub use mcp::{McpServerConfig, McpStdioClient, McpToolInfo};
+pub use mcp_registry::McpRegistry;
+pub use memory::{MemoryEntry, MemoryStore, cosine_similarity};
+pub use rag::{RagChunk, RagPipeline};
+pub use research::{ResearchService, fence_untrusted_content};
+pub use runtime::{AgentEvent, AgentRuntime, AgentState};
+pub use scheduler::{ScheduledTask, SchedulerService};
+pub use skills::{SkillManager, SkillMetadata};
+pub use thinking::{ParsedChunk, ThinkingBlockParser};
+pub use tools::{FilesystemTool, TerminalOutput, TerminalTool};

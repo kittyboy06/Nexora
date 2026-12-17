@@ -1,0 +1,85 @@
+name: Release Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies for Tauri
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install UI dependencies
+        run: npm --prefix ui ci
+
+      - name: Download baseline llama-server sidecar
+        shell: bash
+        run: |
+          mkdir -p src-tauri/binaries
+          TAG=$(curl -sSfL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | jq -r '.tag_name')
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            ASSET="llama-${TAG}-bin-win-cpu-x64.zip"
+            curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/${ASSET}" -o llama.zip
+            unzip -q llama.zip -d llama_tmp
+            cp llama_tmp/llama-server.exe "src-tauri/binaries/llama-server-${{ matrix.target }}.exe"
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            ASSET="llama-${TAG}-bin-macos-arm64.tar.gz"
+            curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/${ASSET}" -o llama.tar.gz
+            mkdir -p llama_tmp && tar -xzf llama.tar.gz -C llama_tmp --strip-components=1
+            cp llama_tmp/bin/llama-server "src-tauri/binaries/llama-server-${{ matrix.target }}"
+            chmod +x "src-tauri/binaries/llama-server-${{ matrix.target }}"
+          else
+            ASSET="llama-${TAG}-bin-ubuntu-x64.tar.gz"
+            curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/${ASSET}" -o llama.tar.gz
+            mkdir -p llama_tmp && tar -xzf llama.tar.gz -C llama_tmp --strip-components=1
+            cp llama_tmp/bin/llama-server "src-tauri/binaries/llama-server-${{ matrix.target }}"
+            chmod +x "src-tauri/binaries/llama-server-${{ matrix.target }}"
+          fi
+          rm -rf llama.zip llama.tar.gz llama_tmp
+
+      - name: Build Tauri installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "NEXORA ${{ github.ref_name }}"
+          releaseDraft: true
+          args: --target ${{ matrix.target }}

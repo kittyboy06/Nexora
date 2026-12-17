@@ -7,9 +7,9 @@ edition.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-anyhow.workspace = true
-tracing.workspace = true
 directories.workspace = true
 rusqlite.workspace = true
+ring.workspace = true
+
+[dev-dependencies]
 uuid.workspace = true
-chrono.workspace = true

@@ -1,42 +1,82 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "./api/tauri";
+import type { BackendStatus, NavTab, SystemStatus, ThemeMode } from "./types";
+import { ChatView } from "./views/ChatView";
+import { CompanionView } from "./views/CompanionView";
+import { McpView } from "./views/McpView";
+import { ModelsView } from "./views/ModelsView";
+import { SettingsView } from "./views/SettingsView";
+import { SkillsView } from "./views/SkillsView";
+import { ToolsView } from "./views/ToolsView";
 
-interface SystemStatus {
-  app_name: string;
-  version: string;
-  os: string;
-  arch: string;
-  data_dir: string;
+function formatBackendStatus(status: BackendStatus): string {
+  if (typeof status === "string") return status;
+  if ("Ready" in status) return `Ready :${status.Ready.port}`;
+  return `Degraded`;
 }
 
 export default function App() {
+  const [tab, setTab] = useState<NavTab>("chat");
+  const [theme, setTheme] = useState<ThemeMode>("dark");
   const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [backend, setBackend] = useState<BackendStatus>("Stopped");
 
   useEffect(() => {
-    invoke<SystemStatus>("get_system_status")
-      .then(setStatus)
-      .catch((err) => setError(String(err)));
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    api.getSystemStatus().then(setStatus).catch(() => {});
+    api.getBackendStatus().then(setBackend).catch(() => {});
   }, []);
 
+  const isCompanion = new URLSearchParams(window.location.search).get("window") === "companion";
+  if (isCompanion) {
+    return <CompanionView />;
+  }
+
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: "2rem", color: "#e5e7eb", background: "#111827", minHeight: "100vh" }}>
-      <h1 style={{ margin: 0, fontSize: "1.75rem" }}>NEXORA</h1>
-      <p style={{ color: "#9ca3af" }}>Cross-Platform Rust + Tauri v2 Foundation</p>
+    <div className="app-shell">
+      <nav className="nav-rail">
+        <div className="brand">
+          <span>NEXORA</span>
+          <span className="status-pill">{formatBackendStatus(backend)}</span>
+        </div>
 
-      {error && (
-        <pre style={{ color: "#f87171", background: "#1f2937", padding: "1rem", borderRadius: "8px" }}>
-          {error}
-        </pre>
-      )}
+        <button className={`nav-btn ${tab === "chat" ? "active" : ""}`} onClick={() => setTab("chat")}>
+          Chat
+        </button>
+        <button className={`nav-btn ${tab === "models" ? "active" : ""}`} onClick={() => setTab("models")}>
+          Models
+        </button>
+        <button className={`nav-btn ${tab === "tools" ? "active" : ""}`} onClick={() => setTab("tools")}>
+          Tools & Memory
+        </button>
+        <button className={`nav-btn ${tab === "skills" ? "active" : ""}`} onClick={() => setTab("skills")}>
+          Skills
+        </button>
+        <button className={`nav-btn ${tab === "mcp" ? "active" : ""}`} onClick={() => setTab("mcp")}>
+          MCP & Vault
+        </button>
+        <button className={`nav-btn ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
+          Settings
+        </button>
+        <div style={{ flex: 1 }} />
+        <button className="btn secondary" onClick={() => void api.toggleCompanionWindow()}>
+          Companion
+        </button>
+      </nav>
 
-      {status && (
-        <section style={{ marginTop: "1.5rem", background: "#1f2937", padding: "1.25rem", borderRadius: "8px", maxWidth: "600px" }}>
-          <div><strong>App:</strong> {status.app_name} v{status.version}</div>
-          <div><strong>Platform:</strong> {status.os} ({status.arch})</div>
-          <div><strong>Data Dir:</strong> <code>{status.data_dir}</code></div>
-        </section>
-      )}
-    </main>
+      <main className="main-pane">
+        {tab === "chat" && <ChatView />}
+        {tab === "models" && <ModelsView />}
+        {tab === "tools" && <ToolsView />}
+        {tab === "skills" && <SkillsView />}
+        {tab === "mcp" && <McpView />}
+        {tab === "settings" && (
+          <SettingsView status={status} theme={theme} onThemeChange={setTheme} />
+        )}
+      </main>
+    </div>
   );
 }

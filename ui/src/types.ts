@@ -1,0 +1,132 @@
+export type ThemeMode = "dark" | "light" | "high-contrast";
+export type NavTab = "chat" | "models" | "tools" | "skills" | "mcp" | "settings";
+
+export interface SystemStatus {
+  app_name: string;
+  version: string;
+  os: string;
+  arch: string;
+  data_dir: string;
+  models_dir: string;
+  workspace_dir: string;
+}
+
+export type BackendStatus =
+  | "Stopped"
+  | "Starting"
+  | { Ready: { port: number } }
+  | { Degraded: { reason: string } };
+
+export interface LocalModelInfo {
+  id: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface SidecarInfo {
+  binary_path: string;
+  active_variant: string | null;
+  available_variants: string[];
+  status: BackendStatus;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  model_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+export type RiskTier =
+  | "Tier0ReadOnly"
+  | "Tier1WorkspaceWrite"
+  | "Tier2DestructiveOrExternal";
+
+export type AgentEvent =
+  | { type: "StateChanged"; payload: { state: string } }
+  | { type: "ThinkingDelta"; payload: { text: string } }
+  | { type: "ContentDelta"; payload: { text: string } }
+  | {
+      type: "ToolApprovalRequired";
+      payload: {
+        request_id: string;
+        tool_name: string;
+        tier: RiskTier;
+        reason: string;
+      };
+    }
+  | {
+      type: "ToolResult";
+      payload: { tool_name: string; success: boolean; output: string };
+    }
+  | {
+      type: "Error";
+      payload: { code: string; message: string; recoverable: boolean };
+    }
+  | { type: "Done"; payload: { message_id: string } };
+
+export interface MemoryEntry {
+  id: string;
+  namespace: string;
+  content: string;
+  created_at: string;
+}
+
+export interface RagChunk {
+  id: string;
+  source_path: string;
+  chunk_index: number;
+  content: string;
+}
+
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  path: string;
+  instructions: string;
+}
+
+export interface ScheduledTask {
+  id: string;
+  name: string;
+  interval_secs: number;
+  prompt: string;
+  enabled: boolean;
+  next_run_epoch: number;
+}
+
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string | null;
+  input_schema: unknown;
+}
+
+export interface ScreenFrame {
+  width: number;
+  height: number;
+  png_base64: string;
+}
+
+export interface UiElement {
+  role: string;
+  name: string;
+  bounds: [number, number, number, number] | null;
+  children: UiElement[];
+}

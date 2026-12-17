@@ -1,5 +1,11 @@
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use nexora_core::{NexoraError, OsProcessSandbox, ProcessSandbox, Result, SandboxLimits, SandboxedChild};
 
 /// Configuration for the managed `llama-server` sidecar process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,5 +28,226 @@ impl Default for LlamaSidecarConfig {
             ctx_size: 8192,
             gpu_layers: -1,
         }
+    }
+}
+
+/// Lifecycle state of the managed `llama-server` sidecar.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BackendStatus {
+    Stopped,
+    Starting,
+    Ready { port: u16 },
+    Degraded { reason: String },
+}
+
+/// Single chat message for OpenAI-compatible `/v1/chat/completions`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// Supervises a `llama-server` child process and streams completions over loopback HTTP/SSE.
+pub struct LlamaSidecarSupervisor {
+    config: LlamaSidecarConfig,
+    child: Option<SandboxedChild>,
+    status_tx: watch::Sender<BackendStatus>,
+    client: reqwest::Client,
+}
+
+impl LlamaSidecarSupervisor {
+    pub fn new(config: LlamaSidecarConfig) -> Self {
+        let (status_tx, _) = watch::channel(BackendStatus::Stopped);
+        Self {
+            config,
+            child: None,
+            status_tx,
+            client: reqwest::Client::new(),
+        }
+    }
+
+    /// Subscribe to sidecar lifecycle state changes.
+    pub fn subscribe_status(&self) -> watch::Receiver<BackendStatus> {
+        self.status_tx.subscribe()
+    }
+
+    /// Return the current sidecar status.
+    pub fn status(&self) -> BackendStatus {
+        self.status_tx.borrow().clone()
+    }
+
+    /// Stop any running sidecar and update the binary/model paths before starting.
+    pub fn reconfigure(&mut self, binary_path: PathBuf, model_path: PathBuf) -> Result<()> {
+        self.stop()?;
+        self.config.binary_path = binary_path;
+        self.config.model_path = model_path;
+        Ok(())
+    }
+
+    /// Spawn `llama-server` inside [`OsProcessSandbox`] and poll `/health` until ready.
+    pub async fn start(&mut self) -> Result<()> {
+        if self.child.is_some() {
+            return Ok(());
+        }
+        if !self.config.model_path.exists() {
+            let reason = format!(
+                "Model file not found: {}",
+                self.config.model_path.display()
+            );
+            let _ = self.status_tx.send(BackendStatus::Degraded {
+                reason: reason.clone(),
+            });
+            return Err(NexoraError::Llm(reason));
+        }
+
+        let _ = self.status_tx.send(BackendStatus::Starting);
+
+        let mut cmd = Command::new(&self.config.binary_path);
+        cmd.arg("--host")
+            .arg(&self.config.host)
+            .arg("--port")
+            .arg(self.config.port.to_string())
+            .arg("--model")
+            .arg(&self.config.model_path)
+            .arg("--ctx-size")
+            .arg(self.config.ctx_size.to_string())
+            .arg("--n-gpu-layers")
+            .arg(self.config.gpu_layers.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let child = OsProcessSandbox.spawn(&mut cmd, SandboxLimits::default())?;
+        self.child = Some(child);
+
+        self.wait_for_health().await?;
+        let _ = self.status_tx.send(BackendStatus::Ready {
+            port: self.config.port,
+        });
+        Ok(())
+    }
+
+    async fn wait_for_health(&mut self) -> Result<()> {
+        let url = format!("http://{}:{}/health", self.config.host, self.config.port);
+        let mut backoff = Duration::from_millis(100);
+
+        for _ in 0..30 {
+            if let Some(child) = self.child.as_mut()
+                && let Some(exit) = child.try_wait()?
+            {
+                self.child = None;
+                let reason = format!("llama-server exited early with {exit}");
+                let _ = self.status_tx.send(BackendStatus::Degraded {
+                    reason: reason.clone(),
+                });
+                return Err(NexoraError::Llm(reason));
+            }
+
+            if let Ok(resp) = self.client.get(&url).send().await
+                && resp.status().is_success()
+            {
+                return Ok(());
+            }
+
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(2));
+        }
+
+        let reason = "Timed out waiting for llama-server /health".to_string();
+        let _ = self.status_tx.send(BackendStatus::Degraded {
+            reason: reason.clone(),
+        });
+        Err(NexoraError::Llm(reason))
+    }
+
+    /// Stream chat completion tokens from `/v1/chat/completions`, invoking `on_token` for each delta.
+    pub async fn stream_chat_completion<F>(
+        &self,
+        messages: &[ChatMessage],
+        mut on_token: F,
+    ) -> Result<String>
+    where
+        F: FnMut(&str),
+    {
+        let url = format!(
+            "http://{}:{}/v1/chat/completions",
+            self.config.host, self.config.port
+        );
+        let body = serde_json::json!({
+            "messages": messages,
+            "stream": true
+        });
+
+        let mut resp = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("Chat completion request failed: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(NexoraError::Llm(format!(
+                "llama-server returned HTTP {}",
+                resp.status()
+            )));
+        }
+
+        let mut full = String::new();
+        let mut line_buf = String::new();
+
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("SSE read error: {e}")))?
+        {
+            let text = String::from_utf8_lossy(&chunk);
+            line_buf.push_str(&text);
+
+            while let Some(pos) = line_buf.find('\n') {
+                let line = line_buf[..pos].trim().to_string();
+                line_buf.drain(..=pos);
+
+                if let Some(token) = parse_sse_delta(&line) {
+                    on_token(&token);
+                    full.push_str(&token);
+                }
+            }
+        }
+
+        Ok(full)
+    }
+
+    /// Stop the managed `llama-server` process cleanly.
+    pub fn stop(&mut self) -> Result<()> {
+        if let Some(mut child) = self.child.take() {
+            child.kill()?;
+        }
+        let _ = self.status_tx.send(BackendStatus::Stopped);
+        Ok(())
+    }
+}
+
+/// Extract text delta from a single OpenAI-compatible SSE `data: ...` line.
+pub fn parse_sse_delta(line: &str) -> Option<String> {
+    let data = line.strip_prefix("data:")?.trim();
+    if data == "[DONE]" || data.is_empty() {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(data).ok()?;
+    val.pointer("/choices/0/delta/content")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_openai_sse_delta_and_done() {
+        let line = r#"data: {"choices":[{"delta":{"content":"Hello"}}]}"#;
+        assert_eq!(parse_sse_delta(line).as_deref(), Some("Hello"));
+        assert_eq!(parse_sse_delta("data: [DONE]"), None);
+        assert_eq!(parse_sse_delta(": keep-alive"), None);
     }
 }

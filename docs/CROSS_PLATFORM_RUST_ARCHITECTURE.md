@@ -1,16 +1,42 @@
 # NEXORA Cross-Platform Rust & Tauri v2 Architecture
 
-**Status:** In Progress (Phase 0 — Toolchain & Workspace Setup)  
+**Status:** Validated Architecture Design (Ready for Phase 1)  
 **Date:** 2026-12-17  
-**Legacy Backup:** `backup/`
+**Legacy Backup:** `backup/` (archived; untracked in `.gitignore`)
 
 ---
 
-## 1. Decision Summary
+## 1. Understanding Summary & Scope
 
-NEXORA is transitioning from a Windows-only **Python (FastAPI + PyInstaller) + WinUI 3 (.NET 8)** stack to a **cross-platform Rust + Tauri v2** architecture.
+- **Goal:** Build NEXORA v2.0 — a local-first, cross-platform AI desktop agent and workspace on a Rust workspace (`nexora-core`, `nexora-llm`, `nexora-agent`, `src-tauri`) with a React + TypeScript + Vite UI (`ui/`) inside Tauri v2.
+- **Target Platforms:** Equal Day-1 parity across **Windows, macOS, and Linux** (including native installers and desktop vision/automation on all 3 OSes).
+- **Distribution Strategy:** Lightweight per-OS installers bundling a baseline `llama-server` binary (CPU/Vulkan or Metal), with **on-demand, SHA-256-verified downloads** for heavier GPU-accelerated variants (e.g., CUDA).
+- **Explicit Non-Goals (v2.0):**
+  - Mobile (iOS/Android) and cloud-hosted multi-user server modes.
+  - Headless `nexora-cli` (deferred post-v2.0).
+  - Automatic migration of legacy Python/WinUI 3 databases and configs (deferred post-v2.0).
 
-### Why Rewrite in Rust + Tauri v2?
+### Assumptions & Non-Functional Requirements
+- **Performance:** Sub-100ms core/UI startup; smooth token streaming via Tauri IPC channels; SQLite WAL mode for concurrent reads/writes.
+- **Scale:** Single-user local desktop workload (thousands of messages/memories, tens of local GGUF models, tens of MCP tools/skills).
+- **Security & Privacy:** Local-first by default; external network calls only for explicit user-triggered actions (HF downloads, web research, remote MCPs); fail-closed Tier 1/2 approval gates; secret-scrubbed logs; OS keyring + encrypted fallback for secrets.
+- **Reliability:** Supervised `llama-server` with health polling and bounded auto-restart; atomic SQLite leases for scheduled tasks; SHA-256 verification for all downloaded binaries and models.
+- **Maintenance:** Single Rust + TypeScript workspace with OS-specific code isolated behind traits in `nexora-core` and verified by a 3-OS CI matrix.
+
+---
+
+## 2. Decision Log
+
+| ID | Decision | Alternatives Considered | Rationale |
+| :--- | :--- | :--- | :--- |
+| **D1** | **Trait-isolated `nexora-core` + Pure Tauri v2 IPC/Channels** | Embedded local `axum` HTTP/SSE daemon; separate per-OS crates/helper binaries | Lowest complexity, zero local HTTP port/auth attack surface for UI, compiler-enforced 3-OS trait parity, and avoids premature abstraction (YAGNI). |
+| **D2** | **Managed `llama-server` sidecar over loopback HTTP/SSE** | In-process `llama-cpp-2` Rust bindings | Keeps Rust builds fast (no C++/LLVM/CMake on every build) and allows modular GPU backend switching. |
+| **D3** | **Lightweight installer + on-demand SHA-256 GPU binaries** | Bundling all GPU variants in installer; requiring manual user install | Keeps installers small while giving users one-click verified GPU acceleration. |
+| **D4** | **Day-1 Windows/macOS/Linux parity behind `nexora-core` traits** | Windows-first with deferred macOS/Linux | Ensures cross-platform abstractions (`ProcessSandbox`, `ScreenCapture`, `UiTree`, `SecretVault`) are designed cleanly from Phase 1. |
+
+---
+
+## 3. Why Rewrite in Rust + Tauri v2?
 
 | Area | Legacy Stack (Python + WinUI 3) | Target Stack (Rust + Tauri v2) |
 | :--- | :--- | :--- |
@@ -28,16 +54,28 @@ NEXORA is transitioning from a Windows-only **Python (FastAPI + PyInstaller) + W
 
 ---
 
-## 2. Target Workspace Structure
+## 4. Crate Boundaries & Workspace Structure
+
+```text
+ui/ (React + TypeScript + Vite + Zustand)
+        │  Tauri v2 invoke() + Channel<AgentEvent>
+        ▼
+src-tauri/ (App state, IPC commands, window/tray, sidecar lifecycle)
+        │
+        ├──► nexora-agent (Conversations, FSM/DAG planner, tools, FTS5/vector memory, RAG, MCP, scheduler, vision)
+        │         │
+        │         ├──► nexora-llm (llama-server supervisor, GGUF scanner, HF & GPU-binary SHA-256 downloader)
+        │         │
+        └─────────┴──► nexora-core (Config, AppPaths, SQLite WAL pool, Tier 1/2 permissions, OS traits, crypto/vault)
+```
 
 ```text
 Nexora/
-├── backup/                     # Archived Python FastAPI + WinUI 3 codebase
 ├── docs/                       # Project documentation (kept at root)
 ├── Cargo.toml                  # Rust workspace manifest
 ├── crates/
 │   ├── nexora-core/            # Config, error types, SQLite WAL, permissions, OS adapters
-│   ├── nexora-llm/             # Managed llama-server sidecar, GGUF discovery, HF SHA-256 downloads
+│   ├── nexora-llm/             # Managed llama-server sidecar, GGUF discovery, HF/GPU SHA-256 downloads
 │   └── nexora-agent/           # Conversations, planner, tools, RAG/memory (FTS5), MCP, scheduler
 ├── src-tauri/                  # Tauri v2 host (IPC commands, lifecycle, sidecar supervision)
 └── ui/                         # React + TypeScript + Vite frontend
@@ -45,27 +83,43 @@ Nexora/
 
 ---
 
-## 3. Cross-Platform Strategy
+## 5. Data Flow & Sidecar/Streaming Lifecycle
 
-To support Windows, macOS, and Linux without sacrificing Windows-specific capabilities:
-
-- **Process Isolation & Sandboxing**:
-  - *Windows*: Win32 Job Objects (`KILL_ON_JOB_CLOSE`, memory/CPU quotas) via `windows-rs`.
-  - *macOS / Linux*: Process groups (`setpgid`) + `rlimit` / cgroup-compatible resource limits.
-- **Desktop Vision & Automation**:
-  - Abstracted behind a trait in `nexora-core` with `#[cfg(target_os = "windows")]` for GDI DIB capture + UIA, and platform-specific backends for macOS/Linux.
-- **Storage & Persistence**:
-  - Cross-platform SQLite (WAL + FTS5) via `rusqlite` / `sqlx` using OS-standard app data directories (`directories` crate).
+1. **App Boot & Sidecar Resolution:** `src-tauri` initializes `AppPaths`, `AppConfig`, SQLite WAL pool (running migrations), and `SecretVault`. `nexora-llm` resolves the active `llama-server` binary in `AppPaths::binaries_dir()` (defaulting to the bundled baseline CPU/Vulkan/Metal binary). On-demand GPU variants (e.g., CUDA) are downloaded from a pinned manifest, **SHA-256 verified** prior to extraction, marked executable on Unix, and atomically activated.
+2. **Supervised `llama-server`:** Spawned inside `ProcessSandbox` on `127.0.0.1:0` (ephemeral loopback port). `nexora-llm` polls `/health` with exponential backoff and monitors the child handle, emitting `BackendStatus::Degraded` and performing bounded auto-restart (up to 2 retries) on unexpected exit.
+3. **Chat & Agent Streaming:** `ui/` invokes `send_message(threadId, content, Channel<AgentEvent>)`. `nexora-agent` persists the message, retrieves FTS5/vector memory + skills, and streams SSE tokens (`Token`, `Thinking`, `ToolRequest`, `ToolResult`, `Done`, `Error`) over the Tauri channel. Cancellation aborts both the SSE stream and any sandboxed tool via `CancellationToken`.
 
 ---
 
-## 4. Current Implementation Status
+## 6. Cross-Platform Strategy, Security & Error Handling
 
-- [x] **Legacy Codebase Archived**: Existing `backend/`, `desktop/`, `build/`, `dist/`, `Plans/`, `scripts/`, and root config/batch files moved to `backup/`.
-- [x] **Documentation Preserved**: `docs/` restored to the root directory and updated with this architecture record.
-- [x] **Node.js & Rust Toolchains**: Node.js `v24.18.0` / npm `12.0.2` verified; Rustup (`cargo.exe`) installed.
-- [ ] **Phase 0**: Scaffold Cargo workspace, `src-tauri`, and `ui/` (React + TypeScript + Vite), and verify native build/launch.
-- [ ] **Phase 1**: Port core config, SQLite WAL storage, model discovery, and `llama-server` sidecar streaming.
-- [ ] **Phase 2**: Port conversations, Tier 1/2 permission gates, filesystem/terminal tools, and process sandbox.
-- [ ] **Phase 3**: Port Memory (FTS5 + vector), RAG, MCP client, scheduler, skills, research, and Desktop Vision.
-- [ ] **Phase 4**: Bundle `llama-server` sidecar into Tauri v2 standalone installers for Windows, macOS, and Linux.
+- **`ProcessSandbox`:**
+  - *Windows*: Win32 Job Objects (`KILL_ON_JOB_CLOSE`, memory/CPU quotas) via `windows` crate.
+  - *macOS / Linux*: Process groups (`setpgid`) + `setrlimit` quotas via `nix`, killing `-pgid` on cancel/drop.
+- **`ScreenCapture` & `UiTree` (Desktop Vision & Automation):**
+  - *Windows*: GDI DIB capture + Win32 UI Automation (`IUIAutomation`).
+  - *macOS*: CoreGraphics (`CGWindowListCreateImage` / `ScreenCaptureKit`) + Accessibility (`AXUIElement`).
+  - *Linux*: `xcap` (X11 + PipeWire/Wayland portal) + AT-SPI2 (`zbus` D-Bus).
+  - *OS Permission UX*: macOS TCC and Linux Wayland portal denials return `NexoraError::PermissionDenied { os_setting, instructions }` so `ui/` can guide the user.
+- **`SecretVault`:** OS keyring (`keyring` crate) for master key storage, with an `argon2` + `aes-gcm` encrypted local fallback for headless/minimal Linux environments.
+- **Fail-Closed Permissions & Errors:** Tool calls pass through `PermissionPolicy` (Tier 0 auto-runs; Tier 1/2 awaits `approve_tool`/`deny_tool` IPC with timeout defaulting to **deny**). Errors use `thiserror` and serialize to `{ code, message, recoverable }` without raw stack traces or un-scrubbed secrets.
+
+---
+
+## 7. Testing Strategy & 3-OS CI Matrix
+
+- **Rust (`cargo test --workspace`):** In-memory SQLite WAL/migration tests, `PermissionPolicy` fail-closed matrix, secret-scrubber tests, `ProcessSandbox` child-tree kill smoke tests across all 3 OSes, mock HTTP/SSE tests for `nexora-llm` (including SHA-256 mismatch rejection), and workspace-jail path-traversal tests in `nexora-agent`.
+- **Frontend (`ui/`):** Vitest + React Testing Library for stores and parsers with mocked `@tauri-apps/api` channels.
+- **CI Matrix (GitHub Actions):** `windows-latest`, `macos-latest`, and `ubuntu-latest` running `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `npm --prefix ui ci && npm --prefix ui run build`. Release builds produce `.msi`/`.exe`, `.dmg`, and `.AppImage`/`.deb`.
+
+---
+
+## 8. Current Implementation Status
+
+- [x] **Legacy Codebase Archived**: Legacy Python + WinUI 3 codebase archived in `backup/` (gitignored).
+- [x] **Documentation Preserved**: `docs/` kept at root and updated with this validated architecture record.
+- [x] **Phase 0**: Cargo workspace, `src-tauri`, and `ui/` scaffolded; `cargo check --workspace` and `npm --prefix ui run build` verified.
+- [x] **Phase 1**: Core config, SQLite WAL storage + migrations, secret-scrubbed logging, `ProcessSandbox` / `PermissionAuthority`, `.gguf` discovery, SHA-256 verified downloads, and `llama-server` sidecar streaming.
+- [x] **Phase 2**: `ConversationStore`, `ThinkingBlockParser`, `AgentRuntime` FSM + fail-closed Tier 1/2 approval gate, jailed `FilesystemTool`, tokenized `TerminalTool`, and Tauri IPC streaming commands.
+- [x] **Phase 3**: `SecretVault` (AES-256-GCM), `ScreenCapture`/`UiTree` traits, `MemoryStore` (FTS5 + vector), `RagPipeline`, `McpStdioClient`, `SchedulerService`, `SkillManager`, `ResearchService`, and React + TypeScript UI (`ChatView`, `ModelsView`, `ToolsView`, `SettingsView`, `ApprovalModal`).
+- [x] **Phase 4**: Sidecar variant resolver (`resolve_sidecar_binary`, `available_variants_for_os`), Tauri v2 bundle configuration, `start_model`/`stop_sidecar`/`get_sidecar_info` IPC & UI controls, and 3-OS release installer workflow (`.github/workflows/release.yml`).
