@@ -21,8 +21,21 @@ Thumbs.db
 *.deb
 *.dmg
 
-# Legacy Backup
-backup/
+# Legacy Backup (track only core app source files; ignore build/data/caches)
+backup/*
+!backup/README.md
+!backup/backend/
+backup/backend/*
+!backup/backend/app/
+!backup/backend/requirements.txt
+!backup/backend/server_entrypoint.py
+!backup/backend/__init__.py
+!backup/desktop/
+backup/desktop/*
+!backup/desktop/Nexora.sln
+!backup/desktop/Nexora.Core/
+!backup/desktop/Nexora.Desktop/
+backup/desktop/Nexora.Desktop/Resources/*.exe
 
 # Python
 __pycache__/
