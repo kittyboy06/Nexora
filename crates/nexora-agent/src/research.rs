@@ -1,4 +1,51 @@
-use nexora_core::{NexoraError, Result};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use nexora_core::{Database, NexoraError, Result};
+
+/// Web search result item.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebSearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+/// 24-hour TTL quarantine store for untrusted fetched web pages.
+#[derive(Clone)]
+pub struct QuarantineStore {
+    db: Database,
+}
+
+impl QuarantineStore {
+    pub fn new(db: Database) -> Self {
+        Self { db }
+    }
+
+    pub fn store(&self, url: &str, content: &str, now_epoch: i64) -> Result<String> {
+        let id = Uuid::new_v4().to_string();
+        let expires = now_epoch + 86_400; // 24h TTL
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO quarantine_items (id, url, content, expires_epoch) VALUES (?1, ?2, ?3, ?4)",
+                params![id, url, content, expires],
+            )?;
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
+    pub fn prune_expired(&self, now_epoch: i64) -> Result<usize> {
+        self.db.with_conn(|conn| {
+            let deleted = conn.execute(
+                "DELETE FROM quarantine_items WHERE expires_epoch <= ?1",
+                params![now_epoch],
+            )?;
+            Ok(deleted)
+        })
+    }
+}
 
 /// Web research fetcher with XML prompt-injection fencing.
 pub struct ResearchService {
@@ -39,6 +86,53 @@ impl ResearchService {
         let text = strip_html_tags(&html);
         Ok(fence_untrusted_content(url, &text))
     }
+
+    /// Perform a lightweight DuckDuckGo HTML search.
+    pub async fn search_web(&self, query: &str, limit: usize) -> Result<Vec<WebSearchResult>> {
+        let resp = self
+            .client
+            .get("https://html.duckduckgo.com/html/")
+            .query(&[("q", query)])
+            .header("User-Agent", "nexora-desktop")
+            .send()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("Web search failed: {e}")))?;
+
+        let html = resp
+            .text()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("Web search body failed: {e}")))?;
+        Ok(parse_ddg_html(&html, limit))
+    }
+}
+
+fn parse_ddg_html(html: &str, limit: usize) -> Vec<WebSearchResult> {
+    let mut results = Vec::new();
+    for chunk in html.split("class=\"result__a\"").skip(1) {
+        if results.len() >= limit {
+            break;
+        }
+        let url = chunk
+            .split("href=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_string();
+        let title = chunk
+            .split('>')
+            .nth(1)
+            .and_then(|s| s.split("</a>").next())
+            .map(strip_html_tags)
+            .unwrap_or_default();
+        if !url.is_empty() && !title.is_empty() {
+            results.push(WebSearchResult {
+                title,
+                url,
+                snippet: String::new(),
+            });
+        }
+    }
+    results
 }
 
 /// Wrap untrusted web text in an XML fence to mitigate indirect prompt injection.

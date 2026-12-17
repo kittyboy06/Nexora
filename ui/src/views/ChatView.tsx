@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/tauri";
 import { ApprovalModal } from "../components/ApprovalModal";
+import { IconPlus, IconSidebar, NexoraLogo } from "../components/Icons";
 import { MessageContent } from "../components/MessageContent";
 import type { Conversation, RiskTier, StoredMessage } from "../types";
 
@@ -11,7 +12,48 @@ interface PendingApproval {
   reason: string;
 }
 
-export function ChatView() {
+interface ChatViewProps {
+  newChatSignal?: number;
+}
+
+const CAPABILITY_CARDS = [
+  {
+    tag: "WORKSPACE",
+    bg: "var(--scrap-vintage)",
+    title: "Organize Workspace",
+    prompt: "Organize files in my workspace",
+  },
+  {
+    tag: "MEMORY & RAG",
+    bg: "var(--scrap-lavender)",
+    title: "Search Knowledge",
+    prompt: "Search my indexed notes and summarize key architecture decisions",
+  },
+  {
+    tag: "AUTOMATION",
+    bg: "var(--scrap-mint)",
+    title: "Run Governed Command",
+    prompt: "Check the workspace directory and run diagnostics",
+  },
+  {
+    tag: "RESEARCH",
+    bg: "var(--scrap-peach)",
+    title: "Web Research",
+    prompt: "Fetch and summarize documentation safely",
+  },
+];
+
+function formatTime(iso: string): string {
+  if (!iso) return "";
+  const match = iso.match(/(\d{2}:\d{2})/);
+  return match ? match[1] : "";
+}
+
+export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
+  const [historyOpen, setHistoryOpen] = useState(
+    () => localStorage.getItem("nexora.historyOpen") === "true",
+  );
+  const [historyFilter, setHistoryFilter] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StoredMessage[]>([]);
@@ -23,17 +65,23 @@ export function ChatView() {
   const [approval, setApproval] = useState<PendingApproval | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refreshConversations = async () => {
-    const list = await api.listConversations();
-    setConversations(list);
-    if (!activeId && list.length > 0) {
-      setActiveId(list[0].id);
-    }
-  };
+  useEffect(() => {
+    api
+      .listConversations()
+      .then((list) => {
+        setConversations(list);
+        if (!activeId && list.length > 0) {
+          setActiveId(list[0].id);
+        }
+      })
+      .catch((e) => setError(String(e)));
+  }, []);
 
   useEffect(() => {
-    refreshConversations().catch((e) => setError(String(e)));
-  }, []);
+    if (newChatSignal > 0) {
+      void handleNewChat();
+    }
+  }, [newChatSignal]);
 
   useEffect(() => {
     if (!activeId) {
@@ -46,6 +94,36 @@ export function ChatView() {
       .catch((e) => setError(String(e)));
   }, [activeId]);
 
+  useEffect(() => {
+    localStorage.setItem("nexora.historyOpen", String(historyOpen));
+  }, [historyOpen]);
+
+  const handleDeleteChat = async (id: string) => {
+    await api.deleteConversation(id);
+    setConversations((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      if (activeId === id) {
+        setActiveId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handleExportMarkdown = () => {
+    if (messages.length === 0) return;
+    const title = conversations.find((c) => c.id === activeId)?.title ?? "nexora-chat";
+    const md = messages
+      .map((m) => `### ${m.role.toUpperCase()} (${m.created_at})\n\n${m.content}`)
+      .join("\n\n---\n\n");
+    const blob = new Blob([`# ${title}\n\n${md}\n`], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title.replace(/[^a-z0-9_-]+/gi, "_")}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleNewChat = async () => {
     const conv = await api.createConversation(`Chat ${conversations.length + 1}`);
     setConversations((prev) => [conv, ...prev]);
@@ -53,8 +131,8 @@ export function ChatView() {
     setMessages([]);
   };
 
-  const handleSend = async () => {
-    const prompt = input.trim();
+  const handleSend = async (overridePrompt?: string) => {
+    const prompt = (overridePrompt ?? input).trim();
     if (!prompt || streaming) return;
 
     setError(null);
@@ -66,7 +144,7 @@ export function ChatView() {
       targetId = conv.id;
     }
 
-    setInput("");
+    if (!overridePrompt) setInput("");
     setStreamThinking("");
     setStreamContent("");
     setStreaming(true);
@@ -106,96 +184,315 @@ export function ChatView() {
     await api.resolveToolApproval(requestId, approved);
   };
 
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "240px 1fr", height: "100%" }}>
-      <aside
-        style={{
-          borderRight: "1px solid var(--border)",
-          padding: "0.9rem",
-          display: "flex",
-          flexDirection: "column",
-          gap: "0.5rem",
-          overflowY: "auto",
-        }}
-      >
-        <button className="btn" onClick={handleNewChat}>
-          + New Chat
-        </button>
-        {conversations.map((c) => (
-          <button
-            key={c.id}
-            className={`nav-btn ${c.id === activeId ? "active" : ""}`}
-            onClick={() => setActiveId(c.id)}
-          >
-            {c.title}
-          </button>
-        ))}
-      </aside>
+  const filteredConversations = conversations.filter((c) =>
+    c.title.toLowerCase().includes(historyFilter.toLowerCase()),
+  );
+  const isEmpty = messages.length === 0 && !streaming;
 
-      <section style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
-        <header
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: historyOpen ? "264px 1fr" : "1fr",
+        height: "100%",
+      }}
+    >
+      {/* Collapsible Chat History Notebook Drawer */}
+      {historyOpen && (
+        <aside
           style={{
-            padding: "0.75rem 1rem",
-            borderBottom: "1px solid var(--border)",
+            borderRight: "2px solid var(--border)",
+            background: "var(--surface-2)",
+            padding: "16px",
             display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
+            flexDirection: "column",
+            gap: "12px",
+            overflowY: "auto",
           }}
         >
-          <strong>Chat Workspace</strong>
-          <span className="status-pill">Agent: {agentState}</span>
-        </header>
-
-        <div style={{ flex: 1, overflowY: "auto", padding: "1rem", display: "grid", gap: "0.75rem", alignContent: "start" }}>
-          {error && (
-            <div className="card" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
-              {error}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <strong style={{ fontSize: "16px" }}>History</strong>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                className="icon-btn"
+                title="Hide chat history"
+                onClick={() => setHistoryOpen(false)}
+              >
+                <IconSidebar />
+              </button>
+              <button
+                className="btn highlight"
+                style={{ padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                onClick={() => void handleNewChat()}
+              >
+                <IconPlus />
+                <span>New</span>
+              </button>
             </div>
-          )}
+          </div>
 
-          {messages.map((m) => (
-            <div key={m.id} className="card">
-              <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.25rem" }}>
-                {m.role.toUpperCase()}
+          <input
+            className="input"
+            placeholder="Search history"
+            value={historyFilter}
+            onChange={(e) => setHistoryFilter(e.target.value)}
+          />
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {filteredConversations.map((c) => (
+              <div key={c.id} style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                <button
+                  className={`nav-btn ${c.id === activeId ? "active" : ""}`}
+                  style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  onClick={() => setActiveId(c.id)}
+                >
+                  {c.title}
+                </button>
+                <button
+                  className="btn danger"
+                  style={{ padding: "4px 7px", fontSize: "11px" }}
+                  title="Delete conversation"
+                  onClick={() => void handleDeleteChat(c.id)}
+                >
+                  ×
+                </button>
               </div>
-              <MessageContent text={m.content} />
-            </div>
-          ))}
+            ))}
+          </div>
+        </aside>
+      )}
 
-          {streaming && (streamThinking || streamContent) && (
-            <div className="card">
-              {streamThinking && (
-                <details open style={{ marginBottom: "0.5rem", color: "var(--muted)" }}>
-                  <summary>Thinking</summary>
-                  <pre style={{ whiteSpace: "pre-wrap", margin: "0.35rem 0 0" }}>{streamThinking}</pre>
-                </details>
+      {/* Center Content + Composer */}
+      <section style={{ display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
+        {!historyOpen && (
+          <button
+            className="icon-btn"
+            style={{ position: "absolute", left: "16px", top: "12px", zIndex: 10 }}
+            title="Show chat history"
+            onClick={() => setHistoryOpen(true)}
+          >
+            <IconSidebar />
+          </button>
+        )}
+
+        <div style={{ flex: 1, overflowY: "auto", padding: "24px 20px" }}>
+          {isEmpty ? (
+            <div
+              style={{
+                maxWidth: "720px",
+                margin: "0 auto",
+                minHeight: "100%",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                gap: "24px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "16px" }}>
+                <NexoraLogo size={52} />
+                <div>
+                  <h1 style={{ margin: 0, fontSize: "28px", fontWeight: 800 }}>NEXORA</h1>
+                  <div style={{ color: "var(--muted)", fontSize: "13px", fontWeight: 500 }}>
+                    Local autonomous intelligence
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                {CAPABILITY_CARDS.map((card) => (
+                  <button
+                    key={card.title}
+                    className="neo-card"
+                    style={{ textAlign: "left", cursor: "pointer", display: "grid", gap: "8px" }}
+                    onClick={() => void handleSend(card.prompt)}
+                  >
+                    <span className="suggestion-tag" style={{ background: card.bg, justifySelf: "start" }}>
+                      {card.tag}
+                    </span>
+                    <strong style={{ fontSize: "14px" }}>{card.title}</strong>
+                    <span style={{ fontSize: "12px", color: "var(--muted)" }}>{card.prompt}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div style={{ maxWidth: "760px", margin: "0 auto", display: "grid", gap: "12px" }}>
+              {error && (
+                <div className="neo-card" style={{ borderColor: "var(--danger)", color: "var(--danger)" }}>
+                  {error}
+                </div>
               )}
-              <MessageContent text={streamContent} />
+
+              {messages.map((m) =>
+                m.role === "user" ? (
+                  <div
+                    key={m.id}
+                    className="neo-card"
+                    style={{
+                      background: "var(--surface-2)",
+                      justifySelf: "end",
+                      minWidth: "240px",
+                      maxWidth: "82%",
+                      display: "grid",
+                      gap: "6px",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px" }}>
+                      <strong>You</strong>
+                      <span style={{ color: "var(--muted)", fontFamily: "monospace" }}>
+                        {formatTime(m.created_at)}
+                      </span>
+                    </div>
+                    <MessageContent text={m.content} />
+                  </div>
+                ) : (
+                  <div key={m.id} className="neo-card" style={{ display: "grid", gap: "10px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <span
+                          style={{
+                            background: "var(--accent)",
+                            color: "#fff",
+                            border: "2px solid var(--border)",
+                            borderRadius: "6px",
+                            padding: "2px 8px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                          }}
+                        >
+                          Nexora
+                        </span>
+                        <span style={{ fontSize: "12px", color: "var(--muted)", fontFamily: "monospace" }}>
+                          local-llm
+                        </span>
+                      </div>
+                      <span style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "monospace" }}>
+                        {formatTime(m.created_at)}
+                      </span>
+                    </div>
+                    <MessageContent text={m.content} />
+                  </div>
+                ),
+              )}
+
+              {streaming && (
+                <div className="neo-card" style={{ display: "grid", gap: "10px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span
+                        style={{
+                          background: "var(--accent)",
+                          color: "#fff",
+                          border: "2px solid var(--border)",
+                          borderRadius: "6px",
+                          padding: "2px 8px",
+                          fontSize: "11px",
+                          fontWeight: 700,
+                        }}
+                      >
+                        Nexora
+                      </span>
+                      <span style={{ fontSize: "12px", color: "var(--muted)", fontFamily: "monospace" }}>
+                        {agentState}
+                      </span>
+                    </div>
+                  </div>
+
+                  {streamThinking && (
+                    <details
+                      open
+                      style={{
+                        background: "var(--surface-2)",
+                        border: "1.5px solid var(--border)",
+                        borderRadius: "8px",
+                        padding: "8px 12px",
+                      }}
+                    >
+                      <summary style={{ fontWeight: 700, fontSize: "12px", cursor: "pointer" }}>
+                        Work process · Thinking
+                      </summary>
+                      <pre style={{ whiteSpace: "pre-wrap", margin: "8px 0 0", fontSize: "12px", color: "var(--muted)" }}>
+                        {streamThinking}
+                      </pre>
+                    </details>
+                  )}
+
+                  {streamContent ? (
+                    <MessageContent text={streamContent} />
+                  ) : (
+                    <div
+                      style={{
+                        background: "var(--surface-2)",
+                        border: "2px solid var(--border)",
+                        borderRadius: "8px",
+                        padding: "10px 12px",
+                        display: "grid",
+                        gap: "8px",
+                      }}
+                    >
+                      <div style={{ fontSize: "12px", fontWeight: 700, fontFamily: "monospace" }}>
+                        {agentState}...
+                      </div>
+                      <div style={{ height: "4px", background: "var(--border)", borderRadius: "2px", overflow: "hidden" }}>
+                        <div style={{ width: "35%", height: "100%", background: "var(--accent)" }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        <footer style={{ padding: "0.9rem 1rem", borderTop: "1px solid var(--border)", display: "flex", gap: "0.6rem" }}>
-          <input
-            className="input"
-            placeholder="Ask NEXORA..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
+        {/* Bottom Neo-Brutalist Composer */}
+        <footer style={{ padding: "12px 20px 18px" }}>
+          <div
+            className="neo-card"
+            style={{
+              maxWidth: "760px",
+              margin: "0 auto",
+              padding: "8px 10px",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
             }}
-          />
-          <button className="btn" disabled={streaming} onClick={() => void handleSend()}>
-            {streaming ? "Running..." : "Send"}
-          </button>
-          {streaming && (
-            <button className="btn danger" onClick={() => void api.cancelRun()}>
-              Cancel
-            </button>
-          )}
+          >
+            <input
+              style={{
+                flex: 1,
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                color: "var(--text)",
+                font: "inherit",
+                padding: "4px 6px",
+              }}
+              placeholder="Ask NEXORA anything..."
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+            />
+            <span className="status-pill">{agentState}</span>
+            {messages.length > 0 && (
+              <button className="btn secondary" onClick={handleExportMarkdown} title="Export Markdown">
+                Export
+              </button>
+            )}
+            {streaming ? (
+              <button className="btn danger" onClick={() => void api.cancelRun()}>
+                Stop
+              </button>
+            ) : (
+              <button className="btn highlight" onClick={() => void handleSend()}>
+                Send
+              </button>
+            )}
+          </div>
         </footer>
       </section>
 

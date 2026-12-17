@@ -3,6 +3,8 @@ import type {
   AgentEvent,
   BackendStatus,
   Conversation,
+  DownloadProgressPayload,
+  GgufMetadata,
   LocalModelInfo,
   McpServerConfig,
   McpToolInfo,
@@ -14,7 +16,12 @@ import type {
   SkillMetadata,
   StoredMessage,
   SystemStatus,
+  TaskRecord,
+  TaskStepRecord,
+  ToolDescriptor,
+  ToolLedgerEntry,
   UiElement,
+  HfModelSummary,
 } from "../types";
 
 export const api = {
@@ -26,6 +33,9 @@ export const api = {
   startModel: (modelPath: string) => invoke<BackendStatus>("start_model", { modelPath }),
   stopSidecar: () => invoke<BackendStatus>("stop_sidecar"),
   listModels: () => invoke<LocalModelInfo[]>("list_models"),
+  getModelsDir: () => invoke<string>("get_models_dir"),
+  setModelsDir: (modelsDir: string) => invoke<LocalModelInfo[]>("set_models_dir", { modelsDir }),
+  pickModelsFolder: () => invoke<string | null>("pick_models_folder"),
 
   listConversations: () => invoke<Conversation[]>("list_conversations"),
   createConversation: (title: string, modelId?: string) =>
@@ -52,6 +62,8 @@ export const api = {
   resolveToolApproval: (requestId: string, approved: boolean) =>
     invoke<boolean>("resolve_tool_approval", { requestId, approved }),
   cancelRun: () => invoke<void>("cancel_run"),
+  getAppLogs: (limit = 200) => invoke<string[]>("get_app_logs", { limit }),
+  clearLogs: () => invoke<void>("clear_logs"),
   fetchResearch: (url: string) => invoke<string>("fetch_research", { url }),
   captureScreen: () => invoke<ScreenFrame>("capture_screen"),
   inspectUi: () => invoke<UiElement>("inspect_ui"),
@@ -69,6 +81,12 @@ export const api = {
 
   listSkills: () => invoke<SkillMetadata[]>("list_skills"),
   renderSkillsXml: () => invoke<string>("render_skills_xml"),
+  setSkillEnabled: (name: string, enabled: boolean) =>
+    invoke<void>("set_skill_enabled", { name, enabled }),
+  importSkillFolder: (folderPath: string) =>
+    invoke<SkillMetadata>("import_skill_folder", { folderPath }),
+  openSkillsFolder: () => invoke<void>("open_skills_folder"),
+  deleteSkill: (name: string) => invoke<void>("delete_skill", { name }),
 
   vaultListKeys: () => invoke<string[]>("vault_list_keys"),
   vaultSetSecret: (key: string, value: string) =>
@@ -84,4 +102,26 @@ export const api = {
   listScheduledTasks: () => invoke<ScheduledTask[]>("list_scheduled_tasks"),
   createScheduledTask: (name: string, intervalSecs: number, prompt: string) =>
     invoke<ScheduledTask>("create_scheduled_task", { name, intervalSecs, prompt }),
+  listTools: () => invoke<ToolDescriptor[]>("list_tools"),
+  getToolLedger: (limit = 50) => invoke<ToolLedgerEntry[]>("get_tool_ledger", { limit }),
+  listTasks: () => invoke<TaskRecord[]>("list_tasks"),
+  createTask: (title: string, prompt: string) =>
+    invoke<TaskRecord>("create_task", { title, prompt }),
+  getTaskSteps: (taskId: string) => invoke<TaskStepRecord[]>("get_task_steps", { taskId }),
+  cancelTask: (taskId: string) => invoke<void>("cancel_task", { taskId }),
+  searchHfModels: (query: string) => invoke<HfModelSummary[]>("search_hf_models", { query }),
+  getGgufMetadata: (path: string) => invoke<GgufMetadata>("get_gguf_metadata", { path }),
+  downloadHfModel: (
+    repoId: string,
+    filename: string,
+    onProgress: (p: DownloadProgressPayload) => void,
+  ) => {
+    const channel = new Channel<DownloadProgressPayload>();
+    channel.onmessage = onProgress;
+    return invoke<string>("download_hf_model", {
+      repoId,
+      filename,
+      onProgress: channel,
+    });
+  },
 };

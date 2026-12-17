@@ -13,3 +13,6 @@ reqwest.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rusqlite.workspace = true
+sha2.workspace = true
+zip.workspace = true
+lopdf.workspace = true

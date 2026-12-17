@@ -53,12 +53,13 @@ jobs:
         shell: bash
         run: |
           mkdir -p src-tauri/binaries
-          TAG=$(curl -sSfL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | jq -r '.tag_name')
+          TAG=$(curl -sSfL "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5" | jq -r '[.[] | select((.assets | length) > 3)][0].tag_name')
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             ASSET="llama-${TAG}-bin-win-cpu-x64.zip"
             curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/${ASSET}" -o llama.zip
             unzip -q llama.zip -d llama_tmp
             cp llama_tmp/llama-server.exe "src-tauri/binaries/llama-server-${{ matrix.target }}.exe"
+            cp llama_tmp/*.dll src-tauri/binaries/ 2>/dev/null || true
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
             ASSET="llama-${TAG}-bin-macos-arm64.tar.gz"
             curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/${TAG}/${ASSET}" -o llama.tar.gz

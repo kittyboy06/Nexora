@@ -10,7 +10,9 @@ ui/dist/
 ui/.vite/
 *.tsbuildinfo
 src-tauri/gen/
-src-tauri/binaries/
+src-tauri/binaries/*.exe
+src-tauri/binaries/*.dll
+src-tauri/binaries/llama-server-*
 *.local
 npm-debug.log*
 

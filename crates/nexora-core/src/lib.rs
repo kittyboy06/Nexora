@@ -1,3 +1,4 @@
+pub mod autonomy;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -8,10 +9,11 @@ pub mod sandbox;
 pub mod vault;
 pub mod vision;
 
+pub use autonomy::{AppLifecycle, DesktopInput, OsDesktopAutonomy, RunningAppInfo};
 pub use config::AppConfig;
 pub use db::Database;
 pub use error::{ErrorPayload, NexoraError, Result};
-pub use logging::scrub_secrets;
+pub use logging::{append_app_log, clear_app_logs, read_recent_logs, scrub_secrets};
 pub use paths::AppPaths;
 pub use permissions::{DefaultPermissionPolicy, PermissionAuthority, PermissionDecision, RiskTier};
 pub use sandbox::{OsProcessSandbox, ProcessSandbox, SandboxLimits, SandboxedChild};

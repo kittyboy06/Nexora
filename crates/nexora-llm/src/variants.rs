@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use nexora_core::{AppPaths, Result};
+use nexora_core::{AppPaths, NexoraError, Result};
 
 use crate::download::{DownloadProgress, download_verified};
 
@@ -50,6 +50,7 @@ pub struct SidecarManifestEntry {
 
 /// Resolve the `llama-server` binary path in priority order:
 /// 1. Installed on-demand variant in `paths.binaries_dir/<variant>/llama-server[.exe]`
+///    (checking `active_variant` first, or auto-selecting the best OS variant by priority)
 /// 2. Bundled binary next to the current executable
 /// 3. Fallback to `llama-server` on `PATH`
 pub fn resolve_sidecar_binary(paths: &AppPaths, active_variant: Option<&str>) -> PathBuf {
@@ -63,6 +64,13 @@ pub fn resolve_sidecar_binary(paths: &AppPaths, active_variant: Option<&str>) ->
         let candidate = paths.binaries_dir.join(variant.as_str()).join(exe_name);
         if candidate.is_file() {
             return candidate;
+        }
+    } else {
+        for variant in available_variants_for_os(std::env::consts::OS) {
+            let candidate = paths.binaries_dir.join(variant.as_str()).join(exe_name);
+            if candidate.is_file() {
+                return candidate;
+            }
         }
     }
 
@@ -127,6 +135,125 @@ where
     download_verified(client, &entry.url, &dest, &entry.sha256, on_progress).await?;
     ensure_executable(&dest)?;
     Ok(dest)
+}
+
+/// Ensure a usable `llama-server` binary exists locally; if missing, download and extract
+/// the latest baseline release from `ggml-org/llama.cpp` into `paths.binaries_dir`.
+pub async fn ensure_sidecar_installed(
+    client: &reqwest::Client,
+    paths: &AppPaths,
+    active_variant: Option<&str>,
+) -> Result<PathBuf> {
+    let resolved = resolve_sidecar_binary(paths, active_variant);
+    if resolved.is_file() || is_on_path(&resolved) {
+        return Ok(resolved);
+    }
+
+    let (variant, suffix) = match std::env::consts::OS {
+        "windows" => ("vulkan", "bin-win-vulkan-x64.zip"),
+        "macos" => ("metal", "bin-macos-arm64.tar.gz"),
+        _ => ("cpu", "bin-ubuntu-x64.tar.gz"),
+    };
+
+    let releases: Vec<serde_json::Value> = client
+        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5")
+        .header("User-Agent", "nexora-desktop")
+        .send()
+        .await
+        .map_err(|e| NexoraError::Llm(format!("Failed to query llama.cpp releases: {e}")))?
+        .json()
+        .await
+        .map_err(|e| NexoraError::Llm(format!("Invalid llama.cpp release JSON: {e}")))?;
+
+    let assets = releases
+        .iter()
+        .filter_map(|r| r.get("assets").and_then(|a| a.as_array()))
+        .find(|a| a.len() > 3)
+        .ok_or_else(|| NexoraError::Llm("No assets in llama.cpp release".into()))?;
+
+    let asset_url = assets
+        .iter()
+        .find_map(|a| {
+            let name = a.get("name")?.as_str()?;
+            if name.ends_with(suffix) {
+                a.get("browser_download_url")?.as_str().map(ToString::to_string)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| NexoraError::Llm(format!("No llama.cpp asset matching {suffix}")))?;
+
+    let target_dir = paths.binaries_dir.join(variant);
+    tokio::fs::create_dir_all(&target_dir).await?;
+    let archive_path = target_dir.join(suffix);
+
+    let bytes = client
+        .get(&asset_url)
+        .header("User-Agent", "nexora-desktop")
+        .send()
+        .await
+        .map_err(|e| NexoraError::Llm(format!("Failed to download llama-server: {e}")))?
+        .bytes()
+        .await
+        .map_err(|e| NexoraError::Llm(format!("Failed to read llama-server archive: {e}")))?;
+    tokio::fs::write(&archive_path, &bytes).await?;
+
+    let extract_dir = target_dir.clone();
+    let archive_clone = archive_path.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&archive_clone)
+            .arg("-C")
+            .arg(&extract_dir)
+            .status()
+    })
+    .await
+    .map_err(|e| NexoraError::Llm(format!("Extract task failed: {e}")))??;
+
+    let _ = tokio::fs::remove_file(&archive_path).await;
+    if !status.success() {
+        return Err(NexoraError::Llm("Failed to extract llama-server archive".into()));
+    }
+
+    let exe_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+    let exe_path = find_file_recursive(&target_dir, exe_name).ok_or_else(|| {
+        NexoraError::Llm(format!("Extracted archive did not contain {exe_name}"))
+    })?;
+
+    let final_path = target_dir.join(exe_name);
+    if exe_path != final_path {
+        tokio::fs::rename(&exe_path, &final_path).await?;
+    }
+    ensure_executable(&final_path)?;
+    Ok(final_path)
+}
+
+fn find_file_recursive(dir: &Path, target: &str) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file_recursive(&path, target) {
+                return Some(found);
+            }
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(target) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn is_on_path(bin: &Path) -> bool {
+    if bin.components().count() > 1 {
+        return false;
+    }
+    let Some(name) = bin.to_str() else {
+        return false;
+    };
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

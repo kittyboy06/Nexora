@@ -14,7 +14,7 @@ tauri-build = { version = "2", features = [] }
 nexora-core = { path = "../crates/nexora-core" }
 nexora-llm = { path = "../crates/nexora-llm" }
 nexora-agent = { path = "../crates/nexora-agent" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

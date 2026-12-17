@@ -1,5 +1,5 @@
 export type ThemeMode = "dark" | "light" | "high-contrast";
-export type NavTab = "chat" | "models" | "tools" | "skills" | "mcp" | "settings";
+export type NavTab = "chat" | "tasks" | "tools" | "skills" | "models" | "mcp" | "settings";
 
 export interface SystemStatus {
   app_name: string;
@@ -27,6 +27,7 @@ export interface LocalModelInfo {
 export interface SidecarInfo {
   binary_path: string;
   active_variant: string | null;
+  active_model_path: string | null;
   available_variants: string[];
   status: BackendStatus;
 }
@@ -94,6 +95,7 @@ export interface SkillMetadata {
   description: string;
   path: string;
   instructions: string;
+  enabled: boolean;
 }
 
 export interface ScheduledTask {
@@ -129,4 +131,63 @@ export interface UiElement {
   name: string;
   bounds: [number, number, number, number] | null;
   children: UiElement[];
+}
+
+export interface ToolDescriptor {
+  name: string;
+  category: string;
+  tier: RiskTier;
+  description: string;
+}
+
+export interface ToolLedgerEntry {
+  id: string;
+  tool_name: string;
+  category: string;
+  tier: string;
+  approved: boolean;
+  success: boolean;
+  duration_ms: number;
+  summary: string;
+  created_at: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  title: string;
+  prompt: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskStepRecord {
+  id: string;
+  task_id: string;
+  step_index: number;
+  description: string;
+  tool_name: string | null;
+  status: string;
+  output: string | null;
+  error: string | null;
+}
+
+export interface HfModelSummary {
+  id: string;
+  downloads: number;
+  likes: number;
+}
+
+export interface GgufMetadata {
+  version: number;
+  tensor_count: number;
+  architecture: string | null;
+  name: string | null;
+  context_length: number | null;
+  quantization: string | null;
+}
+
+export interface DownloadProgressPayload {
+  bytes_downloaded: number;
+  total_bytes: number | null;
 }

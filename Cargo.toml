@@ -20,6 +20,8 @@ thiserror = "2"
 tracing = "0.1"
 sha2 = "0.11"
 ring = "0.17"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+lopdf = "0.35"
 directories = "6"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

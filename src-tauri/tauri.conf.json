@@ -4,9 +4,15 @@
   "version": "2.0.0",
   "identifier": "ai.nexora.desktop",
   "build": {
-    "beforeDevCommand": "npm --prefix ui run dev",
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../ui"
+    },
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm --prefix ui run build",
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../ui"
+    },
     "frontendDist": "../ui/dist"
   },
   "app": {
@@ -28,6 +34,12 @@
     "targets": "all",
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": [
+      "binaries/llama-server"
+    ],
+    "resources": {
+      "binaries/*.dll": "./"
+    }
   }
 }

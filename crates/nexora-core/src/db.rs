@@ -97,6 +97,65 @@ const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        version: 3,
+        name: "phase6_tasks_ledger_cache_quarantine_skills",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS task_steps (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            step_index INTEGER NOT NULL,
+            description TEXT NOT NULL,
+            tool_name TEXT,
+            status TEXT NOT NULL,
+            output TEXT,
+            error TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_task_steps_task ON task_steps(task_id, step_index);
+
+        CREATE TABLE IF NOT EXISTS tool_ledger (
+            id TEXT PRIMARY KEY,
+            tool_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            approved INTEGER NOT NULL,
+            success INTEGER NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            summary TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS semantic_cache (
+            cache_key TEXT PRIMARY KEY,
+            query TEXT NOT NULL,
+            response TEXT NOT NULL,
+            expires_epoch INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS quarantine_items (
+            id TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            content TEXT NOT NULL,
+            expires_epoch INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS skills_state (
+            name TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            source_path TEXT NOT NULL
+        );
+    "#,
+    },
 ];
 
 impl Database {
@@ -191,9 +250,9 @@ mod tests {
     #[test]
     fn migrations_are_idempotent() {
         let db = Database::open_in_memory().expect("in-memory db");
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
         db.run_migrations().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 3);
     }
 
     #[test]

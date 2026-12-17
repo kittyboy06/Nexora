@@ -53,16 +53,22 @@ pub struct LlamaSidecarSupervisor {
     child: Option<SandboxedChild>,
     status_tx: watch::Sender<BackendStatus>,
     client: reqwest::Client,
+    health_client: reqwest::Client,
 }
 
 impl LlamaSidecarSupervisor {
     pub fn new(config: LlamaSidecarConfig) -> Self {
         let (status_tx, _) = watch::channel(BackendStatus::Stopped);
+        let health_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             config,
             child: None,
             status_tx,
             client: reqwest::Client::new(),
+            health_client,
         }
     }
 
@@ -76,6 +82,15 @@ impl LlamaSidecarSupervisor {
         self.status_tx.borrow().clone()
     }
 
+    /// Return the currently configured model path, if any.
+    pub fn active_model_path(&self) -> Option<&std::path::Path> {
+        if self.config.model_path.as_os_str().is_empty() {
+            None
+        } else {
+            Some(&self.config.model_path)
+        }
+    }
+
     /// Stop any running sidecar and update the binary/model paths before starting.
     pub fn reconfigure(&mut self, binary_path: PathBuf, model_path: PathBuf) -> Result<()> {
         self.stop()?;
@@ -84,11 +99,9 @@ impl LlamaSidecarSupervisor {
         Ok(())
     }
 
-    /// Spawn `llama-server` inside [`OsProcessSandbox`] and poll `/health` until ready.
-    pub async fn start(&mut self) -> Result<()> {
-        if self.child.is_some() {
-            return Ok(());
-        }
+    /// Spawn `llama-server` immediately and return a background task that polls `/health`
+    /// without blocking the caller or UI.
+    pub fn start_background(&mut self) -> Result<tokio::task::JoinHandle<()>> {
         if !self.config.model_path.exists() {
             let reason = format!(
                 "Model file not found: {}",
@@ -116,47 +129,53 @@ impl LlamaSidecarSupervisor {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
         let child = OsProcessSandbox.spawn(&mut cmd, SandboxLimits::default())?;
         self.child = Some(child);
 
-        self.wait_for_health().await?;
-        let _ = self.status_tx.send(BackendStatus::Ready {
-            port: self.config.port,
+        let url = format!("http://{}:{}/health", self.config.host, self.config.port);
+        let port = self.config.port;
+        let status_tx = self.status_tx.clone();
+        let health_client = self.health_client.clone();
+
+        let handle = tokio::spawn(async move {
+            let mut backoff = Duration::from_millis(250);
+            for _ in 0..60 {
+                if let Ok(resp) = health_client.get(&url).send().await
+                    && resp.status().is_success()
+                {
+                    let _ = status_tx.send(BackendStatus::Ready { port });
+                    return;
+                }
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(2));
+            }
+            let _ = status_tx.send(BackendStatus::Degraded {
+                reason: "Timed out waiting for llama-server /health".to_string(),
+            });
         });
-        Ok(())
+
+        Ok(handle)
     }
 
-    async fn wait_for_health(&mut self) -> Result<()> {
-        let url = format!("http://{}:{}/health", self.config.host, self.config.port);
-        let mut backoff = Duration::from_millis(100);
-
-        for _ in 0..30 {
-            if let Some(child) = self.child.as_mut()
-                && let Some(exit) = child.try_wait()?
-            {
-                self.child = None;
-                let reason = format!("llama-server exited early with {exit}");
-                let _ = self.status_tx.send(BackendStatus::Degraded {
-                    reason: reason.clone(),
-                });
-                return Err(NexoraError::Llm(reason));
-            }
-
-            if let Ok(resp) = self.client.get(&url).send().await
-                && resp.status().is_success()
-            {
-                return Ok(());
-            }
-
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(Duration::from_secs(2));
+    /// Spawn `llama-server` inside [`OsProcessSandbox`] and poll `/health` until ready.
+    pub async fn start(&mut self) -> Result<()> {
+        if self.child.is_some() {
+            return Ok(());
         }
-
-        let reason = "Timed out waiting for llama-server /health".to_string();
-        let _ = self.status_tx.send(BackendStatus::Degraded {
-            reason: reason.clone(),
-        });
-        Err(NexoraError::Llm(reason))
+        let handle = self.start_background()?;
+        let _ = handle.await;
+        match self.status() {
+            BackendStatus::Ready { .. } => Ok(()),
+            BackendStatus::Degraded { reason } => Err(NexoraError::Llm(reason)),
+            _ => Err(NexoraError::Llm("llama-server failed to start".into())),
+        }
     }
 
     /// Stream chat completion tokens from `/v1/chat/completions`, invoking `on_token` for each delta.
@@ -215,6 +234,50 @@ impl LlamaSidecarSupervisor {
         }
 
         Ok(full)
+    }
+
+    /// Generate vector embeddings via `llama-server /v1/embeddings`.
+    pub async fn embed_texts(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        let url = format!("http://{}:{}/v1/embeddings", self.config.host, self.config.port);
+        let resp = self
+            .client
+            .post(&url)
+            .json(&serde_json::json!({ "input": inputs }))
+            .send()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("Embeddings request failed: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(NexoraError::Llm(format!(
+                "llama-server /v1/embeddings returned HTTP {}",
+                resp.status()
+            )));
+        }
+
+        let body: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| NexoraError::Llm(format!("Invalid embeddings JSON: {e}")))?;
+
+        let data = body
+            .get("data")
+            .and_then(|d| d.as_array())
+            .ok_or_else(|| NexoraError::Llm("Missing data array in embeddings response".into()))?;
+
+        let mut out = Vec::with_capacity(data.len());
+        for item in data {
+            let vec = item
+                .get("embedding")
+                .and_then(|e| e.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push(vec);
+        }
+        Ok(out)
     }
 
     /// Stop the managed `llama-server` process cleanly.

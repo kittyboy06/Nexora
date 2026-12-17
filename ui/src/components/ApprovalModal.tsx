@@ -17,23 +17,57 @@ export function ApprovalModal({
 }: ApprovalModalProps) {
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>Tool Approval Required</h3>
-          <span className="status-pill">{tier}</span>
+      <div className="modal-card" style={{ display: "grid", gap: "14px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <div
+            style={{
+              width: "40px",
+              height: "40px",
+              borderRadius: "8px",
+              background: "var(--highlight)",
+              border: "2px solid var(--border)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontWeight: 800,
+              color: "var(--ink)",
+              flexShrink: 0,
+            }}
+          >
+            !
+          </div>
+          <div>
+            <h3 style={{ margin: 0, fontSize: "17px" }}>Action approval required</h3>
+            <div style={{ fontSize: "12px", color: "var(--muted)" }}>
+              Confirmation required before executing tool ({tier})
+            </div>
+          </div>
         </div>
-        <p style={{ color: "var(--muted)", marginTop: "0.75rem" }}>
-          <strong>Tool:</strong> <code>{toolName}</code>
-        </p>
-        <p style={{ background: "var(--surface-2)", padding: "0.75rem", borderRadius: "8px" }}>
-          {reason}
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", marginTop: "1rem" }}>
-          <button className="btn secondary" onClick={() => onResolve(requestId, false)}>
-            Deny
+
+        <div
+          style={{
+            background: "var(--surface-2)",
+            border: "2px solid var(--border)",
+            borderRadius: "8px",
+            padding: "10px 12px",
+            display: "flex",
+            gap: "10px",
+            alignItems: "center",
+            fontSize: "13px",
+          }}
+        >
+          <span style={{ color: "var(--muted)" }}>Tool</span>
+          <strong style={{ fontFamily: "monospace" }}>{toolName}</strong>
+        </div>
+
+        <div style={{ fontSize: "12px", color: "var(--muted)" }}>{reason}</div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+          <button className="btn danger" onClick={() => onResolve(requestId, false)}>
+            Reject
           </button>
           <button className="btn" onClick={() => onResolve(requestId, true)}>
-            Allow Once
+            Approve & execute
           </button>
         </div>
       </div>

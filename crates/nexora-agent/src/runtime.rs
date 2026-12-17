@@ -18,10 +18,11 @@ use nexora_llm::{ChatMessage, LlamaSidecarSupervisor};
 use crate::conversation::ConversationStore;
 use crate::memory::MemoryStore;
 use crate::rag::RagPipeline;
-use crate::research::ResearchService;
 use crate::scheduler::SchedulerService;
+use crate::tasks::TaskManager;
 use crate::thinking::ThinkingBlockParser;
-use crate::tools::{FilesystemTool, TerminalTool};
+use crate::tools::ledger::NewLedgerRecord;
+use crate::tools::{ToolExecutionLedger, ToolRegistry};
 
 const MAX_TOOL_STEPS: usize = 5;
 
@@ -97,6 +98,8 @@ pub struct AgentRuntime {
     pub memories: MemoryStore,
     pub rag: RagPipeline,
     pub scheduler: SchedulerService,
+    pub tasks: TaskManager,
+    pub ledger: ToolExecutionLedger,
     pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
     cancel_flag: Arc<AtomicBool>,
 }
@@ -108,7 +111,9 @@ impl AgentRuntime {
             conversations: ConversationStore::new(db.clone()),
             memories: MemoryStore::new(db.clone()),
             rag: RagPipeline::new(db.clone()),
-            scheduler: SchedulerService::new(db),
+            scheduler: SchedulerService::new(db.clone()),
+            tasks: TaskManager::new(db.clone()),
+            ledger: ToolExecutionLedger::new(db),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
@@ -190,27 +195,10 @@ impl AgentRuntime {
     where
         F: FnMut(AgentEvent),
     {
-        let (tier, summary) = match req.tool.as_str() {
-            "fs_read" | "fs_list" => (
-                RiskTier::Tier0ReadOnly,
-                format!("Read workspace path {:?}", req.args.get("path")),
-            ),
-            "fs_write" => (
-                RiskTier::Tier1WorkspaceWrite,
-                format!("Write workspace path {:?}", req.args.get("path")),
-            ),
-            "terminal" => (
-                RiskTier::Tier2DestructiveOrExternal,
-                format!("Run command {:?}", req.args.get("command")),
-            ),
-            "web_fetch" => (
-                RiskTier::Tier2DestructiveOrExternal,
-                format!("Fetch URL {:?}", req.args.get("url")),
-            ),
-            other => {
-                return Ok((false, format!("Unknown tool: {other}")));
-            }
-        };
+        let tier = ToolRegistry::lookup(&req.tool)
+            .map(|d| d.tier)
+            .unwrap_or(RiskTier::Tier2DestructiveOrExternal);
+        let summary = format!("{}({})", req.tool, req.args);
 
         let approved = self
             .authorize_tool(&req.tool, tier, &summary, Duration::from_secs(60), &mut emit)
@@ -218,6 +206,15 @@ impl AgentRuntime {
 
         if !approved {
             let msg = format!("Tool '{}' denied by user or policy timeout", req.tool);
+            let _ = self.ledger.record(NewLedgerRecord {
+                tool_name: &req.tool,
+                category: "governed",
+                tier,
+                approved: false,
+                success: false,
+                duration_ms: 0,
+                summary: &msg,
+            });
             emit(AgentEvent::ToolResult {
                 tool_name: req.tool.clone(),
                 success: false,
@@ -230,37 +227,15 @@ impl AgentRuntime {
             state: AgentState::Executing,
         });
 
-        let result = match req.tool.as_str() {
-            "fs_read" => {
-                let path = req.args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                FilesystemTool::new(workspace_root)?.read_file(Path::new(path))
-            }
-            "fs_list" => {
-                let path = req.args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-                FilesystemTool::new(workspace_root)?
-                    .list_dir(Path::new(path))
-                    .map(|entries| entries.join("\n"))
-            }
-            "fs_write" => {
-                let path = req.args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                let content = req.args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                FilesystemTool::new(workspace_root)?
-                    .write_file(Path::new(path), content)
-                    .map(|p| format!("Wrote {}", p.display()))
-            }
-            "terminal" => {
-                let cmd = req.args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-                let tool = TerminalTool::new(workspace_root, Duration::from_secs(30));
-                tool.execute(cmd)
-                    .await
-                    .map(|o| format!("exit={} truncated={}\n{}", o.exit_code, o.truncated, o.stdout))
-            }
-            "web_fetch" => {
-                let url = req.args.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                ResearchService::new().fetch_fenced(url).await
-            }
-            _ => unreachable!(),
-        };
+        let result = ToolRegistry::execute_and_record(
+            &req.tool,
+            &req.args,
+            workspace_root,
+            None,
+            Some(&self.ledger),
+            true,
+        )
+        .await;
 
         let (success, output) = match result {
             Ok(out) => (true, out),

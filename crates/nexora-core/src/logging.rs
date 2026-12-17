@@ -1,3 +1,42 @@
+use std::io::Write;
+use std::path::Path;
+
+use crate::Result;
+
+/// Append a secret-scrubbed log line to `<logs_dir>/nexora.log`.
+pub fn append_app_log(logs_dir: &Path, level: &str, message: &str) -> Result<()> {
+    std::fs::create_dir_all(logs_dir)?;
+    let log_file = logs_dir.join("nexora.log");
+    let clean = scrub_secrets(message);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file)?;
+    writeln!(file, "[{level}] {clean}")?;
+    Ok(())
+}
+
+/// Read up to the last `max_lines` secret-scrubbed lines from `<logs_dir>/nexora.log`.
+pub fn read_recent_logs(logs_dir: &Path, max_lines: usize) -> Result<Vec<String>> {
+    let log_file = logs_dir.join("nexora.log");
+    if !log_file.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read_to_string(log_file)?;
+    let lines: Vec<String> = raw.lines().map(scrub_secrets).collect();
+    let start = lines.len().saturating_sub(max_lines);
+    Ok(lines[start..].to_vec())
+}
+
+/// Clear `<logs_dir>/nexora.log`.
+pub fn clear_app_logs(logs_dir: &Path) -> Result<()> {
+    let log_file = logs_dir.join("nexora.log");
+    if log_file.exists() {
+        std::fs::write(log_file, "")?;
+    }
+    Ok(())
+}
+
 /// Redact common secret patterns (API keys, bearer tokens, Hugging Face/GitHub tokens)
 /// before writing strings to logs or diagnostic payloads.
 pub fn scrub_secrets(input: &str) -> String {
