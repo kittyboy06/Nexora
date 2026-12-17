@@ -8,6 +8,7 @@ node_modules/
 ui/node_modules/
 ui/dist/
 ui/.vite/
+*.tsbuildinfo
 src-tauri/gen/
 src-tauri/binaries/
 *.local
