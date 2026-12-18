@@ -23,7 +23,7 @@ ring = "0.17"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 lopdf = "0.35"
 directories = "6"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "blocking", "rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

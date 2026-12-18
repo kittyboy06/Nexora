@@ -34,12 +34,6 @@
     "targets": "all",
     "icon": [
       "icons/icon.ico"
-    ],
-    "externalBin": [
-      "binaries/llama-server"
-    ],
-    "resources": {
-      "binaries/*.dll": "./"
-    }
+    ]
   }
 }

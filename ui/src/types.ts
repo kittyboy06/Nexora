@@ -13,7 +13,10 @@ export interface SystemStatus {
 
 export type BackendStatus =
   | "Stopped"
+  | "DownloadingSidecar"
   | "Starting"
+  | { LoadingModel: { model_name: string } }
+  | { Online: { port: number } }
   | { Ready: { port: number } }
   | { Degraded: { reason: string } };
 

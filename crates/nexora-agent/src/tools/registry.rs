@@ -12,11 +12,13 @@ use nexora_core::{
 
 use crate::research::ResearchService;
 use crate::tools::connectors::{EmailTool, GitHubTool};
+use crate::tools::data::DataTools;
 use crate::tools::db_tool::DatabaseTool;
 use crate::tools::fs::FilesystemTool;
 use crate::tools::git::GitTool;
 use crate::tools::http::HttpApiTool;
 use crate::tools::ledger::{NewLedgerRecord, ToolExecutionLedger};
+use crate::tools::system::SystemTools;
 use crate::tools::terminal::TerminalTool;
 
 /// Metadata describing a registered tool in [`ToolRegistry`].
@@ -26,6 +28,7 @@ pub struct ToolDescriptor {
     pub category: &'static str,
     pub tier: RiskTier,
     pub description: &'static str,
+    pub args_schema: &'static str,
 }
 
 /// Central catalog of all governed NEXORA tools.
@@ -35,36 +38,46 @@ impl ToolRegistry {
     /// Return all registered tools across categories.
     pub fn list_tools() -> Vec<ToolDescriptor> {
         vec![
-            ToolDescriptor { name: "fs_read", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Read a UTF-8 file inside the workspace" },
-            ToolDescriptor { name: "fs_list", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "List directory entries inside the workspace" },
-            ToolDescriptor { name: "fs_search", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Search text across files in the workspace" },
-            ToolDescriptor { name: "fs_read_document", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Extract text from PDF, DOCX, XLSX, or text files" },
-            ToolDescriptor { name: "fs_write", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Create or overwrite a file inside the workspace" },
-            ToolDescriptor { name: "fs_edit", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Replace target text inside a workspace file" },
-            ToolDescriptor { name: "fs_copy", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Copy a file inside the workspace" },
-            ToolDescriptor { name: "fs_move", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Move or rename a file inside the workspace" },
-            ToolDescriptor { name: "fs_delete", category: "filesystem", tier: RiskTier::Tier2DestructiveOrExternal, description: "Delete a file or directory inside the workspace" },
-            ToolDescriptor { name: "fs_compress", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a ZIP archive inside the workspace" },
-            ToolDescriptor { name: "fs_extract", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Extract a ZIP archive inside the workspace" },
-            ToolDescriptor { name: "terminal", category: "terminal", tier: RiskTier::Tier2DestructiveOrExternal, description: "Run a tokenized command inside the OS sandbox" },
-            ToolDescriptor { name: "git_status", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show git working tree status" },
-            ToolDescriptor { name: "git_diff", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show git diff summary" },
-            ToolDescriptor { name: "git_log", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show recent git commits" },
-            ToolDescriptor { name: "git_commit", category: "git", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a git commit in the workspace" },
-            ToolDescriptor { name: "sqlite_query", category: "database", tier: RiskTier::Tier0ReadOnly, description: "Run a read-only SELECT/PRAGMA SQLite query" },
-            ToolDescriptor { name: "http_request", category: "network", tier: RiskTier::Tier2DestructiveOrExternal, description: "Send an HTTP request" },
-            ToolDescriptor { name: "web_search", category: "research", tier: RiskTier::Tier2DestructiveOrExternal, description: "Search the web via DuckDuckGo" },
-            ToolDescriptor { name: "web_fetch", category: "research", tier: RiskTier::Tier2DestructiveOrExternal, description: "Fetch a URL with XML prompt-injection fencing" },
-            ToolDescriptor { name: "app_list_running", category: "apps", tier: RiskTier::Tier0ReadOnly, description: "List running OS applications" },
-            ToolDescriptor { name: "app_launch", category: "apps", tier: RiskTier::Tier2DestructiveOrExternal, description: "Launch an OS application or file" },
-            ToolDescriptor { name: "app_close", category: "apps", tier: RiskTier::Tier2DestructiveOrExternal, description: "Terminate a running application by name" },
-            ToolDescriptor { name: "desktop_capture", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Capture primary screen as PNG" },
-            ToolDescriptor { name: "desktop_inspect_ui", category: "desktop", tier: RiskTier::Tier0ReadOnly, description: "Inspect focused OS window metadata" },
-            ToolDescriptor { name: "desktop_focus", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Focus a window by title" },
-            ToolDescriptor { name: "desktop_type", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Type text into the focused window" },
-            ToolDescriptor { name: "desktop_click", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Click screen coordinates" },
-            ToolDescriptor { name: "github_repo", category: "connectors", tier: RiskTier::Tier2DestructiveOrExternal, description: "Fetch GitHub repository metadata using Vault token" },
-            ToolDescriptor { name: "email_send", category: "connectors", tier: RiskTier::Tier2DestructiveOrExternal, description: "Send an email via Resend API using Vault key" },
+            ToolDescriptor { name: "fs_read", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Read a UTF-8 file inside the workspace", args_schema: r#"{"path":"<relative_path>"}"# },
+            ToolDescriptor { name: "fs_list", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "List directory entries and folders inside the workspace", args_schema: r#"{"path":"."}"# },
+            ToolDescriptor { name: "fs_search", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Search text across files in the workspace", args_schema: r#"{"query":"<text>"}"# },
+            ToolDescriptor { name: "fs_read_document", category: "filesystem", tier: RiskTier::Tier0ReadOnly, description: "Extract text from PDF, DOCX, XLSX, or text files", args_schema: r#"{"path":"<relative_path>"}"# },
+            ToolDescriptor { name: "fs_write", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Create or overwrite a file inside the workspace", args_schema: r#"{"path":"<relative_path>","content":"<text>"}"# },
+            ToolDescriptor { name: "fs_edit", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Replace target text inside a workspace file", args_schema: r#"{"path":"<relative_path>","find":"<old>","replace":"<new>"}"# },
+            ToolDescriptor { name: "fs_copy", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Copy a file inside the workspace", args_schema: r#"{"src":"<src_path>","dst":"<dst_path>"}"# },
+            ToolDescriptor { name: "fs_move", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Move or rename a file inside the workspace", args_schema: r#"{"src":"<src_path>","dst":"<dst_path>"}"# },
+            ToolDescriptor { name: "fs_delete", category: "filesystem", tier: RiskTier::Tier2DestructiveOrExternal, description: "Delete a file or directory inside the workspace", args_schema: r#"{"path":"<relative_path>"}"# },
+            ToolDescriptor { name: "fs_compress", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a ZIP archive inside the workspace", args_schema: r#"{"archive":"<zip_path>","files":["<path>"]}"# },
+            ToolDescriptor { name: "fs_extract", category: "filesystem", tier: RiskTier::Tier1WorkspaceWrite, description: "Extract a ZIP archive inside the workspace", args_schema: r#"{"archive":"<zip_path>","dest":"<dir>"}"# },
+            ToolDescriptor { name: "terminal", category: "terminal", tier: RiskTier::Tier2DestructiveOrExternal, description: "Run a shell or PowerShell command on the OS (inspect drives, external folders, processes, system info)", args_schema: r#"{"command":"<shell_command>"}"# },
+            ToolDescriptor { name: "git_status", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show git working tree status", args_schema: "{}" },
+            ToolDescriptor { name: "git_diff", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show git diff summary", args_schema: "{}" },
+            ToolDescriptor { name: "git_log", category: "git", tier: RiskTier::Tier0ReadOnly, description: "Show recent git commits", args_schema: "{}" },
+            ToolDescriptor { name: "git_commit", category: "git", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a git commit in the workspace", args_schema: r#"{"message":"<commit_message>"}"# },
+            ToolDescriptor { name: "sqlite_query", category: "database", tier: RiskTier::Tier0ReadOnly, description: "Run a read-only SELECT/PRAGMA SQLite query", args_schema: r#"{"query":"SELECT ..."}"# },
+            ToolDescriptor { name: "http_request", category: "network", tier: RiskTier::Tier2DestructiveOrExternal, description: "Send an HTTP request to an API or endpoint", args_schema: r#"{"method":"GET","url":"https://..."}"# },
+            ToolDescriptor { name: "web_search", category: "research", tier: RiskTier::Tier2DestructiveOrExternal, description: "Search the web via DuckDuckGo", args_schema: r#"{"query":"<search_terms>"}"# },
+            ToolDescriptor { name: "web_fetch", category: "research", tier: RiskTier::Tier2DestructiveOrExternal, description: "Fetch a URL with XML prompt-injection fencing", args_schema: r#"{"url":"https://..."}"# },
+            ToolDescriptor { name: "app_list_running", category: "apps", tier: RiskTier::Tier0ReadOnly, description: "List running OS applications", args_schema: "{}" },
+            ToolDescriptor { name: "app_launch", category: "apps", tier: RiskTier::Tier2DestructiveOrExternal, description: "Launch an OS application or file", args_schema: r#"{"target":"<app_or_path>"}"# },
+            ToolDescriptor { name: "app_close", category: "apps", tier: RiskTier::Tier2DestructiveOrExternal, description: "Terminate a running application by name", args_schema: r#"{"name":"<process_name>"}"# },
+            ToolDescriptor { name: "desktop_capture", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Capture primary screen as PNG", args_schema: "{}" },
+            ToolDescriptor { name: "desktop_inspect_ui", category: "desktop", tier: RiskTier::Tier0ReadOnly, description: "Inspect focused OS window metadata", args_schema: "{}" },
+            ToolDescriptor { name: "desktop_focus", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Focus a window by title", args_schema: r#"{"title":"<window_title>"}"# },
+            ToolDescriptor { name: "desktop_type", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Type text into the focused window", args_schema: r#"{"text":"<text>"}"# },
+            ToolDescriptor { name: "desktop_click", category: "desktop", tier: RiskTier::Tier2DestructiveOrExternal, description: "Click screen coordinates", args_schema: r#"{"x":0,"y":0}"# },
+            ToolDescriptor { name: "github_repo", category: "connectors", tier: RiskTier::Tier2DestructiveOrExternal, description: "Fetch GitHub repository metadata using Vault token", args_schema: r#"{"repo":"owner/name"}"# },
+            ToolDescriptor { name: "email_send", category: "connectors", tier: RiskTier::Tier2DestructiveOrExternal, description: "Send an email via Resend API using Vault key", args_schema: r#"{"to":"<addr>","subject":"<subj>","body":"<text>"}"# },
+            ToolDescriptor { name: "system_info", category: "system", tier: RiskTier::Tier0ReadOnly, description: "Inspect CPU cores, RAM usage, and disk space telemetry", args_schema: "{}" },
+            ToolDescriptor { name: "clipboard_read", category: "desktop", tier: RiskTier::Tier0ReadOnly, description: "Read current plain text from the OS clipboard", args_schema: "{}" },
+            ToolDescriptor { name: "clipboard_write", category: "desktop", tier: RiskTier::Tier1WorkspaceWrite, description: "Write text to the OS clipboard", args_schema: r#"{"text":"<text>"}"# },
+            ToolDescriptor { name: "csv_query", category: "data", tier: RiskTier::Tier0ReadOnly, description: "Query and filter rows from a workspace CSV file", args_schema: r#"{"path":"<relative_csv>","filter":"<optional_text>","limit":50}"# },
+            ToolDescriptor { name: "pdf_extract", category: "data", tier: RiskTier::Tier0ReadOnly, description: "Extract text and tables from a workspace PDF file", args_schema: r#"{"path":"<relative_pdf>"}"# },
+            ToolDescriptor { name: "memory_save", category: "memory", tier: RiskTier::Tier1WorkspaceWrite, description: "Save a fact or note into long-term FTS5 memory", args_schema: r#"{"namespace":"default","content":"<fact>"}"# },
+            ToolDescriptor { name: "memory_search", category: "memory", tier: RiskTier::Tier0ReadOnly, description: "Search long-term FTS5 memories", args_schema: r#"{"query":"<keywords>"}"# },
+            ToolDescriptor { name: "rag_query", category: "memory", tier: RiskTier::Tier0ReadOnly, description: "Search indexed RAG document chunks", args_schema: r#"{"query":"<keywords>"}"# },
+            ToolDescriptor { name: "schedule_create", category: "scheduler", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a recurring background schedule", args_schema: r#"{"name":"<job_name>","interval_secs":3600,"prompt":"<task_prompt>"}"# },
+            ToolDescriptor { name: "fleet_delegate", category: "fleet", tier: RiskTier::Tier1WorkspaceWrite, description: "Execute a multi-agent DAG of dependent subtasks in parallel waves", args_schema: r#"{"nodes":[{"id":"step1","role":"researcher","prompt":"...","depends_on":[]}]}"# },
         ]
     }
 
@@ -232,6 +245,18 @@ impl ToolRegistry {
                 OsDesktopAutonomy.focus_window(title)?;
                 Ok(format!("Focused '{title}'"))
             }
+            "system_info" => SystemTools::system_info(),
+            "clipboard_read" => SystemTools::clipboard_read(),
+            "clipboard_write" => {
+                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                SystemTools::clipboard_write(text)
+            }
+            "csv_query" => {
+                let filter = args.get("filter").and_then(|v| v.as_str());
+                let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                DataTools::csv_query(workspace, Path::new(path_arg), filter, limit)
+            }
+            "pdf_extract" => DataTools::pdf_extract(workspace, Path::new(path_arg)),
             "desktop_type" => {
                 let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 OsDesktopAutonomy.type_text(text)?;

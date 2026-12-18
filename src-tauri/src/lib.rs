@@ -10,7 +10,7 @@ use tauri::ipc::Channel;
 use tokio::sync::Mutex;
 
 use nexora_agent::{
-    AgentEvent, AgentRuntime, Conversation, McpRegistry, McpServerConfig, McpStdioClient,
+    AgentEvent, AgentRuntime, Conversation, McpClientSession, McpRegistry, McpServerConfig,
     McpToolInfo, MemoryEntry, RagChunk, ResearchService, ScheduledTask, SkillManager,
     SkillMetadata, StoredMessage, TaskRecord, TaskStepRecord, ToolDescriptor, ToolLedgerEntry,
     ToolRegistry,
@@ -18,13 +18,13 @@ use nexora_agent::{
 use nexora_core::{
     AppConfig, AppLifecycle, AppPaths, Database, EncryptedFileVault, OsDesktopAutonomy,
     OsDesktopVision, ScreenCapture, ScreenFrame, SecretVault, UiElement, UiTree, append_app_log,
-    clear_app_logs, read_recent_logs,
+    clear_app_logs, read_recent_logs, scrub_secrets,
 };
 use nexora_llm::{
     BackendStatus, GgufMetadata, HfModelSummary, LlamaSidecarConfig, LlamaSidecarSupervisor,
     LocalModelInfo, SidecarManifestEntry, SidecarVariant, available_variants_for_os,
     ensure_sidecar_installed, hf_resolve_url, install_sidecar_variant, read_gguf_metadata,
-    resolve_sidecar_binary, scan_gguf_models, search_hf_gguf,
+    resolve_sidecar_binary, scan_gguf_models, search_hf_gguf, select_compute_strategy,
 };
 
 pub struct AppState {
@@ -137,10 +137,28 @@ async fn start_model(state: State<'_, AppState>, model_path: String) -> Result<B
         .map_err(|_| "Config mutex poisoned".to_string())?
         .active_sidecar_variant
         .clone();
+    {
+        let guard = state.llm.lock().await;
+        guard.set_status(
+            BackendStatus::DownloadingSidecar,
+            "Checking / downloading llama-server...",
+        );
+    }
     let client = reqwest::Client::new();
-    let binary_path = ensure_sidecar_installed(&client, &state.paths, active_variant.as_deref())
-        .await
-        .map_err(|e| e.to_string())?;
+    let binary_path = match ensure_sidecar_installed(&client, &state.paths, active_variant.as_deref()).await {
+        Ok(p) => p,
+        Err(e) => {
+            let reason = e.to_string();
+            let guard = state.llm.lock().await;
+            guard.set_status(
+                BackendStatus::Degraded {
+                    reason: reason.clone(),
+                },
+                &format!("Error: {reason}"),
+            );
+            return Err(reason);
+        }
+    };
     let _ = append_app_log(
         &state.paths.logs_dir,
         "INFO",
@@ -152,6 +170,12 @@ async fn start_model(state: State<'_, AppState>, model_path: String) -> Result<B
         .map_err(|e| e.to_string())?;
     guard.start_background().map_err(|e| e.to_string())?;
     Ok(guard.status())
+}
+
+#[tauri::command]
+async fn get_backend_logs(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let guard = state.llm.lock().await;
+    Ok(guard.status_logs())
 }
 
 #[tauri::command]
@@ -345,9 +369,72 @@ fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn cancel_run(state: State<'_, AppState>) {
+fn cancel_run(state: State<'_, AppState>, conversation_id: Option<String>) {
     let _ = append_app_log(&state.paths.logs_dir, "WARN", "Emergency stop / run cancelled");
-    state.runtime.cancel_active_run();
+    state.runtime.cancel_active_run(conversation_id.as_deref());
+}
+
+#[tauri::command]
+fn export_conversation_markdown(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> Result<String, String> {
+    let messages = state
+        .runtime
+        .conversations
+        .get_messages(&conversation_id)
+        .map_err(|e| e.to_string())?;
+    let mut md = format!("# NEXORA Conversation ({conversation_id})\n\n");
+    for m in messages {
+        if m.role == "user" && m.content.starts_with("<tool_result") {
+            continue;
+        }
+        let heading = if m.role == "user" { "You" } else { "NEXORA" };
+        md.push_str(&format!("## {heading} ({})\n\n{}\n\n", m.created_at, scrub_secrets(&m.content)));
+    }
+    Ok(md)
+}
+
+#[tauri::command]
+fn run_backup(state: State<'_, AppState>) -> Result<String, String> {
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let backup_dir = state.paths.data_dir.join("backups").join(format!("backup_{ts}"));
+    std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+    for (name, src) in [
+        ("nexora.db", &state.paths.db_path),
+        ("config.json", &state.paths.config_file),
+    ] {
+        if src.exists() {
+            std::fs::copy(src, backup_dir.join(name)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(backup_dir.display().to_string())
+}
+
+#[tauri::command]
+fn export_diagnostics(state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "Config mutex poisoned".to_string())?
+        .clone();
+    let logs = read_recent_logs(&state.paths.logs_dir, 100).unwrap_or_default();
+    let report = serde_json::json!({
+        "app_name": cfg.app_name,
+        "version": cfg.version,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "data_dir": state.paths.data_dir,
+        "recent_logs": logs,
+    });
+    Ok(scrub_secrets(&serde_json::to_string_pretty(&report).unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -554,7 +641,11 @@ fn probe_mcp_tools(
         .find(|s| s.name == name)
         .ok_or_else(|| format!("MCP server not found: {name}"))?;
 
-    let mut client = McpStdioClient::spawn(&server).map_err(|e| e.to_string())?;
+    let bearer = server
+        .auth_vault_key
+        .as_deref()
+        .and_then(|k| state.vault.get_secret(k).ok().flatten());
+    let mut client = McpClientSession::connect(&server, bearer).map_err(|e| e.to_string())?;
     client.initialize().map_err(|e| e.to_string())?;
     client.list_tools().map_err(|e| e.to_string())
 }
@@ -605,7 +696,7 @@ fn get_task_steps(
 
 #[tauri::command]
 fn cancel_task(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
-    state.runtime.cancel_active_run();
+    state.runtime.cancel_active_run(None);
     state
         .runtime
         .tasks
@@ -716,6 +807,7 @@ pub fn run() {
 
     let sidecar_cfg = LlamaSidecarConfig {
         port: config.llama_server_port,
+        gpu_layers: select_compute_strategy().gpu_layers(),
         ..LlamaSidecarConfig::default()
     };
 
@@ -780,7 +872,7 @@ pub fn run() {
                             let _ = toggle_companion_window(app_handle.clone());
                         }
                         "stop" => {
-                            tray_runtime.cancel_active_run();
+                            tray_runtime.cancel_active_run(None);
                         }
                         "quit" => {
                             app_handle.exit(0);
@@ -812,6 +904,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_system_status,
             get_backend_status,
+            get_backend_logs,
             get_sidecar_info,
             set_active_sidecar_variant,
             download_sidecar_variant,
@@ -828,6 +921,9 @@ pub fn run() {
             send_message,
             resolve_tool_approval,
             cancel_run,
+            export_conversation_markdown,
+            run_backup,
+            export_diagnostics,
             get_app_logs,
             clear_logs,
             fetch_research,

@@ -1,11 +1,76 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use nexora_core::{NexoraError, OsProcessSandbox, ProcessSandbox, Result, SandboxLimits, SandboxedChild};
+
+/// Hardware compute strategy for `llama-server` GPU layer offloading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ComputeStrategy {
+    Gpu,
+    Shared,
+    Cpu,
+}
+
+impl ComputeStrategy {
+    pub fn gpu_layers(self) -> i32 {
+        match self {
+            Self::Gpu => -1,
+            Self::Shared => 16,
+            Self::Cpu => 0,
+        }
+    }
+
+    pub fn next_fallback(self) -> Option<Self> {
+        match self {
+            Self::Gpu => Some(Self::Shared),
+            Self::Shared => Some(Self::Cpu),
+            Self::Cpu => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gpu => "GPU (-ngl -1)",
+            Self::Shared => "Shared (-ngl 16)",
+            Self::Cpu => "CPU (-ngl 0)",
+        }
+    }
+}
+
+/// Best-effort probe of total GPU VRAM in MiB via `nvidia-smi`.
+pub fn probe_vram_mb() -> Option<u64> {
+    let out = Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines().next()?.trim().parse::<u64>().ok()
+}
+
+/// Select initial compute strategy from probed VRAM or OS defaults.
+pub fn select_compute_strategy() -> ComputeStrategy {
+    if let Some(mb) = probe_vram_mb() {
+        if mb >= 4096 {
+            return ComputeStrategy::Gpu;
+        }
+        return ComputeStrategy::Shared;
+    }
+    if cfg!(target_os = "macos") {
+        ComputeStrategy::Gpu
+    } else {
+        ComputeStrategy::Shared
+    }
+}
 
 /// Configuration for the managed `llama-server` sidecar process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +100,10 @@ impl Default for LlamaSidecarConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum BackendStatus {
     Stopped,
+    DownloadingSidecar,
     Starting,
+    LoadingModel { model_name: String },
+    Online { port: u16 },
     Ready { port: u16 },
     Degraded { reason: String },
 }
@@ -52,13 +120,28 @@ pub struct LlamaSidecarSupervisor {
     config: LlamaSidecarConfig,
     child: Option<SandboxedChild>,
     status_tx: watch::Sender<BackendStatus>,
+    status_logs: Arc<Mutex<Vec<String>>>,
     client: reqwest::Client,
     health_client: reqwest::Client,
+}
+
+fn push_status_log(logs: &Arc<Mutex<Vec<String>>>, message: &str) {
+    let ts = chrono::Local::now().format("%H:%M:%S");
+    let entry = format!("[{ts}] {message}");
+    if let Ok(mut guard) = logs.lock() {
+        if guard.len() >= 40 {
+            let drain_count = guard.len() - 39;
+            guard.drain(..drain_count);
+        }
+        guard.push(entry);
+    }
 }
 
 impl LlamaSidecarSupervisor {
     pub fn new(config: LlamaSidecarConfig) -> Self {
         let (status_tx, _) = watch::channel(BackendStatus::Stopped);
+        let status_logs = Arc::new(Mutex::new(Vec::new()));
+        push_status_log(&status_logs, "Llama sidecar offline (no model loaded)");
         let health_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(2))
             .build()
@@ -67,9 +150,24 @@ impl LlamaSidecarSupervisor {
             config,
             child: None,
             status_tx,
+            status_logs,
             client: reqwest::Client::new(),
             health_client,
         }
+    }
+
+    /// Return recent timestamped status log entries.
+    pub fn status_logs(&self) -> Vec<String> {
+        self.status_logs
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// Update the status and append a timestamped entry to the runtime log.
+    pub fn set_status(&self, status: BackendStatus, message: &str) {
+        push_status_log(&self.status_logs, message);
+        let _ = self.status_tx.send(status);
     }
 
     /// Subscribe to sidecar lifecycle state changes.
@@ -107,58 +205,103 @@ impl LlamaSidecarSupervisor {
                 "Model file not found: {}",
                 self.config.model_path.display()
             );
-            let _ = self.status_tx.send(BackendStatus::Degraded {
-                reason: reason.clone(),
-            });
+            self.set_status(
+                BackendStatus::Degraded {
+                    reason: reason.clone(),
+                },
+                &format!("Error: {reason}"),
+            );
             return Err(NexoraError::Llm(reason));
         }
 
-        let _ = self.status_tx.send(BackendStatus::Starting);
+        let model_name = self
+            .config
+            .model_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("model.gguf")
+            .to_string();
 
-        let mut cmd = Command::new(&self.config.binary_path);
-        cmd.arg("--host")
-            .arg(&self.config.host)
-            .arg("--port")
-            .arg(self.config.port.to_string())
-            .arg("--model")
-            .arg(&self.config.model_path)
-            .arg("--ctx-size")
-            .arg(self.config.ctx_size.to_string())
-            .arg("--n-gpu-layers")
-            .arg(self.config.gpu_layers.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        self.set_status(
+            BackendStatus::Starting,
+            &format!("Starting llama-server on {}:{}...", self.config.host, self.config.port),
+        );
 
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
+        let mut cmd = build_sidecar_command(&self.config, self.config.gpu_layers);
         let child = OsProcessSandbox.spawn(&mut cmd, SandboxLimits::default())?;
         self.child = Some(child);
+        self.set_status(
+            BackendStatus::LoadingModel {
+                model_name: model_name.clone(),
+            },
+            &format!("Loading model {model_name}..."),
+        );
 
-        let url = format!("http://{}:{}/health", self.config.host, self.config.port);
-        let port = self.config.port;
+        let config = self.config.clone();
+        let url = format!("http://{}:{}/health", config.host, config.port);
+        let port = config.port;
         let status_tx = self.status_tx.clone();
+        let status_logs = Arc::clone(&self.status_logs);
         let health_client = self.health_client.clone();
 
+        let initial_strategy = if config.gpu_layers < 0 {
+            ComputeStrategy::Gpu
+        } else if config.gpu_layers > 0 {
+            ComputeStrategy::Shared
+        } else {
+            ComputeStrategy::Cpu
+        };
+
         let handle = tokio::spawn(async move {
-            let mut backoff = Duration::from_millis(250);
-            for _ in 0..60 {
-                if let Ok(resp) = health_client.get(&url).send().await
-                    && resp.status().is_success()
-                {
-                    let _ = status_tx.send(BackendStatus::Ready { port });
-                    return;
+            let mut strategy = initial_strategy;
+            for attempt in 0..=2 {
+                let mut backoff = Duration::from_millis(250);
+                let mut saw_online = false;
+                for _ in 0..60 {
+                    if let Ok(resp) = health_client.get(&url).send().await {
+                        if resp.status().is_success() {
+                            push_status_log(
+                                &status_logs,
+                                &format!("Llama ready on 127.0.0.1:{port} ({})", strategy.label()),
+                            );
+                            let _ = status_tx.send(BackendStatus::Ready { port });
+                            return;
+                        }
+                        if resp.status().as_u16() == 503 && !saw_online {
+                            saw_online = true;
+                            push_status_log(
+                                &status_logs,
+                                &format!("Llama server online on :{port}, loading weights..."),
+                            );
+                            let _ = status_tx.send(BackendStatus::Online { port });
+                        }
+                    }
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_secs(2));
                 }
-                tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(2));
+
+                if attempt < 2
+                    && let Some(next) = strategy.next_fallback()
+                {
+                    strategy = next;
+                    push_status_log(
+                        &status_logs,
+                        &format!("Health check timed out; retrying with {}...", strategy.label()),
+                    );
+                    let mut retry_cmd = build_sidecar_command(&config, strategy.gpu_layers());
+                    if OsProcessSandbox
+                        .spawn(&mut retry_cmd, SandboxLimits::default())
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                }
+                break;
             }
-            let _ = status_tx.send(BackendStatus::Degraded {
-                reason: "Timed out waiting for llama-server /health".to_string(),
-            });
+
+            let reason = "Timed out waiting for llama-server /health".to_string();
+            push_status_log(&status_logs, &format!("Error: {reason}"));
+            let _ = status_tx.send(BackendStatus::Degraded { reason });
         });
 
         Ok(handle)
@@ -285,9 +428,35 @@ impl LlamaSidecarSupervisor {
         if let Some(mut child) = self.child.take() {
             child.kill()?;
         }
-        let _ = self.status_tx.send(BackendStatus::Stopped);
+        self.set_status(BackendStatus::Stopped, "Llama sidecar stopped");
         Ok(())
     }
+}
+
+/// Build a `llama-server` command with the given GPU layer count.
+fn build_sidecar_command(config: &LlamaSidecarConfig, gpu_layers: i32) -> Command {
+    let mut cmd = Command::new(&config.binary_path);
+    cmd.arg("--host")
+        .arg(&config.host)
+        .arg("--port")
+        .arg(config.port.to_string())
+        .arg("--model")
+        .arg(&config.model_path)
+        .arg("--ctx-size")
+        .arg(config.ctx_size.to_string())
+        .arg("--n-gpu-layers")
+        .arg(gpu_layers.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd
 }
 
 /// Extract text delta from a single OpenAI-compatible SSE `data: ...` line.
@@ -312,5 +481,15 @@ mod tests {
         assert_eq!(parse_sse_delta(line).as_deref(), Some("Hello"));
         assert_eq!(parse_sse_delta("data: [DONE]"), None);
         assert_eq!(parse_sse_delta(": keep-alive"), None);
+    }
+
+    #[test]
+    fn compute_strategy_falls_back_gpu_to_shared_to_cpu() {
+        assert_eq!(ComputeStrategy::Gpu.gpu_layers(), -1);
+        assert_eq!(ComputeStrategy::Gpu.next_fallback(), Some(ComputeStrategy::Shared));
+        assert_eq!(ComputeStrategy::Shared.gpu_layers(), 16);
+        assert_eq!(ComputeStrategy::Shared.next_fallback(), Some(ComputeStrategy::Cpu));
+        assert_eq!(ComputeStrategy::Cpu.gpu_layers(), 0);
+        assert_eq!(ComputeStrategy::Cpu.next_fallback(), None);
     }
 }

@@ -27,6 +27,7 @@ import type {
 export const api = {
   getSystemStatus: () => invoke<SystemStatus>("get_system_status"),
   getBackendStatus: () => invoke<BackendStatus>("get_backend_status"),
+  getBackendLogs: () => invoke<string[]>("get_backend_logs"),
   getSidecarInfo: () => invoke<SidecarInfo>("get_sidecar_info"),
   setActiveSidecarVariant: (variant: string | null) =>
     invoke<void>("set_active_sidecar_variant", { variant }),
@@ -61,7 +62,12 @@ export const api = {
 
   resolveToolApproval: (requestId: string, approved: boolean) =>
     invoke<boolean>("resolve_tool_approval", { requestId, approved }),
-  cancelRun: () => invoke<void>("cancel_run"),
+  cancelRun: (conversationId?: string) =>
+    invoke<void>("cancel_run", { conversationId: conversationId ?? null }),
+  exportConversationMarkdown: (conversationId: string) =>
+    invoke<string>("export_conversation_markdown", { conversationId }),
+  runBackup: () => invoke<string>("run_backup"),
+  exportDiagnostics: () => invoke<string>("export_diagnostics"),
   getAppLogs: (limit = 200) => invoke<string[]>("get_app_logs", { limit }),
   clearLogs: () => invoke<void>("clear_logs"),
   fetchResearch: (url: string) => invoke<string>("fetch_research", { url }),

@@ -196,11 +196,47 @@ function CodeBlock({ lang, value }: { lang: string; value: string }) {
   );
 }
 
+export function extractToolCalls(input: string): { cleanText: string; calls: { tool: string; raw: string }[] } {
+  const calls: { tool: string; raw: string }[] = [];
+  const cleanText = input.replace(/<tool_call>([\s\S]*?)<\/tool_call>/g, (_match, inner: string) => {
+    const trimmed = inner.trim().replace(/^```json\s*/i, "").replace(/^```\s*/, "").replace(/```$/, "").trim();
+    let tool = "tool";
+    try {
+      const parsed = JSON.parse(trimmed) as { tool?: string };
+      if (parsed.tool) tool = parsed.tool;
+    } catch {
+      // keep fallback label while streaming partial JSON
+    }
+    calls.push({ tool, raw: trimmed });
+    return "";
+  }).trim();
+  return { cleanText, calls };
+}
+
 export function MessageContent({ text }: MessageContentProps) {
-  const blocks = parseMarkdownBlocks(text);
+  const { cleanText, calls } = extractToolCalls(text);
+  const blocks = parseMarkdownBlocks(cleanText);
 
   return (
     <div style={{ display: "grid", gap: "8px", fontSize: "13.5px", lineHeight: 1.5 }}>
+      {calls.map((c, idx) => (
+        <details
+          key={`tc-${idx}`}
+          style={{
+            background: "var(--surface-2)",
+            border: "1.5px solid var(--border)",
+            borderRadius: "8px",
+            padding: "6px 10px",
+          }}
+        >
+          <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 700 }}>
+            Action: {c.tool}
+          </summary>
+          <pre style={{ margin: "6px 0 0", fontSize: "11px", whiteSpace: "pre-wrap", fontFamily: "monospace" }}>
+            {c.raw}
+          </pre>
+        </details>
+      ))}
       {blocks.map((b, idx) => {
         if (b.kind === "heading") {
           const size = b.level === 1 ? "18px" : b.level === 2 ? "16px" : "14px";

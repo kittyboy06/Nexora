@@ -16,3 +16,7 @@ rusqlite.workspace = true
 sha2.workspace = true
 zip.workspace = true
 lopdf.workspace = true
+arboard = "3"
+sysinfo = "0.33"
+csv = "1"
+tokio-util = "0.7"

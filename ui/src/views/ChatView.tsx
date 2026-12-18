@@ -164,6 +164,12 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
             tier: ev.payload.tier,
             reason: ev.payload.reason,
           });
+        } else if (ev.type === "ToolResult") {
+          const status = ev.payload.success ? "ok" : "failed";
+          setStreamContent(
+            (prev) =>
+              `${prev}\n\n**Tool \`${ev.payload.tool_name}\` (${status}):**\n\`\`\`\n${ev.payload.output}\n\`\`\`\n\n`,
+          );
         } else if (ev.type === "Error") {
           setError(`${ev.payload.code}: ${ev.payload.message}`);
         }
@@ -195,6 +201,8 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
         display: "grid",
         gridTemplateColumns: historyOpen ? "264px 1fr" : "1fr",
         height: "100%",
+        minHeight: 0,
+        overflow: "hidden",
       }}
     >
       {/* Collapsible Chat History Notebook Drawer */}
@@ -263,7 +271,7 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
       )}
 
       {/* Center Content + Composer */}
-      <section style={{ display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
+      <section style={{ display: "flex", flexDirection: "column", overflow: "hidden", position: "relative", minHeight: 0 }}>
         {!historyOpen && (
           <button
             className="icon-btn"
@@ -275,7 +283,7 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
           </button>
         )}
 
-        <div style={{ flex: 1, overflowY: "auto", padding: "24px 20px" }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px 20px" }}>
           {isEmpty ? (
             <div
               style={{
@@ -324,7 +332,28 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
               )}
 
               {messages.map((m) =>
-                m.role === "user" ? (
+                m.role === "user" && m.content.startsWith("<tool_result") ? (
+                  <details
+                    key={m.id}
+                    className="neo-card"
+                    style={{ background: "var(--surface-2)", padding: "10px 14px" }}
+                  >
+                    <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 700 }}>
+                      Tool Result
+                    </summary>
+                    <pre
+                      style={{
+                        margin: "8px 0 0",
+                        fontSize: "11px",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontFamily: "monospace",
+                      }}
+                    >
+                      {m.content}
+                    </pre>
+                  </details>
+                ) : m.role === "user" ? (
                   <div
                     key={m.id}
                     className="neo-card"
@@ -477,6 +506,27 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
                 }
               }}
             />
+            <label
+              className="btn secondary"
+              style={{ padding: "5px 10px", fontSize: "12px", cursor: "pointer" }}
+              title="Attach text file to RAG context"
+            >
+              Attach
+              <input
+                type="file"
+                accept=".txt,.md,.csv,.json,.rs,.py,.log"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  void file.text().then(async (content) => {
+                    await api.indexRagText(`attachment/${file.name}`, content);
+                    setInput((prev) => (prev ? `${prev}\n[Attached: ${file.name}]` : `[Attached: ${file.name}] `));
+                  });
+                  e.target.value = "";
+                }}
+              />
+            </label>
             <span className="status-pill">{agentState}</span>
             {messages.length > 0 && (
               <button className="btn secondary" onClick={handleExportMarkdown} title="Export Markdown">
@@ -484,7 +534,7 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
               </button>
             )}
             {streaming ? (
-              <button className="btn danger" onClick={() => void api.cancelRun()}>
+              <button className="btn danger" onClick={() => void api.cancelRun(activeId ?? undefined)}>
                 Stop
               </button>
             ) : (

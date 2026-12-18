@@ -22,16 +22,27 @@ import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
 import { ToolsView } from "./views/ToolsView";
 
+function isTransitioning(status: BackendStatus): boolean {
+  if (status === "DownloadingSidecar" || status === "Starting") return true;
+  return typeof status === "object" && ("LoadingModel" in status || "Online" in status);
+}
+
 function statusColor(status: BackendStatus): string {
-  if (typeof status === "string") {
-    return status === "Starting" ? "var(--highlight)" : "var(--danger)";
-  }
-  return "Ready" in status ? "var(--ok)" : "var(--danger)";
+  if (isTransitioning(status)) return "var(--highlight)";
+  if (typeof status === "object" && "Ready" in status) return "var(--ok)";
+  return "var(--danger)";
 }
 
 function statusLabel(status: BackendStatus): string {
-  if (typeof status === "string") return status;
-  if ("Ready" in status) return `Ready :${status.Ready.port}`;
+  if (status === "Stopped") return "Offline";
+  if (status === "DownloadingSidecar") return "Downloading Llama...";
+  if (status === "Starting") return "Starting Llama...";
+  if (typeof status === "object") {
+    if ("LoadingModel" in status) return "Loading Llama...";
+    if ("Online" in status) return "Llama Online...";
+    if ("Ready" in status) return `Ready :${status.Ready.port}`;
+    if ("Degraded" in status) return "Error";
+  }
   return "Degraded";
 }
 
@@ -44,6 +55,8 @@ export default function App() {
   );
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [backend, setBackend] = useState<BackendStatus>("Stopped");
+  const [backendLogs, setBackendLogs] = useState<string[]>([]);
+  const [showStatusLog, setShowStatusLog] = useState(false);
   const [newChatSignal, setNewChatSignal] = useState(0);
 
   useEffect(() => {
@@ -68,9 +81,12 @@ export default function App() {
 
   useEffect(() => {
     api.getSystemStatus().then(setStatus).catch(() => {});
-    const poll = () => api.getBackendStatus().then(setBackend).catch(() => {});
+    const poll = () => {
+      api.getBackendStatus().then(setBackend).catch(() => {});
+      api.getBackendLogs().then(setBackendLogs).catch(() => {});
+    };
     void poll();
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = window.setInterval(() => void poll(), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -122,14 +138,15 @@ export default function App() {
           </button>
         </div>
 
-        <div className="topbar-right">
+        <div className="topbar-right" style={{ position: "relative" }}>
           <button
             className="btn secondary"
             style={{ height: "32px", padding: "0 12px", display: "inline-flex", alignItems: "center", gap: "8px" }}
-            onClick={() => setTab("models")}
-            title="Open models"
+            onClick={() => setShowStatusLog((v) => !v)}
+            title={backendLogs[backendLogs.length - 1] ?? "Toggle Llama runtime log"}
           >
             <span
+              className={isTransitioning(backend) ? "status-dot-pulse" : undefined}
               style={{
                 width: "8px",
                 height: "8px",
@@ -140,6 +157,69 @@ export default function App() {
             />
             <span>{statusLabel(backend)}</span>
           </button>
+
+          {showStatusLog && (
+            <div
+              className="card"
+              style={{
+                position: "absolute",
+                top: "40px",
+                right: 0,
+                width: "360px",
+                zIndex: 100,
+                padding: "12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: "12px", letterSpacing: "0.04em" }}>LLAMA RUNTIME LOG</strong>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <button
+                    className="btn highlight"
+                    style={{ height: "24px", padding: "0 8px", fontSize: "11px" }}
+                    onClick={() => {
+                      setShowStatusLog(false);
+                      setTab("models");
+                    }}
+                  >
+                    Models
+                  </button>
+                  <button
+                    className="btn secondary"
+                    style={{ height: "24px", padding: "0 8px", fontSize: "11px" }}
+                    onClick={() => setShowStatusLog(false)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              <div
+                style={{
+                  maxHeight: "180px",
+                  overflowY: "auto",
+                  fontFamily: "monospace",
+                  fontSize: "11px",
+                  lineHeight: 1.5,
+                  background: "var(--surface-2)",
+                  padding: "8px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--border)",
+                }}
+              >
+                {backendLogs.length === 0 ? (
+                  <div style={{ color: "var(--muted)" }}>No runtime events yet.</div>
+                ) : (
+                  backendLogs.map((line, i) => (
+                    <div key={i} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                      {line}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           <button
             className="icon-btn"

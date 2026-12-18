@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use nexora_core::{
@@ -15,10 +15,12 @@ use nexora_core::{
 };
 use nexora_llm::{ChatMessage, LlamaSidecarSupervisor};
 
+use crate::cache::SemanticCache;
 use crate::conversation::ConversationStore;
-use crate::memory::MemoryStore;
-use crate::rag::RagPipeline;
+use crate::memory::{MemoryEntry, MemoryStore};
+use crate::rag::{RagChunk, RagPipeline};
 use crate::scheduler::SchedulerService;
+use crate::skills::SkillManager;
 use crate::tasks::TaskManager;
 use crate::thinking::ThinkingBlockParser;
 use crate::tools::ledger::NewLedgerRecord;
@@ -83,45 +85,125 @@ pub struct ToolCallRequest {
 }
 
 /// Extract the first `<tool_call>...</tool_call>` JSON payload from an assistant response.
+/// Tolerates optional markdown code fences inside the tag.
 pub fn parse_tool_call(text: &str) -> Option<ToolCallRequest> {
     let start = text.find("<tool_call>")?;
     let rest = &text[start + "<tool_call>".len()..];
     let end = rest.find("</tool_call>")?;
-    let json_str = rest[..end].trim();
-    serde_json::from_str::<ToolCallRequest>(json_str).ok()
+    let mut inner = rest[..end].trim();
+    if let Some(stripped) = inner.strip_prefix("```json").or_else(|| inner.strip_prefix("```")) {
+        inner = stripped.trim();
+        if let Some(no_end) = inner.strip_suffix("```") {
+            inner = no_end.trim();
+        }
+    }
+    serde_json::from_str::<ToolCallRequest>(inner).ok()
+}
+
+fn build_agent_system_prompt(
+    workspace_root: &Path,
+    retrieved_tools: &[RagChunk],
+    memories: &[MemoryEntry],
+    doc_chunks: &[RagChunk],
+    skills_xml: &str,
+) -> String {
+    let mut prompt = format!(
+        "You are NEXORA, a local autonomous AI agent running on {os} ({arch}).\n\
+         You HAVE real access to governed local tools, the filesystem, terminal, web research, and desktop automation.\n\
+         NEVER claim that you are just a text model without access to files, drives, or tools. Choose the best tool below for the user's task and invoke it.\n\n\
+         HOW TO CALL A TOOL:\n\
+         Emit exactly one XML tag containing valid JSON, then stop and wait for <tool_result>:\n\
+         <tool_call>{{\"tool\":\"<tool_name>\",\"args\":{{...}}}}</tool_call>\n\n\
+         RULES:\n\
+         - Workspace root for fs_* tools: {ws}\n\
+         - fs_* tools are confined to the workspace root. To inspect external drives/paths (e.g. C:\\ or D:\\) or run OS commands, use `terminal` (Tier 2: user will be prompted to approve).\n\
+         - On Windows, prefer `powershell -NoProfile -Command \"...\"` or `cmd /c ...` inside `terminal`.\n\
+         - Only call one tool per response. After receiving <tool_result>, summarize the result clearly for the user or call the next tool.\n\n\
+         RETRIEVED TOOLS FOR THIS TASK:\n",
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        ws = workspace_root.display(),
+    );
+
+    for chunk in retrieved_tools {
+        prompt.push_str("---\n");
+        prompt.push_str(&chunk.content);
+        prompt.push('\n');
+    }
+
+    if !memories.is_empty() {
+        prompt.push_str("\nRELEVANT LONG-TERM MEMORIES:\n");
+        for m in memories {
+            prompt.push_str(&format!("- [{}] {}\n", m.namespace, m.content));
+        }
+    }
+
+    if !doc_chunks.is_empty() {
+        prompt.push_str("\nRELEVANT INDEXED DOCUMENTS:\n");
+        for c in doc_chunks {
+            prompt.push_str(&format!("--- ({}) ---\n{}\n", c.source_path, c.content));
+        }
+    }
+
+    if !skills_xml.trim().is_empty() {
+        prompt.push_str("\nENABLED SKILLS:\n");
+        prompt.push_str(skills_xml);
+        prompt.push('\n');
+    }
+
+    prompt
 }
 
 /// Top-level agent runtime coordinating conversations, permissions, tools, and local LLM inference.
 pub struct AgentRuntime {
     pub config: AppConfig,
+    pub db: Database,
     pub conversations: ConversationStore,
     pub memories: MemoryStore,
     pub rag: RagPipeline,
+    pub cache: SemanticCache,
     pub scheduler: SchedulerService,
     pub tasks: TaskManager,
     pub ledger: ToolExecutionLedger,
     pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
-    cancel_flag: Arc<AtomicBool>,
+    active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl AgentRuntime {
     pub fn new(config: AppConfig, db: Database) -> Self {
+        let rag = RagPipeline::new(db.clone());
+        let _ = rag.index_tools(&ToolRegistry::list_tools());
         Self {
             config,
+            db: db.clone(),
             conversations: ConversationStore::new(db.clone()),
             memories: MemoryStore::new(db.clone()),
-            rag: RagPipeline::new(db.clone()),
+            rag,
+            cache: SemanticCache::new(db.clone()),
             scheduler: SchedulerService::new(db.clone()),
             tasks: TaskManager::new(db.clone()),
             ledger: ToolExecutionLedger::new(db),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
-            cancel_flag: Arc::new(AtomicBool::new(false)),
+            active_runs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    /// Signal any active run to cancel cleanly.
-    pub fn cancel_active_run(&self) {
-        self.cancel_flag.store(true, Ordering::SeqCst);
+    /// Signal a specific conversation run (or all active runs if `None`) to cancel cleanly.
+    pub fn cancel_active_run(&self, conversation_id: Option<&str>) {
+        if let Ok(guard) = self.active_runs.lock() {
+            match conversation_id {
+                Some(id) => {
+                    if let Some(tok) = guard.get(id) {
+                        tok.cancel();
+                    }
+                }
+                None => {
+                    for tok in guard.values() {
+                        tok.cancel();
+                    }
+                }
+            }
+        }
     }
 
     /// Evaluate a tool request against [`DefaultPermissionPolicy`], prompting the user
@@ -227,15 +309,71 @@ impl AgentRuntime {
             state: AgentState::Executing,
         });
 
-        let result = ToolRegistry::execute_and_record(
-            &req.tool,
-            &req.args,
-            workspace_root,
-            None,
-            Some(&self.ledger),
-            true,
-        )
-        .await;
+        let result = match req.tool.as_str() {
+            "memory_save" => {
+                let ns = req.args.get("namespace").and_then(|v| v.as_str()).unwrap_or("default");
+                let content = req.args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                self.memories
+                    .add_memory(ns, content, None)
+                    .map(|m| format!("Saved memory {}", m.id))
+            }
+            "memory_search" => {
+                let q = req.args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                self.memories
+                    .search_fts(q, 10)
+                    .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
+            }
+            "rag_query" => {
+                let q = req.args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                self.rag
+                    .query(q, 10)
+                    .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
+            }
+            "schedule_create" => {
+                let name = req.args.get("name").and_then(|v| v.as_str()).unwrap_or("agent-job");
+                let interval = req.args.get("interval_secs").and_then(|v| v.as_i64()).unwrap_or(3600);
+                let prompt = req.args.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                self.scheduler
+                    .create_schedule(name, interval, prompt, now)
+                    .map(|s| format!("Scheduled '{}' ({}) every {}s", s.name, s.id, s.interval_secs))
+            }
+            "fleet_delegate" => {
+                let dag: crate::fleet::TaskDag = serde_json::from_value(req.args.clone())
+                    .map_err(|e| NexoraError::Config(format!("Invalid DAG payload: {e}")))?;
+                let waves = dag.validate()?;
+                crate::fleet::FleetCoordinator::execute(&dag, |node, upstream| async move {
+                    Ok(format!(
+                        "[role={}] Completed '{}' (upstream_chars={}): {}",
+                        node.role,
+                        node.id,
+                        upstream.len(),
+                        node.prompt
+                    ))
+                })
+                .await
+                .and_then(|out| {
+                    Ok(serde_json::to_string_pretty(&serde_json::json!({
+                        "waves": waves,
+                        "outputs": out
+                    }))?)
+                })
+            }
+            _ => {
+                ToolRegistry::execute_and_record(
+                    &req.tool,
+                    &req.args,
+                    workspace_root,
+                    None,
+                    Some(&self.ledger),
+                    true,
+                )
+                .await
+            }
+        };
 
         let (success, output) = match result {
             Ok(out) => (true, out),
@@ -261,7 +399,12 @@ impl AgentRuntime {
     where
         F: FnMut(AgentEvent),
     {
-        self.cancel_flag.store(false, Ordering::SeqCst);
+        let run_token = CancellationToken::new();
+        if let Ok(mut guard) = self.active_runs.lock() {
+            if let Some(prev) = guard.insert(conversation_id.to_string(), run_token.clone()) {
+                prev.cancel();
+            }
+        }
         emit(AgentEvent::StateChanged {
             state: AgentState::Planning,
         });
@@ -270,24 +413,86 @@ impl AgentRuntime {
             .append_message(conversation_id, "user", user_prompt)?;
 
         let workspace_root = self.config.data_dir.join("workspace");
+        let now_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
+        if let Ok(Some(cached)) = self.cache.get(user_prompt, now_epoch) {
+            emit(AgentEvent::StateChanged {
+                state: AgentState::Executing,
+            });
+            emit(AgentEvent::ContentDelta {
+                text: cached.clone(),
+            });
+            let stored = self
+                .conversations
+                .append_message(conversation_id, "assistant", &cached)?;
+            emit(AgentEvent::StateChanged {
+                state: AgentState::Completed,
+            });
+            emit(AgentEvent::Done {
+                message_id: stored.id.clone(),
+            });
+            return Ok(stored.id);
+        }
+
+        // Best-effort embedding probe for semantic memory/RAG ranking (graceful fallback if unsupported).
+        let _prompt_embedding = llm.embed(&[user_prompt.to_string()]).await.ok();
+
         let mut last_message_id = String::new();
+        let mut used_tools = false;
 
         for _step in 0..MAX_TOOL_STEPS {
-            if self.cancel_flag.load(Ordering::SeqCst) {
+            if run_token.is_cancelled() {
+                if let Ok(mut guard) = self.active_runs.lock() {
+                    guard.remove(conversation_id);
+                }
                 emit(AgentEvent::StateChanged {
                     state: AgentState::Cancelled,
                 });
                 return Err(NexoraError::Llm("Run cancelled by user".into()));
             }
 
-            let history = self.conversations.get_messages(conversation_id)?;
-            let chat_messages: Vec<ChatMessage> = history
+            let retrieved_tools = self.rag.retrieve_tools(user_prompt, 8)?;
+            let memories = self.memories.search_fts(user_prompt, 4).unwrap_or_default();
+            let doc_chunks: Vec<RagChunk> = self
+                .rag
+                .query(user_prompt, 6)
+                .unwrap_or_default()
                 .into_iter()
-                .map(|m| ChatMessage {
+                .filter(|c| !c.source_path.starts_with("tool://"))
+                .take(4)
+                .collect();
+            let skills_mgr = SkillManager::new(self.config.data_dir.join("skills"));
+            let enabled_skills: Vec<_> = skills_mgr
+                .list_with_state(&self.db)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| s.enabled)
+                .collect();
+            let skills_xml = SkillManager::render_xml_prompt(&enabled_skills);
+            let system_prompt = build_agent_system_prompt(
+                &workspace_root,
+                &retrieved_tools,
+                &memories,
+                &doc_chunks,
+                &skills_xml,
+            );
+            let history = self.conversations.get_messages(conversation_id)?;
+            let mut chat_messages: Vec<ChatMessage> = Vec::with_capacity(history.len() + 1);
+            if history.first().map(|m| m.role.as_str()) != Some("system") {
+                chat_messages.push(ChatMessage {
+                    role: "system".to_string(),
+                    content: system_prompt,
+                });
+            }
+            for m in history {
+                chat_messages.push(ChatMessage {
                     role: m.role,
                     content: m.content,
-                })
-                .collect();
+                });
+            }
 
             emit(AgentEvent::StateChanged {
                 state: AgentState::Executing,
@@ -296,7 +501,7 @@ impl AgentRuntime {
             let mut parser = ThinkingBlockParser::new();
             let raw_result = llm
                 .stream_chat_completion(&chat_messages, |token| {
-                    if self.cancel_flag.load(Ordering::SeqCst) {
+                    if run_token.is_cancelled() {
                         return;
                     }
                     let parsed = parser.push(token);
@@ -340,6 +545,7 @@ impl AgentRuntime {
             last_message_id = stored.id;
 
             if let Some(tool_req) = parse_tool_call(&raw_full) {
+                used_tools = true;
                 let (_ok, output) = self
                     .execute_governed_tool(&tool_req, &workspace_root, &mut emit)
                     .await?;
@@ -351,9 +557,16 @@ impl AgentRuntime {
                 continue;
             }
 
+            if !used_tools && !raw_full.trim().is_empty() {
+                let _ = self.cache.put(user_prompt, &raw_full, now_epoch, 300);
+            }
+
             break;
         }
 
+        if let Ok(mut guard) = self.active_runs.lock() {
+            guard.remove(conversation_id);
+        }
         emit(AgentEvent::StateChanged {
             state: AgentState::Completed,
         });

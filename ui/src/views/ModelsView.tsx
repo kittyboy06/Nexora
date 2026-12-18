@@ -14,9 +14,21 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function isSidecarBusy(status: BackendStatus): boolean {
+  if (status === "DownloadingSidecar" || status === "Starting") return true;
+  return typeof status === "object" && ("LoadingModel" in status || "Online" in status);
+}
+
 function formatSidecarStatus(status: BackendStatus): { label: string; bg: string } {
-  if (status === "Stopped") return { label: "Stopped", bg: "var(--surface-2)" };
-  if (status === "Starting") return { label: "Loading model...", bg: "var(--highlight)" };
+  if (status === "Stopped") return { label: "Offline", bg: "var(--surface-2)" };
+  if (status === "DownloadingSidecar") return { label: "Downloading Llama...", bg: "var(--highlight)" };
+  if (status === "Starting") return { label: "Starting Llama...", bg: "var(--highlight)" };
+  if (typeof status === "object" && "LoadingModel" in status) {
+    return { label: `Loading ${status.LoadingModel.model_name}...`, bg: "var(--highlight)" };
+  }
+  if (typeof status === "object" && "Online" in status) {
+    return { label: `Llama Online :${status.Online.port} (loading...)`, bg: "var(--highlight)" };
+  }
   if (typeof status === "object" && "Ready" in status) {
     return { label: `Ready :${status.Ready.port}`, bg: "var(--ok)" };
   }
@@ -64,10 +76,10 @@ export function ModelsView() {
   }, []);
 
   useEffect(() => {
-    if (sidecar?.status !== "Starting") return;
+    if (!sidecar || !isSidecarBusy(sidecar.status)) return;
     const timer = window.setInterval(() => {
       api.getSidecarInfo().then(setSidecar).catch(() => {});
-    }, 1000);
+    }, 800);
     return () => window.clearInterval(timer);
   }, [sidecar?.status]);
 
@@ -297,7 +309,7 @@ export function ModelsView() {
                       LOADED
                     </span>
                   )}
-                  {isThisActive && sidecar?.status === "Starting" && (
+                  {isThisActive && sidecar && isSidecarBusy(sidecar.status) && (
                     <span className="suggestion-tag" style={{ background: "var(--highlight)", color: "var(--ink)" }}>
                       LOADING...
                     </span>

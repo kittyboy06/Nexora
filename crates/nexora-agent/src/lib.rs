@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod conversation;
+pub mod fleet;
 pub mod mcp;
 pub mod mcp_registry;
 pub mod memory;
@@ -14,7 +15,8 @@ pub mod tools;
 
 pub use cache::SemanticCache;
 pub use conversation::{Conversation, ConversationStore, StoredMessage};
-pub use mcp::{McpServerConfig, McpStdioClient, McpToolInfo};
+pub use fleet::{DagNode, FleetCoordinator, TaskDag};
+pub use mcp::{McpClientSession, McpHttpClient, McpServerConfig, McpStdioClient, McpToolInfo};
 pub use mcp_registry::McpRegistry;
 pub use memory::{MemoryEntry, MemoryStore, cosine_similarity};
 pub use rag::{RagChunk, RagPipeline};

@@ -11,7 +11,10 @@ pub use gguf::{GgufMetadata, read_gguf_metadata};
 pub use hf::{HfModelSummary, hf_resolve_url, search_hf_gguf};
 pub use models::{LocalModelInfo, scan_gguf_models, sha256_file, verify_sha256_file};
 pub use router::{ModelProfile, ModelRouter};
-pub use sidecar::{BackendStatus, ChatMessage, LlamaSidecarConfig, LlamaSidecarSupervisor};
+pub use sidecar::{
+    BackendStatus, ChatMessage, ComputeStrategy, LlamaSidecarConfig, LlamaSidecarSupervisor,
+    probe_vram_mb, select_compute_strategy,
+};
 pub use variants::{
     SidecarManifestEntry, SidecarVariant, available_variants_for_os, ensure_executable,
     ensure_sidecar_installed, install_sidecar_variant, resolve_sidecar_binary,

@@ -11,6 +11,7 @@ interface SettingsViewProps {
 export function SettingsView({ status, theme, onThemeChange }: SettingsViewProps) {
   const [logs, setLogs] = useState<string[]>([]);
   const [logError, setLogError] = useState<string | null>(null);
+  const [opsStatus, setOpsStatus] = useState<string | null>(null);
 
   const loadLogs = () => {
     setLogError(null);
@@ -55,6 +56,40 @@ export function SettingsView({ status, theme, onThemeChange }: SettingsViewProps
           <div>Workspace Dir: <code>{status.workspace_dir}</code></div>
         </section>
       )}
+
+      <section className="neo-card" style={{ display: "grid", gap: "0.75rem" }}>
+        <strong>Backup & Diagnostics</strong>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            className="btn highlight"
+            onClick={() => {
+              setOpsStatus(null);
+              void api
+                .runBackup()
+                .then((dir) => setOpsStatus(`Backup saved to ${dir}`))
+                .catch((e) => setOpsStatus(`Backup failed: ${String(e)}`));
+            }}
+          >
+            Create Backup
+          </button>
+          <button
+            className="btn secondary"
+            onClick={() => {
+              setOpsStatus(null);
+              void api
+                .exportDiagnostics()
+                .then((json) => {
+                  void navigator.clipboard?.writeText(json);
+                  setOpsStatus("Sanitized diagnostics copied to clipboard.");
+                })
+                .catch((e) => setOpsStatus(`Diagnostics failed: ${String(e)}`));
+            }}
+          >
+            Export Diagnostics
+          </button>
+        </div>
+        {opsStatus && <div style={{ fontSize: "12.5px", fontFamily: "monospace" }}>{opsStatus}</div>}
+      </section>
 
       <section className="neo-card" style={{ display: "grid", gap: "0.75rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
