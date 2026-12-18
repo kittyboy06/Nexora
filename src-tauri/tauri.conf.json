@@ -8,7 +8,7 @@
       "script": "npm run dev",
       "cwd": "../ui"
     },
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": {
       "script": "npm run build",
       "cwd": "../ui"
