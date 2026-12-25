@@ -77,16 +77,59 @@ pub struct InferenceResponse {
     pub latency_ms: u64,
 }
 
+/// Compute backend selection for llama-server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputeBackend {
+    Auto,
+    Cuda,
+    Cpu,
+}
+
+impl Default for ComputeBackend {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredModel {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidecarStatus {
     pub running: bool,
     pub healthy: bool,
+    pub compute_backend: ComputeBackend,
+    pub nvidia_gpu_detected: bool,
     pub binary_path: String,
+    pub models_dir: String,
     pub model_path: String,
     pub model_id: String,
+    pub quantization: QuantizationTier,
+    pub context_size: u32,
     pub port: u16,
     pub gpu_layers: i32,
     pub available_models: Vec<String>,
+    pub discovered_models: Vec<DiscoveredModel>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateSidecarConfig {
+    pub compute_backend: Option<ComputeBackend>,
+    pub binary_path: Option<String>,
+    pub models_dir: Option<String>,
+    pub model_path: Option<String>,
+    pub model_id: Option<String>,
+    pub quantization: Option<QuantizationTier>,
+    pub context_size: Option<u32>,
+    pub gpu_layers: Option<i32>,
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub restart: bool,
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -95,7 +138,16 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait LlmProvider: Send + Sync {
     fn health_check(&self) -> BoxFuture<'_, Result<(), LlmError>>;
     fn generate(&self, req: InferenceRequest) -> BoxFuture<'_, Result<InferenceResponse, LlmError>>;
+    fn generate_stream(
+        &self,
+        req: InferenceRequest,
+        on_token: tokio::sync::mpsc::Sender<String>,
+    ) -> BoxFuture<'_, Result<InferenceResponse, LlmError>>;
     fn start_sidecar(&self) -> BoxFuture<'_, Result<(), LlmError>>;
     fn sidecar_status(&self) -> BoxFuture<'_, SidecarStatus>;
+    fn update_config(
+        &self,
+        update: UpdateSidecarConfig,
+    ) -> BoxFuture<'_, Result<SidecarStatus, LlmError>>;
     fn unload(&self) -> BoxFuture<'_, Result<(), LlmError>>;
 }

@@ -91,3 +91,9 @@ build/
 *.spec
 !nexora-server.spec
 desktop/Nexora.Desktop/Resources/*.exe
+
+# NEXORA 2.0 local binaries, models, and database
+bin/
+models/
+data/
+

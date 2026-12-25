@@ -1,5 +1,6 @@
 import type {
   Approval,
+  ChatTurnResponse,
   Conversation,
   HealthResponse,
   MemoryItem,
@@ -127,6 +128,10 @@ export class NexoraClient {
     });
   }
 
+  listMessages(conversationId: string): Promise<import("./types").ArchiveMessage[]> {
+    return this.request(`/api/v1/conversations/${conversationId}/messages`);
+  }
+
   appendMessage(
     conversationId: string,
     role: string,
@@ -190,12 +195,100 @@ export class NexoraClient {
     return this.request("/api/v1/models/status");
   }
 
+  updateModelsConfig(cfg: {
+    compute_backend?: "auto" | "cuda" | "cpu";
+    binary_path?: string;
+    models_dir?: string;
+    model_path?: string;
+    model_id?: string;
+    quantization?: "Q4_K_M" | "IQ4_XS" | "UD-IQ3_XXS";
+    context_size?: number;
+    gpu_layers?: number;
+    port?: number;
+    restart?: boolean;
+  }): Promise<SidecarStatus> {
+    return this.request("/api/v1/models/config", {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    });
+  }
+
   startSidecar(): Promise<SidecarStatus> {
     return this.request("/api/v1/models/start", { method: "POST" });
   }
 
   stopSidecar(): Promise<SidecarStatus> {
     return this.request("/api/v1/models/stop", { method: "POST" });
+  }
+
+  sendChat(
+    message: string,
+    conversation_id?: string | null,
+  ): Promise<ChatTurnResponse> {
+    return this.request("/api/v1/chat", {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        conversation_id: conversation_id ?? null,
+      }),
+    });
+  }
+
+  async streamChat(
+    message: string,
+    conversation_id: string | null | undefined,
+    onDelta: (delta: string) => void,
+    onDone: (res: ChatTurnResponse) => void,
+  ): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: JSON.stringify({
+        message,
+        conversation_id: conversation_id ?? null,
+      }),
+    });
+    if (!res.ok || !res.body) {
+      const body = await res.text();
+      throw new Error(`${res.status} ${res.statusText}: ${body}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let currentEvent = "message";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let nlIdx: number;
+      while ((nlIdx = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, nlIdx).replace(/\r$/, "");
+        buffer = buffer.slice(nlIdx + 1);
+
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const dataStr = line.slice(5).trim();
+          if (!dataStr) continue;
+          const parsed = JSON.parse(dataStr);
+          if (currentEvent === "token" && typeof parsed.delta === "string") {
+            onDelta(parsed.delta);
+          } else if (currentEvent === "done") {
+            onDone(parsed as ChatTurnResponse);
+          } else if (currentEvent === "error") {
+            throw new Error(parsed.error || "Stream error");
+          }
+        } else if (line === "") {
+          currentEvent = "message";
+        }
+      }
+    }
   }
 
   wsUrl(sinceSequence: number, objectiveId?: string): string {

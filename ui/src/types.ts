@@ -128,6 +128,23 @@ export interface Conversation {
   updated_at: string;
 }
 
+export interface ArchiveMessage {
+  id: string;
+  conversation_id: string;
+  seq_order: number;
+  role: string;
+  content: string;
+  model_id: string | null;
+  created_at: string;
+}
+
+export interface ChatTurnResponse {
+  conversation_id: string;
+  user_message: ArchiveMessage;
+  assistant_message: ArchiveMessage;
+  latency_ms: number;
+}
+
 export interface MemoryItem {
   id: string;
   category: string;
@@ -153,13 +170,25 @@ export interface PolicyRule {
   version: number;
 }
 
+export interface DiscoveredModel {
+  path: string;
+  name: string;
+  size_bytes: number;
+}
+
 export interface SidecarStatus {
   running: boolean;
   healthy: boolean;
+  compute_backend: "auto" | "cuda" | "cpu";
+  nvidia_gpu_detected: boolean;
   binary_path: string;
+  models_dir: string;
   model_path: string;
   model_id: string;
+  quantization: "Q4_K_M" | "IQ4_XS" | "UD-IQ3_XXS";
+  context_size: number;
   port: number;
   gpu_layers: number;
   available_models: string[];
+  discovered_models: DiscoveredModel[];
 }

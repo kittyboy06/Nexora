@@ -6,15 +6,18 @@ use crate::{
 use axum::{
     extract::{Path, Query, State},
     middleware,
+    response::sse::{Event as SseEvent, KeepAlive, Sse},
     routing::{delete, get, post},
     Json, Router,
 };
+use futures_util::stream::Stream;
+use std::convert::Infallible;
 use nexora_domain::{
     Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, Evidence, EventEnvelope,
     MemoryCategory, MemoryId, MemoryItem, MemoryScope, MemorySourceType, MemoryStatus, Objective,
     ObjectiveId, ObjectiveState, PlanId, PlanVersion, PolicyRule, StepId, StepState, TaskStep,
 };
-use nexora_llm::{LlmProvider, SidecarStatus};
+use nexora_llm::{ChatMessage, InferenceRequest, LlmProvider, SidecarStatus, UpdateSidecarConfig};
 use nexora_orchestrator::{
     AgentRunner, CreateObjectiveInput, Orchestrator, ProposePlanInput, RecordEvidenceInput,
     RequestApprovalInput,
@@ -149,8 +152,11 @@ pub fn build_router(
         .route("/api/v1/rules", get(list_rules).post(create_rule))
         .route("/api/v1/rules/{id}/toggle", post(toggle_rule))
         .route("/api/v1/models/status", get(models_status))
+        .route("/api/v1/models/config", post(models_update_config))
         .route("/api/v1/models/start", post(models_start))
         .route("/api/v1/models/stop", post(models_stop))
+        .route("/api/v1/chat", post(chat_turn))
+        .route("/api/v1/chat/stream", post(chat_stream))
         .route("/api/v1/events", get(list_events))
         .route("/api/v1/events/ws", get(events_ws_handler))
         .layer(middleware::from_fn_with_state(auth, require_bearer_auth));
@@ -525,6 +531,17 @@ async fn models_status(State(state): State<AppState>) -> Json<SidecarStatus> {
     Json(state.llm.sidecar_status().await)
 }
 
+async fn models_update_config(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateSidecarConfig>,
+) -> Result<Json<SidecarStatus>, ApiError> {
+    let status = state.llm.update_config(req).await.map_err(|e| ApiError {
+        status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        message: e.to_string(),
+    })?;
+    Ok(Json(status))
+}
+
 async fn models_start(
     State(state): State<AppState>,
 ) -> Result<Json<SidecarStatus>, ApiError> {
@@ -538,4 +555,255 @@ async fn models_start(
 async fn models_stop(State(state): State<AppState>) -> Json<SidecarStatus> {
     let _ = state.llm.unload().await;
     Json(state.llm.sidecar_status().await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatTurnRequest {
+    pub conversation_id: Option<ConversationId>,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatTurnResponse {
+    pub conversation_id: ConversationId,
+    pub user_message: ArchiveMessage,
+    pub assistant_message: ArchiveMessage,
+    pub latency_ms: u64,
+}
+
+async fn chat_turn(
+    State(state): State<AppState>,
+    Json(req): Json<ChatTurnRequest>,
+) -> Result<Json<ChatTurnResponse>, ApiError> {
+    let text = req.message.trim();
+    if text.is_empty() {
+        return Err(ApiError {
+            status: axum::http::StatusCode::BAD_REQUEST,
+            message: "message cannot be empty".into(),
+        });
+    }
+
+    let conv_id = match req.conversation_id {
+        Some(id) => id,
+        None => {
+            let title: String = text.chars().take(48).collect();
+            state.orchestrator.create_conversation(&title, false)?.id
+        }
+    };
+
+    let user_msg = state
+        .orchestrator
+        .append_message(conv_id, "user", text, None)?;
+
+    let history = state.orchestrator.list_messages(conv_id, 20)?;
+    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
+    let memories = state
+        .orchestrator
+        .retrieve_relevant_memories(text, None, 5)
+        .unwrap_or_default();
+
+    let mut sys = String::from(
+        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
+         Always show your brief step-by-step reasoning inside <think>...</think> tags first, followed by your clear final response.\n",
+    );
+    if !rules.is_empty() {
+        sys.push_str("Behavioral rules:\n");
+        for r in rules.iter().filter(|r| r.enabled) {
+            sys.push_str(&format!("- {}\n", r.statement));
+        }
+    }
+    if !memories.is_empty() {
+        sys.push_str("Relevant user preferences:\n");
+        for m in &memories {
+            sys.push_str(&format!("- {}\n", m.statement));
+        }
+    }
+
+    let mut messages = vec![ChatMessage {
+        role: "system".into(),
+        content: sys,
+    }];
+    for m in history {
+        messages.push(ChatMessage {
+            role: m.role,
+            content: m.content,
+        });
+    }
+
+    let status = state.llm.sidecar_status().await;
+    let resp = state
+        .llm
+        .generate(InferenceRequest {
+            model_id: status.model_id,
+            messages,
+            json_schema: None,
+            temperature: 0.7,
+            max_tokens: 1024,
+        })
+        .await
+        .map_err(|e| ApiError {
+            status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            message: e.to_string(),
+        })?;
+
+    let assistant_msg = state.orchestrator.store().append_message(
+        conv_id,
+        "assistant",
+        &resp.content,
+        None,
+        None,
+        Some(&resp.model_id),
+    ).map_err(|e| ApiError {
+        status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        message: e.to_string(),
+    })?;
+
+    Ok(Json(ChatTurnResponse {
+        conversation_id: conv_id,
+        user_message: user_msg,
+        assistant_message: assistant_msg,
+        latency_ms: resp.latency_ms,
+    }))
+}
+
+async fn chat_stream(
+    State(state): State<AppState>,
+    Json(req): Json<ChatTurnRequest>,
+) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
+    let text = req.message.trim().to_string();
+    if text.is_empty() {
+        return Err(ApiError {
+            status: axum::http::StatusCode::BAD_REQUEST,
+            message: "message cannot be empty".into(),
+        });
+    }
+
+    let conv_id = match req.conversation_id {
+        Some(id) => id,
+        None => {
+            let title: String = text.chars().take(48).collect();
+            state.orchestrator.create_conversation(&title, false)?.id
+        }
+    };
+
+    let user_msg = state
+        .orchestrator
+        .append_message(conv_id, "user", &text, None)?;
+
+    let history = state.orchestrator.list_messages(conv_id, 20)?;
+    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
+    let memories = state
+        .orchestrator
+        .retrieve_relevant_memories(&text, None, 5)
+        .unwrap_or_default();
+
+    let mut sys = String::from(
+        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
+         Always show your brief step-by-step reasoning inside <think>...</think> tags first, followed by your clear final response.\n",
+    );
+    if !rules.is_empty() {
+        sys.push_str("Behavioral rules:\n");
+        for r in rules.iter().filter(|r| r.enabled) {
+            sys.push_str(&format!("- {}\n", r.statement));
+        }
+    }
+    if !memories.is_empty() {
+        sys.push_str("Relevant user preferences:\n");
+        for m in &memories {
+            sys.push_str(&format!("- {}\n", m.statement));
+        }
+    }
+
+    let mut messages = vec![ChatMessage {
+        role: "system".into(),
+        content: sys,
+    }];
+    for m in history {
+        messages.push(ChatMessage {
+            role: m.role,
+            content: m.content,
+        });
+    }
+
+    let status = state.llm.sidecar_status().await;
+    let model_id = status.model_id;
+    let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<SseEvent>(256);
+    let (tok_tx, mut tok_rx) = tokio::sync::mpsc::channel::<String>(256);
+
+    let llm = state.llm.clone();
+    let orch = state.orchestrator.clone();
+
+    tokio::spawn(async move {
+        let llm_handle = tokio::spawn(async move {
+            llm.generate_stream(
+                InferenceRequest {
+                    model_id,
+                    messages,
+                    json_schema: None,
+                    temperature: 0.7,
+                    max_tokens: 1024,
+                },
+                tok_tx,
+            )
+            .await
+        });
+
+        while let Some(delta) = tok_rx.recv().await {
+            let data = serde_json::json!({ "delta": delta }).to_string();
+            if sse_tx
+                .send(SseEvent::default().event("token").data(data))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+
+        match llm_handle.await {
+            Ok(Ok(resp)) => {
+                if let Ok(assistant_msg) = orch.store().append_message(
+                    conv_id,
+                    "assistant",
+                    &resp.content,
+                    None,
+                    None,
+                    Some(&resp.model_id),
+                ) {
+                    let payload = serde_json::json!({
+                        "conversation_id": conv_id,
+                        "user_message": user_msg,
+                        "assistant_message": assistant_msg,
+                        "latency_ms": resp.latency_ms,
+                    })
+                    .to_string();
+                    let _ = sse_tx
+                        .send(SseEvent::default().event("done").data(payload))
+                        .await;
+                }
+            }
+            Ok(Err(e)) => {
+                let err_json = serde_json::json!({ "error": e.to_string() }).to_string();
+                let _ = sse_tx
+                    .send(SseEvent::default().event("error").data(err_json))
+                    .await;
+            }
+            Err(e) => {
+                let err_json = serde_json::json!({ "error": e.to_string() }).to_string();
+                let _ = sse_tx
+                    .send(SseEvent::default().event("error").data(err_json))
+                    .await;
+            }
+        }
+    });
+
+    let stream = async_stream_channel(sse_rx);
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+fn async_stream_channel(
+    rx: tokio::sync::mpsc::Receiver<SseEvent>,
+) -> impl Stream<Item = Result<SseEvent, Infallible>> {
+    futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|ev| (Ok(ev), rx))
+    })
 }

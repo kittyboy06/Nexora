@@ -151,7 +151,8 @@ impl AgentRunner {
                     }
                 };
 
-                let proposal: AgentProposal = match serde_json::from_str(&resp.content) {
+                let cleaned = extract_json_object(&resp.content);
+                let proposal: AgentProposal = match serde_json::from_str(cleaned) {
                     Ok(p) => p,
                     Err(e) => {
                         self.orchestrator.transition_step(
@@ -283,6 +284,17 @@ impl AgentRunner {
             }
         }
     }
+}
+
+/// Extract a JSON object from raw model output (handles ```json ... ``` fences or leading prose).
+fn extract_json_object(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}'))
+        && start <= end
+    {
+        return &trimmed[start..=end];
+    }
+    trimmed
 }
 
 #[cfg(test)]

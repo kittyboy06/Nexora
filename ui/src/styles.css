@@ -284,6 +284,13 @@ body {
 .tag-yellow { background: var(--yellow); color: #111827; }
 
 /* Chat / Home Screen */
+.chat-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 0;
+}
+
 .chat-screen {
   flex: 1;
   display: flex;
@@ -292,6 +299,7 @@ body {
   justify-content: space-between;
   padding: 24px;
   overflow-y: auto;
+  min-height: 0;
 }
 
 .chat-hero {
@@ -335,15 +343,15 @@ body {
 
 .composer-dock {
   width: 100%;
-  max-width: 720px;
+  max-width: 760px;
   background: var(--surface);
   border: 2px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow);
-  padding: 8px 10px;
+  padding: 10px 12px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .composer-dock input {
@@ -351,8 +359,116 @@ body {
   border: none;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
+  padding: 4px 2px;
   outline: none;
+}
+
+.chat-thread {
+  width: 100%;
+  max-width: 760px;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 4px 18px;
+}
+
+.chat-bubble {
+  padding: 14px 16px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  max-width: 88%;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 13.5px;
+}
+
+.chat-bubble.user {
+  align-self: flex-end;
+  background: var(--yellow);
+  color: #111827;
+}
+
+.chat-bubble.assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  color: var(--ink);
+  width: 100%;
+}
+
+.think-box {
+  border: 1.5px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.think-summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+  user-select: none;
+}
+
+.think-body {
+  margin-top: 6px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.md-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.md-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.md-code-wrap {
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #141619;
+  color: #f3f4f6;
+}
+
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: #1e2228;
+  border-bottom: 1.5px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #e5e7eb;
+}
+
+.md-pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 /* Tasks Split View */

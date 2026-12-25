@@ -10,7 +10,9 @@ import {
   IconTools,
   NexoraLogo,
 } from "./components/Icons";
+import { MarkdownText } from "./components/MarkdownText";
 import type {
+  ArchiveMessage,
   Conversation,
   EventEnvelope,
   HealthResponse,
@@ -53,10 +55,24 @@ export function App() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [rules, setRules] = useState<PolicyRule[]>([]);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
+  const [computeBackend, setComputeBackend] = useState<"auto" | "cuda" | "cpu">("auto");
+  const [llamaBin, setLlamaBin] = useState("bin/cpu/llama-server.exe");
+  const [modelsDir, setModelsDir] = useState(
+    () => localStorage.getItem("nexora_models_dir") ?? "models",
+  );
+  const [modelPath, setModelPath] = useState("");
+  const [modelId, setModelId] = useState("qwen3-8b");
+  const [quantization, setQuantization] = useState<"Q4_K_M" | "IQ4_XS" | "UD-IQ3_XXS">("Q4_K_M");
+  const [contextSize, setContextSize] = useState(8192);
+  const [gpuLayers, setGpuLayers] = useState(-1);
+  const [llamaPort, setLlamaPort] = useState(8081);
   const [newMemory, setNewMemory] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const [chatInput, setChatInput] = useState("");
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ArchiveMessage[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
   const [taskSearch, setTaskSearch] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -98,6 +114,17 @@ export function App() {
       setMemories(mems);
       setRules(polRules);
       setSidecar(sc);
+      setComputeBackend(sc.compute_backend);
+      setLlamaBin(sc.binary_path);
+      if (!localStorage.getItem("nexora_models_dir")) {
+        setModelsDir(sc.models_dir);
+      }
+      setModelPath(sc.model_path);
+      setModelId(sc.model_id);
+      setQuantization(sc.quantization);
+      setContextSize(sc.context_size);
+      setGpuLayers(sc.gpu_layers);
+      setLlamaPort(sc.port);
       if (selectedId) {
         const d = await client.getObjectiveDetail(selectedId);
         setDetail(d);
@@ -132,7 +159,13 @@ export function App() {
     const connect = () => {
       if (closed) return;
       ws = new WebSocket(client.wsUrl(lastSeqRef.current));
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        if (closed) {
+          ws?.close();
+          return;
+        }
+        setWsConnected(true);
+      };
       ws.onclose = () => {
         setWsConnected(false);
         if (!closed) setTimeout(connect, 2000);
@@ -153,10 +186,73 @@ export function App() {
     connect();
     return () => {
       closed = true;
-      ws?.close();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, token]);
+
+  const handleSendChat = async (text: string) => {
+    const clean = text.trim();
+    if (!clean || chatBusy) return;
+    if (!token) {
+      setError("Set your Backend API Token in Settings to chat.");
+      setTab("settings");
+      return;
+    }
+    setError(null);
+    setChatBusy(true);
+    const tempUserId = `temp-user-${Date.now()}`;
+    const tempBotId = `temp-bot-${Date.now()}`;
+    const optimisticUser: ArchiveMessage = {
+      id: tempUserId,
+      conversation_id: activeConvId ?? "pending",
+      seq_order: chatMessages.length + 1,
+      role: "user",
+      content: clean,
+      model_id: null,
+      created_at: new Date().toISOString(),
+    };
+    const streamingBot: ArchiveMessage = {
+      id: tempBotId,
+      conversation_id: activeConvId ?? "pending",
+      seq_order: chatMessages.length + 2,
+      role: "assistant",
+      content: "<think>",
+      model_id: modelId || null,
+      created_at: new Date().toISOString(),
+    };
+    setChatMessages((prev) => [...prev, optimisticUser, streamingBot]);
+
+    let accumulated = "";
+    try {
+      await client.streamChat(
+        clean,
+        activeConvId,
+        (delta) => {
+          accumulated += delta;
+          setChatMessages((prev) =>
+            prev.map((m) => (m.id === tempBotId ? { ...m, content: accumulated } : m)),
+          );
+        },
+        (res) => {
+          setActiveConvId(res.conversation_id);
+          setChatMessages((prev) => [
+            ...prev.filter((m) => m.id !== tempUserId && m.id !== tempBotId),
+            res.user_message,
+            res.assistant_message,
+          ]);
+          void refreshAll();
+        },
+      );
+    } catch (err) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== tempBotId));
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChatBusy(false);
+    }
+  };
 
   const createAndOpenTask = async (title: string, description: string) => {
     if (!token) {
@@ -241,9 +337,14 @@ export function App() {
           <button
             className="btn btn-yellow"
             onClick={() => {
-              setTab("tasks");
-              setSelectedId(null);
-              setShowNewComposer(true);
+              if (tab === "chat") {
+                setActiveConvId(null);
+                setChatMessages([]);
+              } else {
+                setTab("tasks");
+                setSelectedId(null);
+                setShowNewComposer(true);
+              }
             }}
           >
             + New
@@ -333,99 +434,175 @@ export function App() {
         {/* Main View */}
         <main className="content-area">
           {tab === "chat" && (
-            <div className="chat-screen">
-              <div className="chat-hero">
-                <div className="hero-title">
-                  <NexoraLogo size={52} />
-                  <div>
-                    <div style={{ fontSize: 22, fontWeight: 800 }}>NEXORA</div>
-                    <div className="muted">Local autonomous intelligence</div>
+            <div className="chat-split">
+              <aside className="tasks-list-pane">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>Chats ({conversations.length})</strong>
+                  <button
+                    className="btn btn-yellow"
+                    onClick={() => {
+                      setActiveConvId(null);
+                      setChatMessages([]);
+                    }}
+                  >
+                    + New
+                  </button>
+                </div>
+                {conversations.length === 0 ? (
+                  <div className="muted">No conversations yet.</div>
+                ) : (
+                  conversations.map((c) => (
+                    <div
+                      key={c.id}
+                      className={`task-row ${activeConvId === c.id ? "active" : ""}`}
+                      onClick={() => {
+                        setActiveConvId(c.id);
+                        void client
+                          .listMessages(c.id)
+                          .then(setChatMessages)
+                          .catch((e) =>
+                            setError(e instanceof Error ? e.message : String(e)),
+                          );
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{c.title}</div>
+                      <div className="muted" style={{ marginTop: 3 }}>
+                        {c.exclude_from_learning ? "Learning Excluded" : "Context Active"}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </aside>
+
+              <div className="chat-screen">
+              {error && (
+                <div className="error-banner" style={{ width: "100%", maxWidth: 720, marginBottom: 10 }}>
+                  {error}
+                </div>
+              )}
+
+              {chatMessages.length === 0 ? (
+                <div className="chat-hero">
+                  <div className="hero-title">
+                    <NexoraLogo size={52} />
+                    <div>
+                      <div style={{ fontSize: 22, fontWeight: 800 }}>NEXORA</div>
+                      <div className="muted">Local autonomous intelligence</div>
+                    </div>
+                  </div>
+
+                  <div className="hero-grid">
+                    <button
+                      className="prompt-card"
+                      onClick={() =>
+                        void createAndOpenTask(
+                          "Organize Workspace",
+                          "Inspect and organize files in my workspace",
+                        )
+                      }
+                    >
+                      <span className="tag tag-workspace">WORKSPACE</span>
+                      <div style={{ fontWeight: 700, marginTop: 8 }}>
+                        Organize Workspace
+                      </div>
+                      <div className="muted" style={{ marginTop: 4 }}>
+                        Organize files in my workspace
+                      </div>
+                    </button>
+
+                    <button
+                      className="prompt-card"
+                      onClick={() =>
+                        void createAndOpenTask(
+                          "Search Knowledge",
+                          "Search my indexed notes and summarize key architecture decisions",
+                        )
+                      }
+                    >
+                      <span className="tag tag-memory">MEMORY &amp; RAG</span>
+                      <div style={{ fontWeight: 700, marginTop: 8 }}>
+                        Search Knowledge
+                      </div>
+                      <div className="muted" style={{ marginTop: 4 }}>
+                        Search my indexed notes and summarize key architecture decisions
+                      </div>
+                    </button>
+
+                    <button
+                      className="prompt-card"
+                      onClick={() =>
+                        void createAndOpenTask(
+                          "Run Governed Command",
+                          "Check the workspace directory and run diagnostics",
+                        )
+                      }
+                    >
+                      <span className="tag tag-auto">AUTOMATION</span>
+                      <div style={{ fontWeight: 700, marginTop: 8 }}>
+                        Run Governed Command
+                      </div>
+                      <div className="muted" style={{ marginTop: 4 }}>
+                        Check the workspace directory and run diagnostics
+                      </div>
+                    </button>
+
+                    <button
+                      className="prompt-card"
+                      onClick={() =>
+                        void createAndOpenTask(
+                          "Local Code Research",
+                          "Read and summarize local documentation safely",
+                        )
+                      }
+                    >
+                      <span className="tag tag-research">RESEARCH</span>
+                      <div style={{ fontWeight: 700, marginTop: 8 }}>
+                        Local Code Research
+                      </div>
+                      <div className="muted" style={{ marginTop: 4 }}>
+                        Read and summarize local documentation safely
+                      </div>
+                    </button>
                   </div>
                 </div>
-
-                <div className="hero-grid">
-                  <button
-                    className="prompt-card"
-                    onClick={() =>
-                      void createAndOpenTask(
-                        "Organize Workspace",
-                        "Inspect and organize files in my workspace",
-                      )
-                    }
-                  >
-                    <span className="tag tag-workspace">WORKSPACE</span>
-                    <div style={{ fontWeight: 700, marginTop: 8 }}>
-                      Organize Workspace
+              ) : (
+                <div className="chat-thread">
+                  {chatMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`chat-bubble ${m.role === "user" ? "user" : "assistant"}`}
+                    >
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 800,
+                          letterSpacing: "0.04em",
+                          marginBottom: 6,
+                          color: m.role === "user" ? "#111827" : "var(--ink)",
+                        }}
+                      >
+                        {m.role === "user" ? (
+                          <strong>YOU</strong>
+                        ) : (
+                          <strong>
+                            NEXORA{m.model_id ? ` · ${m.model_id}` : ""}
+                          </strong>
+                        )}
+                      </div>
+                      <MarkdownText text={m.content} />
                     </div>
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Organize files in my workspace
-                    </div>
-                  </button>
-
-                  <button
-                    className="prompt-card"
-                    onClick={() =>
-                      void createAndOpenTask(
-                        "Search Knowledge",
-                        "Search my indexed notes and summarize key architecture decisions",
-                      )
-                    }
-                  >
-                    <span className="tag tag-memory">MEMORY &amp; RAG</span>
-                    <div style={{ fontWeight: 700, marginTop: 8 }}>
-                      Search Knowledge
-                    </div>
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Search my indexed notes and summarize key architecture decisions
-                    </div>
-                  </button>
-
-                  <button
-                    className="prompt-card"
-                    onClick={() =>
-                      void createAndOpenTask(
-                        "Run Governed Command",
-                        "Check the workspace directory and run diagnostics",
-                      )
-                    }
-                  >
-                    <span className="tag tag-auto">AUTOMATION</span>
-                    <div style={{ fontWeight: 700, marginTop: 8 }}>
-                      Run Governed Command
-                    </div>
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Check the workspace directory and run diagnostics
-                    </div>
-                  </button>
-
-                  <button
-                    className="prompt-card"
-                    onClick={() =>
-                      void createAndOpenTask(
-                        "Local Code Research",
-                        "Read and summarize local documentation safely",
-                      )
-                    }
-                  >
-                    <span className="tag tag-research">RESEARCH</span>
-                    <div style={{ fontWeight: 700, marginTop: 8 }}>
-                      Local Code Research
-                    </div>
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Read and summarize local documentation safely
-                    </div>
-                  </button>
+                  ))}
                 </div>
-              </div>
+              )}
 
               <form
                 className="composer-dock"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!chatInput.trim()) return;
+                  if (!chatInput.trim() || chatBusy) return;
                   const text = chatInput.trim();
                   setChatInput("");
-                  void createAndOpenTask(text, text);
+                  void handleSendChat(text);
                 }}
               >
                 <input
@@ -436,12 +613,13 @@ export function App() {
                   onChange={(e) => setChatInput(e.target.value)}
                 />
                 <span className="btn" style={{ cursor: "default" }}>
-                  {isOnline ? "Ready" : "Idle"}
+                  {chatBusy ? "Thinking" : isOnline ? "Ready" : "Idle"}
                 </span>
-                <button className="btn btn-yellow" type="submit">
+                <button className="btn btn-yellow" type="submit" disabled={chatBusy}>
                   Send
                 </button>
               </form>
+              </div>
             </div>
           )}
 
@@ -775,6 +953,11 @@ export function App() {
                       ? `${sidecar.available_models.length} models · ${sidecar.healthy ? "Sidecar Healthy" : sidecar.running ? "Starting..." : "Stopped"}`
                       : "llama.cpp · GGUF"}
                   </span>
+                  {sidecar && (
+                    <span className="tag tag-auto">
+                      {sidecar.nvidia_gpu_detected ? "NVIDIA CUDA Ready" : "CPU Mode"}
+                    </span>
+                  )}
                 </div>
                 <div className="row">
                   <button
@@ -796,7 +979,18 @@ export function App() {
                   >
                     Stop Sidecar
                   </button>
-                  <button className="btn" onClick={() => void refreshAll()}>
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      void client
+                        .updateModelsConfig({ models_dir: modelsDir, restart: false })
+                        .then((sc) => {
+                          setSidecar(sc);
+                          setModelsDir(sc.models_dir);
+                        })
+                        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                    }
+                  >
                     Scan
                   </button>
                 </div>
@@ -805,33 +999,298 @@ export function App() {
               {error && <div className="error-banner">{error}</div>}
 
               <div className="neo-card">
-                <strong>Embedded llama-server Sidecar</strong>
-                <div className="muted" style={{ marginTop: 6 }}>
-                  Binary: <code>{sidecar?.binary_path ?? "bin/llama-server"}</code> · Port:{" "}
-                  <code>127.0.0.1:{sidecar?.port ?? 8081}</code> · CUDA GPU Layers:{" "}
-                  <code>{sidecar?.gpu_layers ?? -1}</code>
-                </div>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Active Model: <code>{sidecar?.model_path ?? "models/*.gguf"}</code>
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!token) return;
+                    const trimmed = modelsDir.trim();
+                    localStorage.setItem("nexora_models_dir", trimmed);
+                    void client
+                      .updateModelsConfig({ models_dir: trimmed, restart: false })
+                      .then((sc) => {
+                        setSidecar(sc);
+                        setModelsDir(sc.models_dir);
+                      })
+                      .catch((err) =>
+                        setError(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  <strong style={{ whiteSpace: "nowrap" }}>Models folder</strong>
+                  <input
+                    id="models-dir-top"
+                    name="modelsDirTop"
+                    className="neo-input"
+                    style={{ flex: 1, minWidth: 220 }}
+                    placeholder="Select or enter models folder path (e.g. D:\Models)"
+                    value={modelsDir}
+                    onChange={(e) => setModelsDir(e.target.value)}
+                  />
+                  <button className="btn btn-blue" type="submit" disabled={!token}>
+                    Apply &amp; Scan
+                  </button>
+                </form>
+              </div>
+
+              <div className="neo-card">
+                <strong>
+                  Installed Models ({sidecar?.discovered_models.length ?? 0})
+                </strong>
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {!sidecar || sidecar.discovered_models.length === 0 ? (
+                    <div className="muted">
+                      No <code>.gguf</code> files found in <code>{modelsDir}</code>. Enter a folder
+                      containing <code>.gguf</code> files above and click <strong>Apply &amp; Scan</strong>.
+                    </div>
+                  ) : (
+                    sidecar.discovered_models.map((m) => {
+                      const isActive = m.path === modelPath;
+                      const sizeLabel =
+                        m.size_bytes >= 1024 * 1024 * 1024
+                          ? `${(m.size_bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+                          : `${Math.max(1, Math.round(m.size_bytes / (1024 * 1024)))} MB`;
+                      return (
+                        <div
+                          key={m.path}
+                          className="row"
+                          style={{
+                            justifyContent: "space-between",
+                            padding: "8px 10px",
+                            border: "1.5px solid var(--border)",
+                            borderRadius: 8,
+                            background: isActive ? "var(--surface-alt)" : "transparent",
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 13 }}>{m.name}</div>
+                            <div className="muted">
+                              <code>{m.path}</code> · {sizeLabel}
+                            </div>
+                          </div>
+                          <button
+                            className={`btn ${isActive ? "btn-yellow" : "btn-blue"}`}
+                            disabled={!token}
+                            onClick={() => {
+                              const derivedId = m.name.replace(/\.gguf$/i, "");
+                              setModelPath(m.path);
+                              setModelId(derivedId);
+                              void client
+                                .updateModelsConfig({
+                                  compute_backend: computeBackend,
+                                  models_dir: modelsDir,
+                                  model_path: m.path,
+                                  model_id: derivedId,
+                                  quantization,
+                                  context_size: contextSize,
+                                  gpu_layers: gpuLayers,
+                                  port: llamaPort,
+                                  restart: true,
+                                })
+                                .then((sc) => {
+                                  setSidecar(sc);
+                                  setLlamaBin(sc.binary_path);
+                                })
+                                .catch((e) =>
+                                  setError(e instanceof Error ? e.message : String(e)),
+                                );
+                            }}
+                          >
+                            {isActive ? "Active ✓" : "Use Model"}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
               <div className="neo-card">
-                <strong>Installed Models (models/*.gguf)</strong>
-                <div style={{ marginTop: 8 }}>
-                  {!sidecar || sidecar.available_models.length === 0 ? (
-                    <div className="muted">
-                      No <code>.gguf</code> files found in <code>models/</code>. Place a GGUF model in{" "}
-                      <code>models/</code> and <code>llama-server</code> in <code>bin/</code>, then restart{" "}
-                      <code>nexora-server</code> or click <strong>Start Sidecar</strong>.
-                    </div>
-                  ) : (
-                    sidecar.available_models.map((m) => (
-                      <div key={m} style={{ padding: "4px 0", fontSize: 13 }}>
-                        <code>{m}</code>
-                      </div>
-                    ))
-                  )}
+                <strong>llama.cpp Sidecar Configuration</strong>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: 10,
+                    marginTop: 10,
+                  }}
+                >
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Compute Backend</div>
+                    <select
+                      id="compute-backend"
+                      name="computeBackend"
+                      className="neo-select"
+                      value={computeBackend}
+                      onChange={(e) =>
+                        setComputeBackend(e.target.value as "auto" | "cuda" | "cpu")
+                      }
+                    >
+                      <option value="auto">Auto (CUDA if NVIDIA GPU, else CPU)</option>
+                      <option value="cuda">CUDA (bin/cuda/llama-server)</option>
+                      <option value="cpu">CPU (bin/cpu/llama-server)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Models Folder</div>
+                    <input
+                      id="models-dir"
+                      name="modelsDir"
+                      className="neo-input"
+                      value={modelsDir}
+                      onChange={(e) => setModelsDir(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Select Discovered GGUF</div>
+                    <select
+                      id="model-select"
+                      name="modelSelect"
+                      className="neo-select"
+                      value={modelPath}
+                      onChange={(e) => setModelPath(e.target.value)}
+                    >
+                      <option value={modelPath}>{modelPath || "— select or enter path —"}</option>
+                      {(sidecar?.available_models ?? [])
+                        .filter((m) => m !== modelPath)
+                        .map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Model Path (.gguf)</div>
+                    <input
+                      id="model-path"
+                      name="modelPath"
+                      className="neo-input"
+                      value={modelPath}
+                      onChange={(e) => setModelPath(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Model ID</div>
+                    <input
+                      id="model-id"
+                      name="modelId"
+                      className="neo-input"
+                      value={modelId}
+                      onChange={(e) => setModelId(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Quantization Tier</div>
+                    <select
+                      id="model-quant"
+                      name="quantization"
+                      className="neo-select"
+                      value={quantization}
+                      onChange={(e) =>
+                        setQuantization(e.target.value as "Q4_K_M" | "IQ4_XS" | "UD-IQ3_XXS")
+                      }
+                    >
+                      <option value="Q4_K_M">Q4_K_M (4-bit primary)</option>
+                      <option value="IQ4_XS">IQ4_XS (4-bit compact)</option>
+                      <option value="UD-IQ3_XXS">UD-IQ3_XXS (3-bit dynamic)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Context Window (--ctx-size)</div>
+                    <input
+                      id="ctx-size"
+                      name="contextSize"
+                      type="number"
+                      className="neo-input"
+                      value={contextSize}
+                      onChange={(e) => setContextSize(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>CUDA GPU Layers (-ngl, -1 = all)</div>
+                    <input
+                      id="gpu-layers"
+                      name="gpuLayers"
+                      type="number"
+                      className="neo-input"
+                      value={gpuLayers}
+                      onChange={(e) => setGpuLayers(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>Sidecar Port (127.0.0.1)</div>
+                    <input
+                      id="llama-port"
+                      name="llamaPort"
+                      type="number"
+                      className="neo-input"
+                      value={llamaPort}
+                      onChange={(e) => setLlamaPort(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <div className="muted" style={{ marginBottom: 4 }}>llama-server Binary Path</div>
+                    <input
+                      id="llama-bin"
+                      name="llamaBin"
+                      className="neo-input"
+                      value={llamaBin}
+                      onChange={(e) => setLlamaBin(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="row" style={{ marginTop: 12 }}>
+                  <button
+                    className="btn"
+                    disabled={!token}
+                    onClick={() =>
+                      void client
+                        .updateModelsConfig({
+                          compute_backend: computeBackend,
+                          models_dir: modelsDir,
+                          model_path: modelPath,
+                          model_id: modelId,
+                          quantization,
+                          context_size: contextSize,
+                          gpu_layers: gpuLayers,
+                          port: llamaPort,
+                          restart: false,
+                        })
+                        .then((sc) => {
+                          setSidecar(sc);
+                          setLlamaBin(sc.binary_path);
+                        })
+                        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                    }
+                  >
+                    Apply Settings
+                  </button>
+                  <button
+                    className="btn btn-yellow"
+                    disabled={!token}
+                    onClick={() =>
+                      void client
+                        .updateModelsConfig({
+                          compute_backend: computeBackend,
+                          models_dir: modelsDir,
+                          model_path: modelPath,
+                          model_id: modelId,
+                          quantization,
+                          context_size: contextSize,
+                          gpu_layers: gpuLayers,
+                          port: llamaPort,
+                          restart: true,
+                        })
+                        .then((sc) => {
+                          setSidecar(sc);
+                          setLlamaBin(sc.binary_path);
+                        })
+                        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                    }
+                  >
+                    Apply &amp; Restart Sidecar
+                  </button>
                 </div>
               </div>
             </div>
