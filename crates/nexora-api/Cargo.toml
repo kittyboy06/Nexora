@@ -1,0 +1,23 @@
+[package]
+name = "nexora-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+nexora-domain = { path = "../nexora-domain" }
+nexora-orchestrator = { path = "../nexora-orchestrator" }
+nexora-storage = { path = "../nexora-storage" }
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower = "0.5"
