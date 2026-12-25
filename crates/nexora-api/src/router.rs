@@ -6,14 +6,15 @@ use crate::{
 use axum::{
     extract::{Path, Query, State},
     middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use nexora_domain::{
-    Approval, ApprovalId, Evidence, EventEnvelope, Objective, ObjectiveId, ObjectiveState, PlanId,
-    PlanVersion, StepId, StepState, TaskStep,
+    Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, Evidence, EventEnvelope,
+    MemoryCategory, MemoryId, MemoryItem, MemoryScope, MemorySourceType, MemoryStatus, Objective,
+    ObjectiveId, ObjectiveState, PlanId, PlanVersion, PolicyRule, StepId, StepState, TaskStep,
 };
-use nexora_llm::LlmProvider;
+use nexora_llm::{LlmProvider, SidecarStatus};
 use nexora_orchestrator::{
     AgentRunner, CreateObjectiveInput, Orchestrator, ProposePlanInput, RecordEvidenceInput,
     RequestApprovalInput,
@@ -27,6 +28,7 @@ use tower_http::cors::{Any, CorsLayer};
 pub struct AppState {
     pub orchestrator: Orchestrator,
     pub runner: AgentRunner,
+    pub llm: Arc<dyn LlmProvider>,
 }
 
 #[derive(Debug, Serialize)]
@@ -101,10 +103,11 @@ pub fn build_router(
     api_token: String,
 ) -> Router {
     let runtime = ExecutionRuntime::new(ToolRegistry::m2_readonly());
-    let runner = AgentRunner::new(orchestrator.clone(), llm, runtime, model_id);
+    let runner = AgentRunner::new(orchestrator.clone(), llm.clone(), runtime, model_id);
     let state = AppState {
         orchestrator,
         runner,
+        llm,
     };
     let auth = AuthToken(api_token);
 
@@ -132,6 +135,22 @@ pub fn build_router(
             post(decide_approval),
         )
         .route("/api/v1/objectives/{id}/evidence", post(record_evidence))
+        .route("/api/v1/conversations", get(list_conversations).post(create_conversation))
+        .route("/api/v1/conversations/search", get(search_messages))
+        .route("/api/v1/conversations/{id}", delete(delete_conversation))
+        .route("/api/v1/conversations/{id}/exclude", post(exclude_conversation))
+        .route(
+            "/api/v1/conversations/{id}/messages",
+            get(list_messages).post(append_message),
+        )
+        .route("/api/v1/memories", get(list_memories).post(create_memory))
+        .route("/api/v1/memories/{id}/confirm", post(confirm_memory))
+        .route("/api/v1/memories/{id}", delete(delete_memory))
+        .route("/api/v1/rules", get(list_rules).post(create_rule))
+        .route("/api/v1/rules/{id}/toggle", post(toggle_rule))
+        .route("/api/v1/models/status", get(models_status))
+        .route("/api/v1/models/start", post(models_start))
+        .route("/api/v1/models/stop", post(models_stop))
         .route("/api/v1/events", get(list_events))
         .route("/api/v1/events/ws", get(events_ws_handler))
         .layer(middleware::from_fn_with_state(auth, require_bearer_auth));
@@ -297,4 +316,226 @@ async fn list_events(
         q.objective_id,
         q.limit.min(1000),
     )?))
+}
+
+// ── Continuity Endpoints (M3) ───────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct CreateConversationRequest {
+    pub title: String,
+    #[serde(default)]
+    pub exclude_from_learning: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExcludeConversationRequest {
+    pub excluded: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AppendMessageRequest {
+    pub role: String,
+    pub content: String,
+    pub objective_id: Option<ObjectiveId>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateMemoryRequest {
+    pub category: MemoryCategory,
+    pub statement: String,
+    #[serde(default = "default_source_type")]
+    pub source_type: MemorySourceType,
+    pub source_ref: Option<String>,
+    #[serde(default = "default_confidence")]
+    pub confidence: f64,
+    #[serde(default = "default_scope")]
+    pub scope: MemoryScope,
+    pub scope_ref: Option<String>,
+    #[serde(default = "default_mem_status")]
+    pub status: MemoryStatus,
+}
+
+fn default_source_type() -> MemorySourceType {
+    MemorySourceType::Explicit
+}
+fn default_confidence() -> f64 {
+    0.9
+}
+fn default_scope() -> MemoryScope {
+    MemoryScope::Global
+}
+fn default_mem_status() -> MemoryStatus {
+    MemoryStatus::Active
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRuleRequest {
+    pub id: String,
+    pub title: String,
+    pub domain: String,
+    pub statement: String,
+    pub effect: String,
+    #[serde(default = "default_priority")]
+    pub priority: i32,
+    #[serde(default)]
+    pub rationale: String,
+}
+
+fn default_priority() -> i32 {
+    500
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToggleRuleRequest {
+    pub enabled: bool,
+}
+
+async fn list_conversations(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Conversation>>, ApiError> {
+    Ok(Json(state.orchestrator.list_conversations()?))
+}
+
+async fn create_conversation(
+    State(state): State<AppState>,
+    Json(req): Json<CreateConversationRequest>,
+) -> Result<Json<Conversation>, ApiError> {
+    Ok(Json(
+        state
+            .orchestrator
+            .create_conversation(&req.title, req.exclude_from_learning)?,
+    ))
+}
+
+async fn delete_conversation(
+    State(state): State<AppState>,
+    Path(id): Path<ConversationId>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    state.orchestrator.delete_conversation(id)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn exclude_conversation(
+    State(state): State<AppState>,
+    Path(id): Path<ConversationId>,
+    Json(req): Json<ExcludeConversationRequest>,
+) -> Result<Json<Conversation>, ApiError> {
+    Ok(Json(
+        state
+            .orchestrator
+            .set_conversation_learning_excluded(id, req.excluded)?,
+    ))
+}
+
+async fn list_messages(
+    State(state): State<AppState>,
+    Path(id): Path<ConversationId>,
+) -> Result<Json<Vec<ArchiveMessage>>, ApiError> {
+    Ok(Json(state.orchestrator.list_messages(id, 200)?))
+}
+
+async fn append_message(
+    State(state): State<AppState>,
+    Path(id): Path<ConversationId>,
+    Json(req): Json<AppendMessageRequest>,
+) -> Result<Json<ArchiveMessage>, ApiError> {
+    Ok(Json(state.orchestrator.append_message(
+        id,
+        &req.role,
+        &req.content,
+        req.objective_id,
+    )?))
+}
+
+async fn search_messages(
+    State(state): State<AppState>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<Vec<ArchiveMessage>>, ApiError> {
+    Ok(Json(state.orchestrator.search_messages(&q.q, 50)?))
+}
+
+async fn list_memories(State(state): State<AppState>) -> Result<Json<Vec<MemoryItem>>, ApiError> {
+    Ok(Json(state.orchestrator.list_memory_items()?))
+}
+
+async fn create_memory(
+    State(state): State<AppState>,
+    Json(req): Json<CreateMemoryRequest>,
+) -> Result<Json<MemoryItem>, ApiError> {
+    Ok(Json(state.orchestrator.create_memory_item(
+        req.category,
+        &req.statement,
+        req.source_type,
+        req.source_ref.as_deref(),
+        req.confidence,
+        req.scope,
+        req.scope_ref.as_deref(),
+        req.status,
+    )?))
+}
+
+async fn confirm_memory(
+    State(state): State<AppState>,
+    Path(id): Path<MemoryId>,
+) -> Result<Json<MemoryItem>, ApiError> {
+    Ok(Json(state.orchestrator.confirm_memory_item(id)?))
+}
+
+async fn delete_memory(
+    State(state): State<AppState>,
+    Path(id): Path<MemoryId>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    state.orchestrator.delete_memory_item(id)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn list_rules(State(state): State<AppState>) -> Result<Json<Vec<PolicyRule>>, ApiError> {
+    Ok(Json(state.orchestrator.list_policy_rules()?))
+}
+
+async fn create_rule(
+    State(state): State<AppState>,
+    Json(req): Json<CreateRuleRequest>,
+) -> Result<Json<PolicyRule>, ApiError> {
+    Ok(Json(state.orchestrator.create_user_policy_rule(
+        &req.id,
+        &req.title,
+        &req.domain,
+        &req.statement,
+        &req.effect,
+        req.priority,
+        &req.rationale,
+    )?))
+}
+
+async fn toggle_rule(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ToggleRuleRequest>,
+) -> Result<Json<PolicyRule>, ApiError> {
+    Ok(Json(state.orchestrator.toggle_policy_rule(&id, req.enabled)?))
+}
+
+async fn models_status(State(state): State<AppState>) -> Json<SidecarStatus> {
+    Json(state.llm.sidecar_status().await)
+}
+
+async fn models_start(
+    State(state): State<AppState>,
+) -> Result<Json<SidecarStatus>, ApiError> {
+    state.llm.start_sidecar().await.map_err(|e| ApiError {
+        status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        message: e.to_string(),
+    })?;
+    Ok(Json(state.llm.sidecar_status().await))
+}
+
+async fn models_stop(State(state): State<AppState>) -> Json<SidecarStatus> {
+    let _ = state.llm.unload().await;
+    Json(state.llm.sidecar_status().await)
 }

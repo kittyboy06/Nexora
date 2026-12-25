@@ -1,4 +1,4 @@
-use crate::{BoxFuture, InferenceRequest, InferenceResponse, LlmError, LlmProvider};
+use crate::{BoxFuture, InferenceRequest, InferenceResponse, LlmError, LlmProvider, SidecarStatus};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +33,25 @@ impl LlmProvider for MockLlmProvider {
                 finish_reason: "stop".to_string(),
                 latency_ms: 1,
             })
+        })
+    }
+
+    fn start_sidecar(&self) -> BoxFuture<'_, Result<(), LlmError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn sidecar_status(&self) -> BoxFuture<'_, SidecarStatus> {
+        Box::pin(async {
+            SidecarStatus {
+                running: true,
+                healthy: true,
+                binary_path: "mock".into(),
+                model_path: "mock.gguf".into(),
+                model_id: "mock-qwen".into(),
+                port: 0,
+                gpu_layers: 0,
+                available_models: vec!["mock.gguf".into()],
+            }
         })
     }
 

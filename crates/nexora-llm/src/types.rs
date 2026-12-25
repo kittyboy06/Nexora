@@ -77,11 +77,25 @@ pub struct InferenceResponse {
     pub latency_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidecarStatus {
+    pub running: bool,
+    pub healthy: bool,
+    pub binary_path: String,
+    pub model_path: String,
+    pub model_id: String,
+    pub port: u16,
+    pub gpu_layers: i32,
+    pub available_models: Vec<String>,
+}
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Provider-independent local inference interface.
 pub trait LlmProvider: Send + Sync {
     fn health_check(&self) -> BoxFuture<'_, Result<(), LlmError>>;
     fn generate(&self, req: InferenceRequest) -> BoxFuture<'_, Result<InferenceResponse, LlmError>>;
+    fn start_sidecar(&self) -> BoxFuture<'_, Result<(), LlmError>>;
+    fn sidecar_status(&self) -> BoxFuture<'_, SidecarStatus>;
     fn unload(&self) -> BoxFuture<'_, Result<(), LlmError>>;
 }

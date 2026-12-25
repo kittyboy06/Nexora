@@ -1,9 +1,11 @@
 use crate::OrchestratorError;
 use chrono::Utc;
 use nexora_domain::{
-    Approval, ApprovalId, ApprovalStatus, CorrelationId, DomainError, Evidence, EvidenceId,
-    EventEnvelope, NewEvent, Objective, ObjectiveId, ObjectiveState, OperatingMode, PlanId,
-    PlanVersion, RiskTier, StepId, StepState, TaskStep,
+    Approval, ApprovalId, ApprovalStatus, ArchiveMessage, Conversation, ConversationId,
+    CorrelationId, DomainError, Evidence, EvidenceId, EventEnvelope, MemoryCategory, MemoryId,
+    MemoryItem, MemoryScope, MemorySourceType, MemoryStatus, NewEvent, Objective, ObjectiveId,
+    ObjectiveState, OperatingMode, PlanId, PlanVersion, PolicyRule, RiskTier, StepId, StepState,
+    TaskStep,
 };
 use nexora_storage::SqliteStore;
 use serde::Deserialize;
@@ -620,6 +622,170 @@ impl Orchestrator {
         limit: usize,
     ) -> Result<Vec<EventEnvelope>, OrchestratorError> {
         Ok(self.store.list_events_since(since_sequence, objective_id, limit)?)
+    }
+
+    // ── Continuity Systems (M3) ─────────────────────────────────────────────
+
+    pub fn create_conversation(
+        &self,
+        title: &str,
+        exclude_from_learning: bool,
+    ) -> Result<Conversation, OrchestratorError> {
+        let conv = self.store.create_conversation(title, exclude_from_learning)?;
+        let ev = NewEvent::new(
+            "conversation.created",
+            "orchestrator",
+            "conversation",
+            conv.id.to_string(),
+            None,
+            CorrelationId::new(),
+            json!({ "title": conv.title, "exclude_from_learning": conv.exclude_from_learning }),
+        );
+        if let Ok(env) = self.store.append_event(&ev) {
+            self.emit(env);
+        }
+        Ok(conv)
+    }
+
+    pub fn list_conversations(&self) -> Result<Vec<Conversation>, OrchestratorError> {
+        Ok(self.store.list_conversations()?)
+    }
+
+    pub fn set_conversation_learning_excluded(
+        &self,
+        id: ConversationId,
+        excluded: bool,
+    ) -> Result<Conversation, OrchestratorError> {
+        Ok(self.store.set_conversation_learning_excluded(id, excluded)?)
+    }
+
+    pub fn delete_conversation(&self, id: ConversationId) -> Result<(), OrchestratorError> {
+        Ok(self.store.delete_conversation(id)?)
+    }
+
+    pub fn append_message(
+        &self,
+        conversation_id: ConversationId,
+        role: &str,
+        content: &str,
+        objective_id: Option<ObjectiveId>,
+    ) -> Result<ArchiveMessage, OrchestratorError> {
+        Ok(self
+            .store
+            .append_message(conversation_id, role, content, objective_id, None, None)?)
+    }
+
+    pub fn list_messages(
+        &self,
+        conversation_id: ConversationId,
+        limit: usize,
+    ) -> Result<Vec<ArchiveMessage>, OrchestratorError> {
+        Ok(self.store.list_messages(conversation_id, limit)?)
+    }
+
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ArchiveMessage>, OrchestratorError> {
+        Ok(self.store.search_messages(query, limit)?)
+    }
+
+    pub fn create_memory_item(
+        &self,
+        category: MemoryCategory,
+        statement: &str,
+        source_type: MemorySourceType,
+        source_ref: Option<&str>,
+        confidence: f64,
+        scope: MemoryScope,
+        scope_ref: Option<&str>,
+        status: MemoryStatus,
+    ) -> Result<MemoryItem, OrchestratorError> {
+        let item = self.store.create_memory_item(
+            category,
+            statement,
+            source_type,
+            source_ref,
+            confidence,
+            scope,
+            scope_ref,
+            status,
+        )?;
+        let ev = NewEvent::new(
+            "memory.candidate_created",
+            "orchestrator",
+            "memory",
+            item.id.to_string(),
+            None,
+            CorrelationId::new(),
+            json!({ "category": item.category, "status": item.status, "statement": item.statement }),
+        );
+        if let Ok(env) = self.store.append_event(&ev) {
+            self.emit(env);
+        }
+        Ok(item)
+    }
+
+    pub fn list_memory_items(&self) -> Result<Vec<MemoryItem>, OrchestratorError> {
+        Ok(self.store.list_memory_items()?)
+    }
+
+    pub fn retrieve_relevant_memories(
+        &self,
+        query: &str,
+        scope_ref: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryItem>, OrchestratorError> {
+        Ok(self.store.retrieve_relevant_memories(query, scope_ref, limit)?)
+    }
+
+    pub fn confirm_memory_item(&self, id: MemoryId) -> Result<MemoryItem, OrchestratorError> {
+        let item = self.store.confirm_memory_item(id)?;
+        let ev = NewEvent::new(
+            "memory.accepted",
+            "orchestrator",
+            "memory",
+            item.id.to_string(),
+            None,
+            CorrelationId::new(),
+            json!({ "memory_id": item.id, "version": item.version }),
+        );
+        if let Ok(env) = self.store.append_event(&ev) {
+            self.emit(env);
+        }
+        Ok(item)
+    }
+
+    pub fn delete_memory_item(&self, id: MemoryId) -> Result<(), OrchestratorError> {
+        Ok(self.store.delete_memory_item(id)?)
+    }
+
+    pub fn list_policy_rules(&self) -> Result<Vec<PolicyRule>, OrchestratorError> {
+        Ok(self.store.list_policy_rules()?)
+    }
+
+    pub fn create_user_policy_rule(
+        &self,
+        id: &str,
+        title: &str,
+        domain: &str,
+        statement: &str,
+        effect: &str,
+        priority: i32,
+        rationale: &str,
+    ) -> Result<PolicyRule, OrchestratorError> {
+        Ok(self
+            .store
+            .create_user_policy_rule(id, title, domain, statement, effect, priority, rationale)?)
+    }
+
+    pub fn toggle_policy_rule(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<PolicyRule, OrchestratorError> {
+        Ok(self.store.toggle_policy_rule(id, enabled)?)
     }
 }
 

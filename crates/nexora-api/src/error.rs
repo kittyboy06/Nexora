@@ -36,6 +36,10 @@ impl From<OrchestratorError> for ApiError {
                 status: StatusCode::CONFLICT,
                 message: err.to_string(),
             },
+            OrchestratorError::Storage(StorageError::CorruptData(m)) => Self {
+                status: StatusCode::FORBIDDEN,
+                message: m,
+            },
             OrchestratorError::Storage(e) => Self {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 message: e.to_string(),

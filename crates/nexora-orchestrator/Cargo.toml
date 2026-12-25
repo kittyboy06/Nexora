@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 chrono.workspace = true
+nexora-context = { path = "../nexora-context" }
 nexora-domain = { path = "../nexora-domain" }
 nexora-llm = { path = "../nexora-llm" }
 nexora-storage = { path = "../nexora-storage" }

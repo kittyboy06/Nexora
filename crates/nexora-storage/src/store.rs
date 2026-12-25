@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 /// Thread-safe embedded SQLite repository with WAL mode, foreign keys, and transactional event log.
 #[derive(Clone)]
 pub struct SqliteStore {
-    conn: Arc<Mutex<Connection>>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
 }
 
 impl SqliteStore {

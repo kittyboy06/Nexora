@@ -1,4 +1,5 @@
 use crate::{Orchestrator, OrchestratorError, RecordEvidenceInput, RequestApprovalInput};
+use nexora_context::{ContextAssembler, ContextInput};
 use nexora_domain::{ObjectiveId, ObjectiveState, RiskTier, StepState};
 use nexora_llm::{ChatMessage, InferenceRequest, LlmProvider};
 use nexora_tools::{ExecutionRuntime, ToolError, ToolInvocation};
@@ -94,18 +95,25 @@ impl AgentRunner {
                 .transition_step(step.id, StepState::Running, "agent executing step")?;
 
             let mut observations: Vec<String> = Vec::new();
-            let tools_desc = serde_json::to_string(&self.runtime.registry().list())
-                .unwrap_or_else(|_| "[]".into());
+            let tools = self.runtime.registry().list();
+            let policy_rules = self.orchestrator.list_policy_rules().unwrap_or_default();
+            let memories = self
+                .orchestrator
+                .retrieve_relevant_memories(&format!("{} {}", current_obj.title, step.goal), Some(&current_obj.workspace_scope), 5)
+                .unwrap_or_default();
+            let assembler = ContextAssembler;
 
             loop {
-                let prompt = format!(
-                    "Objective: {}\nStep Goal: {}\nWorkspace: {}\nAvailable Tools: {}\nObservations:\n{}\n\nRespond ONLY with JSON matching one of:\n{{\"action\":\"call_tool\",\"tool_id\":\"...\",\"arguments\":{{...}}}}\n{{\"action\":\"complete_step\",\"summary\":\"...\"}}\n{{\"action\":\"blocked\",\"reason\":\"...\"}}",
-                    current_obj.title,
-                    step.goal,
-                    current_obj.workspace_scope,
-                    tools_desc,
-                    if observations.is_empty() { "None".to_string() } else { observations.join("\n") }
-                );
+                let ctx = assembler.assemble(&ContextInput {
+                    objective: &current_obj,
+                    step: &step,
+                    policy_rules: &policy_rules,
+                    memories: &memories,
+                    conversation_excerpts: &[],
+                    tools: &tools,
+                    observations: &observations,
+                    max_chars: 16_000,
+                });
 
                 let resp = match self
                     .llm
@@ -114,11 +122,11 @@ impl AgentRunner {
                         messages: vec![
                             ChatMessage {
                                 role: "system".into(),
-                                content: "You are NEXORA, a local autonomous agent. Propose one structured action per turn.".into(),
+                                content: ctx.system_prompt,
                             },
                             ChatMessage {
                                 role: "user".into(),
-                                content: prompt,
+                                content: ctx.user_prompt,
                             },
                         ],
                         json_schema: None,

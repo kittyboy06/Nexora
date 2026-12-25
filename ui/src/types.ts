@@ -117,3 +117,49 @@ export interface HealthResponse {
   version: string;
   database: string;
 }
+
+export interface Conversation {
+  id: string;
+  title: string;
+  exclude_from_learning: boolean;
+  archived: boolean;
+  deleted: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  category: string;
+  statement: string;
+  source_type: string;
+  confidence: number;
+  scope: string;
+  status: string;
+  version: number;
+  created_at: string;
+}
+
+export interface PolicyRule {
+  id: string;
+  title: string;
+  domain: string;
+  statement: string;
+  effect: string;
+  priority: number;
+  scope: string;
+  enabled: boolean;
+  immutable: boolean;
+  version: number;
+}
+
+export interface SidecarStatus {
+  running: boolean;
+  healthy: boolean;
+  binary_path: string;
+  model_path: string;
+  model_id: string;
+  port: number;
+  gpu_layers: number;
+  available_models: string[];
+}

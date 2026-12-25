@@ -49,3 +49,4 @@ define_id!(ArtifactId);
 define_id!(EvidenceId);
 define_id!(EventId);
 define_id!(CorrelationId);
+define_id!(MemoryId);

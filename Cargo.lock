@@ -764,6 +764,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexora-context"
+version = "2.0.0-m1"
+dependencies = [
+ "chrono",
+ "nexora-domain",
+ "nexora-tools",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nexora-domain"
 version = "2.0.0-m1"
 dependencies = [
@@ -791,6 +802,7 @@ name = "nexora-orchestrator"
 version = "2.0.0-m1"
 dependencies = [
  "chrono",
+ "nexora-context",
  "nexora-domain",
  "nexora-llm",
  "nexora-storage",

@@ -1,0 +1,13 @@
+[package]
+name = "nexora-context"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-domain = { path = "../nexora-domain" }
+nexora-tools = { path = "../nexora-tools" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

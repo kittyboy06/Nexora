@@ -1,10 +1,14 @@
 import type {
   Approval,
+  Conversation,
   HealthResponse,
+  MemoryItem,
   Objective,
   ObjectiveDetail,
   ObjectiveState,
   OperatingMode,
+  PolicyRule,
+  SidecarStatus,
   StepState,
 } from "./types";
 
@@ -109,6 +113,89 @@ export class NexoraClient {
       method: "POST",
       body: JSON.stringify({ granted, decided_by: "user" }),
     });
+  }
+
+  // ── Continuity Systems (M3) ──
+  listConversations(): Promise<Conversation[]> {
+    return this.request("/api/v1/conversations");
+  }
+
+  createConversation(title: string): Promise<Conversation> {
+    return this.request("/api/v1/conversations", {
+      method: "POST",
+      body: JSON.stringify({ title, exclude_from_learning: false }),
+    });
+  }
+
+  appendMessage(
+    conversationId: string,
+    role: string,
+    content: string,
+    objective_id?: string,
+  ) {
+    return this.request(`/api/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ role, content, objective_id }),
+    });
+  }
+
+  excludeConversation(id: string, excluded: boolean): Promise<Conversation> {
+    return this.request(`/api/v1/conversations/${id}/exclude`, {
+      method: "POST",
+      body: JSON.stringify({ excluded }),
+    });
+  }
+
+  deleteConversation(id: string): Promise<void> {
+    return fetch(`${this.baseUrl}/api/v1/conversations/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${this.token}` },
+    }).then(() => undefined);
+  }
+
+  listMemories(): Promise<MemoryItem[]> {
+    return this.request("/api/v1/memories");
+  }
+
+  createMemory(statement: string, category = "explicit_preference"): Promise<MemoryItem> {
+    return this.request("/api/v1/memories", {
+      method: "POST",
+      body: JSON.stringify({ category, statement }),
+    });
+  }
+
+  confirmMemory(id: string): Promise<MemoryItem> {
+    return this.request(`/api/v1/memories/${id}/confirm`, { method: "POST" });
+  }
+
+  deleteMemory(id: string): Promise<void> {
+    return fetch(`${this.baseUrl}/api/v1/memories/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${this.token}` },
+    }).then(() => undefined);
+  }
+
+  listRules(): Promise<PolicyRule[]> {
+    return this.request("/api/v1/rules");
+  }
+
+  toggleRule(id: string, enabled: boolean): Promise<PolicyRule> {
+    return this.request(`/api/v1/rules/${id}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  modelsStatus(): Promise<SidecarStatus> {
+    return this.request("/api/v1/models/status");
+  }
+
+  startSidecar(): Promise<SidecarStatus> {
+    return this.request("/api/v1/models/start", { method: "POST" });
+  }
+
+  stopSidecar(): Promise<SidecarStatus> {
+    return this.request("/api/v1/models/stop", { method: "POST" });
   }
 
   wsUrl(sinceSequence: number, objectiveId?: string): string {
