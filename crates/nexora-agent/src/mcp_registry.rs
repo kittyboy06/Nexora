@@ -65,9 +65,12 @@ mod tests {
         let list = reg
             .upsert(McpServerConfig {
                 name: "fs".into(),
+                transport: "stdio".into(),
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
                 env: HashMap::new(),
+                url: None,
+                auth_vault_key: None,
             })
             .unwrap();
         assert_eq!(list.len(), 1);

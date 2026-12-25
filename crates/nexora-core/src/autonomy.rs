@@ -24,12 +24,59 @@ pub trait AppLifecycle: Send + Sync {
     fn close_by_name(&self, name: &str) -> Result<usize>;
 }
 
+/// Guards against inspecting or automating sensitive credential/security windows.
+pub struct WindowFocusGuard;
+
+impl WindowFocusGuard {
+    const BLOCKED_PROCESSES: &[&str] = &[
+        "1password",
+        "bitwarden",
+        "keepass",
+        "consent",
+        "credentialuibroker",
+        "taskmgr",
+        "sudo",
+        "securityagent",
+    ];
+
+    const BLOCKED_TITLES: &[&str] = &[
+        "windows security",
+        "credential manager",
+        "user account control",
+        "master password",
+        "keychain",
+    ];
+
+    /// Reject shielded process names or security-sensitive window titles.
+    pub fn check_target(target: &str) -> Result<()> {
+        let lower = target.to_lowercase();
+        for proc_name in Self::BLOCKED_PROCESSES {
+            if lower.contains(proc_name) {
+                return Err(NexoraError::PermissionDenied {
+                    os_setting: "WindowFocusGuard".into(),
+                    instructions: format!("Blocked automated access to shielded process '{proc_name}'."),
+                });
+            }
+        }
+        for title in Self::BLOCKED_TITLES {
+            if lower.contains(title) {
+                return Err(NexoraError::PermissionDenied {
+                    os_setting: "WindowFocusGuard".into(),
+                    instructions: format!("Blocked automated access to shielded window '{title}'."),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 /// OS-native implementation of [`DesktopInput`] and [`AppLifecycle`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsDesktopAutonomy;
 
 impl DesktopInput for OsDesktopAutonomy {
     fn focus_window(&self, title_substring: &str) -> Result<()> {
+        WindowFocusGuard::check_target(title_substring)?;
         #[cfg(target_os = "windows")]
         {
             let script = format!(

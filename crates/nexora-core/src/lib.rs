@@ -9,7 +9,7 @@ pub mod sandbox;
 pub mod vault;
 pub mod vision;
 
-pub use autonomy::{AppLifecycle, DesktopInput, OsDesktopAutonomy, RunningAppInfo};
+pub use autonomy::{AppLifecycle, DesktopInput, OsDesktopAutonomy, RunningAppInfo, WindowFocusGuard};
 pub use config::AppConfig;
 pub use db::Database;
 pub use error::{ErrorPayload, NexoraError, Result};

@@ -5,7 +5,7 @@ interface ApprovalModalProps {
   toolName: string;
   tier: RiskTier;
   reason: string;
-  onResolve: (requestId: string, approved: boolean) => void;
+  onResolve: (requestId: string, approved: boolean, allowSession?: boolean) => void;
 }
 
 export function ApprovalModal({
@@ -62,11 +62,16 @@ export function ApprovalModal({
 
         <div style={{ fontSize: "12px", color: "var(--muted)" }}>{reason}</div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-          <button className="btn danger" onClick={() => onResolve(requestId, false)}>
+        <div style={{ display: "grid", gridTemplateColumns: toolName === "email_send" ? "1fr 1fr" : "1fr 1fr 1fr", gap: "10px" }}>
+          <button className="btn danger" onClick={() => onResolve(requestId, false, false)}>
             Reject
           </button>
-          <button className="btn" onClick={() => onResolve(requestId, true)}>
+          {toolName !== "email_send" && (
+            <button className="btn secondary" onClick={() => onResolve(requestId, true, true)}>
+              Allow for Session
+            </button>
+          )}
+          <button className="btn" onClick={() => onResolve(requestId, true, false)}>
             Approve & execute
           </button>
         </div>

@@ -2,13 +2,18 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AgentEvent,
   BackendStatus,
+  CalendarEvent,
   Conversation,
   DownloadProgressPayload,
+  EmailConfig,
+  EmailMessage,
   GgufMetadata,
+  HfModelSummary,
   LocalModelInfo,
   McpServerConfig,
   McpToolInfo,
   MemoryEntry,
+  NoteEntry,
   RagChunk,
   ScheduledTask,
   ScreenFrame,
@@ -21,7 +26,7 @@ import type {
   ToolDescriptor,
   ToolLedgerEntry,
   UiElement,
-  HfModelSummary,
+  VoiceStatus,
 } from "../types";
 
 export const api = {
@@ -60,8 +65,8 @@ export const api = {
     });
   },
 
-  resolveToolApproval: (requestId: string, approved: boolean) =>
-    invoke<boolean>("resolve_tool_approval", { requestId, approved }),
+  resolveToolApproval: (requestId: string, approved: boolean, allowSession?: boolean) =>
+    invoke<boolean>("resolve_tool_approval", { requestId, approved, allowSession: allowSession ?? false }),
   cancelRun: (conversationId?: string) =>
     invoke<void>("cancel_run", { conversationId: conversationId ?? null }),
   exportConversationMarkdown: (conversationId: string) =>
@@ -130,4 +135,30 @@ export const api = {
       onProgress: channel,
     });
   },
+
+  listNotes: () => invoke<NoteEntry[]>("list_notes"),
+  createNote: (title: string, bodyMd: string, tags: string) =>
+    invoke<NoteEntry>("create_note", { title, bodyMd, tags }),
+  deleteNote: (id: string) => invoke<boolean>("delete_note", { id }),
+  listCalendarEvents: () => invoke<CalendarEvent[]>("list_calendar_events"),
+  addCalendarEvent: (title: string, dueEpoch: number) =>
+    invoke<CalendarEvent>("add_calendar_event", { title, dueEpoch }),
+  toggleCalendarEvent: (id: string) => invoke<boolean>("toggle_calendar_event", { id }),
+
+  listWorkspaceFiles: () => invoke<string[]>("list_workspace_files"),
+  readWorkspaceFile: (path: string) => invoke<string>("read_workspace_file", { path }),
+  writeWorkspaceFile: (path: string, content: string) =>
+    invoke<string>("write_workspace_file", { path, content }),
+
+  hasEmailConfig: () => invoke<boolean>("has_email_config"),
+  saveEmailConfig: (cfg: EmailConfig) => invoke<void>("save_email_config", { cfg }),
+  listEmailMessages: () => invoke<EmailMessage[]>("list_email_messages"),
+  sendEmailSmtp: (to: string, subject: string, body: string) =>
+    invoke<string>("send_email_smtp", { to, subject, body }),
+
+  getVoiceStatus: () => invoke<VoiceStatus>("get_voice_status"),
+  transcribeAudioWav: (wavBytes: number[]) =>
+    invoke<string>("transcribe_audio_wav", { wavBytes }),
+  synthesizeSpeechWav: (text: string) =>
+    invoke<number[]>("synthesize_speech_wav", { text }),
 };

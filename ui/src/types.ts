@@ -1,5 +1,55 @@
 export type ThemeMode = "dark" | "light" | "high-contrast";
-export type NavTab = "chat" | "tasks" | "tools" | "skills" | "models" | "mcp" | "settings";
+export type NavTab = "chat" | "tasks" | "tools" | "skills" | "models" | "mcp" | "notes" | "docs" | "inbox" | "settings";
+
+export interface NoteEntry {
+  id: string;
+  title: string;
+  body_md: string;
+  tags: string;
+  pinned: boolean;
+  updated_at: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  due_epoch: number;
+  completed: boolean;
+  rrule: string | null;
+  source: string;
+  created_at: string;
+}
+
+export interface EmailConfig {
+  imap_host: string;
+  imap_port: number;
+  smtp_host: string;
+  smtp_port: number;
+  username: string;
+  password: string;
+}
+
+export interface EmailMessage {
+  id: string;
+  uid: string;
+  sender: string;
+  subject: string;
+  body_text: string;
+  received_at: string;
+  summary: string | null;
+  tag: string | null;
+  is_read: boolean;
+}
+
+export interface VoiceStatus {
+  voice_dir: string;
+  stt_ready: boolean;
+  tts_ready: boolean;
+  stt_binary: string | null;
+  stt_model: string | null;
+  tts_binary: string | null;
+  tts_model: string | null;
+}
 
 export interface SystemStatus {
   app_name: string;

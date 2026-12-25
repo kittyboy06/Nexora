@@ -156,6 +156,49 @@ const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        version: 4,
+        name: "v2_1_productivity_compaction",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS conversation_summaries (
+            conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+            summary TEXT NOT NULL,
+            compacted_count INTEGER NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS notes (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            body_md TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS calendar_events (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            due_epoch INTEGER NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0,
+            rrule TEXT,
+            source TEXT NOT NULL DEFAULT 'local',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS email_messages (
+            id TEXT PRIMARY KEY,
+            uid TEXT NOT NULL,
+            sender TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body_text TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            summary TEXT,
+            tag TEXT,
+            is_read INTEGER NOT NULL DEFAULT 0
+        );
+    "#,
+    },
 ];
 
 impl Database {
@@ -250,9 +293,9 @@ mod tests {
     #[test]
     fn migrations_are_idempotent() {
         let db = Database::open_in_memory().expect("in-memory db");
-        assert_eq!(db.schema_version().unwrap(), 3);
+        assert_eq!(db.schema_version().unwrap(), 4);
         db.run_migrations().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 3);
+        assert_eq!(db.schema_version().unwrap(), 4);
     }
 
     #[test]

@@ -78,6 +78,11 @@ impl ToolRegistry {
             ToolDescriptor { name: "rag_query", category: "memory", tier: RiskTier::Tier0ReadOnly, description: "Search indexed RAG document chunks", args_schema: r#"{"query":"<keywords>"}"# },
             ToolDescriptor { name: "schedule_create", category: "scheduler", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a recurring background schedule", args_schema: r#"{"name":"<job_name>","interval_secs":3600,"prompt":"<task_prompt>"}"# },
             ToolDescriptor { name: "fleet_delegate", category: "fleet", tier: RiskTier::Tier1WorkspaceWrite, description: "Execute a multi-agent DAG of dependent subtasks in parallel waves", args_schema: r#"{"nodes":[{"id":"step1","role":"researcher","prompt":"...","depends_on":[]}]}"# },
+            ToolDescriptor { name: "note_create", category: "notes", tier: RiskTier::Tier1WorkspaceWrite, description: "Create a local markdown note with optional tags", args_schema: r#"{"title":"<title>","body_md":"<markdown>","tags":"<comma_tags>"}"# },
+            ToolDescriptor { name: "note_search", category: "notes", tier: RiskTier::Tier0ReadOnly, description: "Search saved notes by keyword or tag", args_schema: r#"{"query":"<keywords>"}"# },
+            ToolDescriptor { name: "reminder_add", category: "calendar", tier: RiskTier::Tier1WorkspaceWrite, description: "Add a calendar reminder at a Unix epoch timestamp", args_schema: r#"{"title":"<title>","due_epoch":1800000000}"# },
+            ToolDescriptor { name: "calendar_list", category: "calendar", tier: RiskTier::Tier0ReadOnly, description: "List upcoming calendar events and reminders", args_schema: "{}" },
+            ToolDescriptor { name: "email_search", category: "email", tier: RiskTier::Tier0ReadOnly, description: "Search locally cached email messages (fenced)", args_schema: r#"{"query":"<keywords>"}"# },
         ]
     }
 

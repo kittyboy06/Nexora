@@ -6,6 +6,7 @@ import type {
   HfModelSummary,
   LocalModelInfo,
   SidecarInfo,
+  VoiceStatus,
 } from "../types";
 
 function formatBytes(bytes: number): string {
@@ -42,6 +43,7 @@ export function ModelsView() {
   const [models, setModels] = useState<LocalModelInfo[]>([]);
   const [modelsDir, setModelsDir] = useState("");
   const [sidecar, setSidecar] = useState<SidecarInfo | null>(null);
+  const [voice, setVoice] = useState<VoiceStatus | null>(null);
   const [ggufMeta, setGgufMeta] = useState<Record<string, GgufMetadata>>({});
   const [showHf, setShowHf] = useState(false);
   const [hfQuery, setHfQuery] = useState("Qwen2.5 GGUF");
@@ -69,6 +71,7 @@ export function ModelsView() {
       .catch((e) => setError(String(e)));
     api.getModelsDir().then(setModelsDir).catch(() => {});
     api.getSidecarInfo().then(setSidecar).catch(() => {});
+    api.getVoiceStatus().then(setVoice).catch(() => {});
   };
 
   useEffect(() => {
@@ -250,6 +253,25 @@ export function ModelsView() {
             </div>
           </div>
         </div>
+      )}
+
+      {voice && (
+        <section className="neo-card" style={{ display: "grid", gap: "8px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong>Offline Voice Models (Whisper STT & Piper TTS)</strong>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <span className="status-pill" style={{ background: voice.stt_ready ? "var(--ok)" : "var(--surface-2)" }}>
+                STT: {voice.stt_ready ? "Ready" : "Missing"}
+              </span>
+              <span className="status-pill" style={{ background: voice.tts_ready ? "var(--ok)" : "var(--surface-2)" }}>
+                TTS: {voice.tts_ready ? "Ready" : "Missing"}
+              </span>
+            </div>
+          </div>
+          <div style={{ fontSize: "12px", color: "var(--muted)", fontFamily: "monospace" }}>
+            Voice Dir: {voice.voice_dir}
+          </div>
+        </section>
       )}
 
       <div

@@ -20,3 +20,4 @@ arboard = "3"
 sysinfo = "0.33"
 csv = "1"
 tokio-util = "0.7"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls-tls"] }

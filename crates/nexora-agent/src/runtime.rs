@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,8 +16,11 @@ use nexora_core::{
 use nexora_llm::{ChatMessage, LlamaSidecarSupervisor};
 
 use crate::cache::SemanticCache;
+use crate::compaction::ContextCompactor;
 use crate::conversation::ConversationStore;
+use crate::email::EmailService;
 use crate::memory::{MemoryEntry, MemoryStore};
+use crate::notes::NotesStore;
 use crate::rag::{RagChunk, RagPipeline};
 use crate::scheduler::SchedulerService;
 use crate::skills::SkillManager;
@@ -154,18 +157,27 @@ fn build_agent_system_prompt(
     prompt
 }
 
+struct PendingApproval {
+    tx: oneshot::Sender<bool>,
+    conversation_id: String,
+    tool_name: String,
+}
+
 /// Top-level agent runtime coordinating conversations, permissions, tools, and local LLM inference.
 pub struct AgentRuntime {
     pub config: AppConfig,
     pub db: Database,
     pub conversations: ConversationStore,
     pub memories: MemoryStore,
+    pub notes: NotesStore,
+    pub email: EmailService,
     pub rag: RagPipeline,
     pub cache: SemanticCache,
     pub scheduler: SchedulerService,
     pub tasks: TaskManager,
     pub ledger: ToolExecutionLedger,
-    pending_approvals: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    pending_approvals: Arc<Mutex<HashMap<String, PendingApproval>>>,
+    session_approvals: Arc<Mutex<HashSet<(String, String)>>>,
     active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
@@ -178,12 +190,15 @@ impl AgentRuntime {
             db: db.clone(),
             conversations: ConversationStore::new(db.clone()),
             memories: MemoryStore::new(db.clone()),
+            notes: NotesStore::new(db.clone()),
+            email: EmailService::new(db.clone()),
             rag,
             cache: SemanticCache::new(db.clone()),
             scheduler: SchedulerService::new(db.clone()),
             tasks: TaskManager::new(db.clone()),
             ledger: ToolExecutionLedger::new(db),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+            session_approvals: Arc::new(Mutex::new(HashSet::new())),
             active_runs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -214,11 +229,35 @@ impl AgentRuntime {
         tier: RiskTier,
         summary: &str,
         timeout: Duration,
+        emit: F,
+    ) -> Result<bool>
+    where
+        F: FnMut(AgentEvent),
+    {
+        self.authorize_tool_in_conversation("", tool_name, tier, summary, timeout, emit)
+            .await
+    }
+
+    pub async fn authorize_tool_in_conversation<F>(
+        &self,
+        conversation_id: &str,
+        tool_name: &str,
+        tier: RiskTier,
+        summary: &str,
+        timeout: Duration,
         mut emit: F,
     ) -> Result<bool>
     where
         F: FnMut(AgentEvent),
     {
+        if tool_name != "email_send"
+            && !conversation_id.is_empty()
+            && let Ok(guard) = self.session_approvals.lock()
+            && guard.contains(&(conversation_id.to_string(), tool_name.to_string()))
+        {
+            return Ok(true);
+        }
+
         match DefaultPermissionPolicy.evaluate(tool_name, tier, summary) {
             PermissionDecision::Allow => Ok(true),
             PermissionDecision::Deny { .. } => Ok(false),
@@ -230,7 +269,14 @@ impl AgentRuntime {
                         .pending_approvals
                         .lock()
                         .map_err(|_| NexoraError::Config("Approval mutex poisoned".into()))?;
-                    guard.insert(request_id.clone(), tx);
+                    guard.insert(
+                        request_id.clone(),
+                        PendingApproval {
+                            tx,
+                            conversation_id: conversation_id.to_string(),
+                            tool_name: tool_name.to_string(),
+                        },
+                    );
                 }
 
                 emit(AgentEvent::StateChanged {
@@ -258,10 +304,28 @@ impl AgentRuntime {
 
     /// Resolve an in-flight tool approval request from the UI.
     pub fn resolve_tool_approval(&self, request_id: &str, approved: bool) -> bool {
+        self.resolve_tool_approval_scoped(request_id, approved, false)
+    }
+
+    /// Resolve an in-flight tool approval request, optionally granting `AllowForSession`.
+    pub fn resolve_tool_approval_scoped(
+        &self,
+        request_id: &str,
+        approved: bool,
+        allow_session: bool,
+    ) -> bool {
         if let Ok(mut guard) = self.pending_approvals.lock()
-            && let Some(tx) = guard.remove(request_id)
+            && let Some(pending) = guard.remove(request_id)
         {
-            return tx.send(approved).is_ok();
+            if approved
+                && allow_session
+                && pending.tool_name != "email_send"
+                && !pending.conversation_id.is_empty()
+                && let Ok(mut sess) = self.session_approvals.lock()
+            {
+                sess.insert((pending.conversation_id, pending.tool_name));
+            }
+            return pending.tx.send(approved).is_ok();
         }
         false
     }
@@ -270,6 +334,20 @@ impl AgentRuntime {
     /// behind [`Self::authorize_tool`].
     pub async fn execute_governed_tool<F>(
         &self,
+        req: &ToolCallRequest,
+        workspace_root: &Path,
+        emit: F,
+    ) -> Result<(bool, String)>
+    where
+        F: FnMut(AgentEvent),
+    {
+        self.execute_governed_tool_in_conversation("", req, workspace_root, emit)
+            .await
+    }
+
+    pub async fn execute_governed_tool_in_conversation<F>(
+        &self,
+        conversation_id: &str,
         req: &ToolCallRequest,
         workspace_root: &Path,
         mut emit: F,
@@ -283,7 +361,14 @@ impl AgentRuntime {
         let summary = format!("{}({})", req.tool, req.args);
 
         let approved = self
-            .authorize_tool(&req.tool, tier, &summary, Duration::from_secs(60), &mut emit)
+            .authorize_tool_in_conversation(
+                conversation_id,
+                &req.tool,
+                tier,
+                &summary,
+                Duration::from_secs(60),
+                &mut emit,
+            )
             .await?;
 
         if !approved {
@@ -338,7 +423,7 @@ impl AgentRuntime {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 self.scheduler
-                    .create_schedule(name, interval, prompt, now)
+                    .create_task(name, interval, prompt, now)
                     .map(|s| format!("Scheduled '{}' ({}) every {}s", s.name, s.id, s.interval_secs))
             }
             "fleet_delegate" => {
@@ -361,6 +446,46 @@ impl AgentRuntime {
                         "outputs": out
                     }))?)
                 })
+            }
+            "note_create" => {
+                let title = req.args.get("title").and_then(|v| v.as_str()).unwrap_or("Untitled");
+                let body = req.args.get("body_md").and_then(|v| v.as_str()).unwrap_or("");
+                let tags = req.args.get("tags").and_then(|v| v.as_str()).unwrap_or("");
+                self.notes
+                    .create_note(title, body, tags)
+                    .map(|n| format!("Created note '{}' ({})", n.title, n.id))
+            }
+            "note_search" => {
+                let q = req.args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                self.notes
+                    .search_notes(q, 10)
+                    .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
+            }
+            "reminder_add" => {
+                let title = req.args.get("title").and_then(|v| v.as_str()).unwrap_or("Reminder");
+                let due = req
+                    .args
+                    .get("due_epoch")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or_else(|| {
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64 + 3600)
+                            .unwrap_or(0)
+                    });
+                self.notes
+                    .add_event(title, due, None)
+                    .map(|e| format!("Added reminder '{}' ({})", e.title, e.id))
+            }
+            "calendar_list" => self
+                .notes
+                .list_events()
+                .and_then(|v| Ok(serde_json::to_string_pretty(&v)?)),
+            "email_search" => {
+                let q = req.args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                let hits = self.email.search_messages(q, 10)?;
+                let fenced: Vec<String> = hits.iter().map(EmailService::fenced_for_llm).collect();
+                Ok(fenced.join("\n"))
             }
             _ => {
                 ToolRegistry::execute_and_record(
@@ -438,7 +563,7 @@ impl AgentRuntime {
         }
 
         // Best-effort embedding probe for semantic memory/RAG ranking (graceful fallback if unsupported).
-        let _prompt_embedding = llm.embed(&[user_prompt.to_string()]).await.ok();
+        let _prompt_embedding = llm.embed_texts(&[user_prompt.to_string()]).await.ok();
 
         let mut last_message_id = String::new();
         let mut used_tools = false;
@@ -480,19 +605,15 @@ impl AgentRuntime {
                 &skills_xml,
             );
             let history = self.conversations.get_messages(conversation_id)?;
-            let mut chat_messages: Vec<ChatMessage> = Vec::with_capacity(history.len() + 1);
-            if history.first().map(|m| m.role.as_str()) != Some("system") {
+            let compacted = ContextCompactor::prepare_window(&self.db, conversation_id, &history, 8192)?;
+            let mut chat_messages: Vec<ChatMessage> = Vec::with_capacity(compacted.len() + 1);
+            if compacted.first().map(|m| m.role.as_str()) != Some("system") {
                 chat_messages.push(ChatMessage {
                     role: "system".to_string(),
                     content: system_prompt,
                 });
             }
-            for m in history {
-                chat_messages.push(ChatMessage {
-                    role: m.role,
-                    content: m.content,
-                });
-            }
+            chat_messages.extend(compacted);
 
             emit(AgentEvent::StateChanged {
                 state: AgentState::Executing,
@@ -547,7 +668,12 @@ impl AgentRuntime {
             if let Some(tool_req) = parse_tool_call(&raw_full) {
                 used_tools = true;
                 let (_ok, output) = self
-                    .execute_governed_tool(&tool_req, &workspace_root, &mut emit)
+                    .execute_governed_tool_in_conversation(
+                        conversation_id,
+                        &tool_req,
+                        &workspace_root,
+                        &mut emit,
+                    )
                     .await?;
                 self.conversations.append_message(
                     conversation_id,

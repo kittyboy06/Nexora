@@ -185,9 +185,9 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
     }
   };
 
-  const handleApproval = async (requestId: string, approved: boolean) => {
+  const handleApproval = async (requestId: string, approved: boolean, allowSession?: boolean) => {
     setApproval(null);
-    await api.resolveToolApproval(requestId, approved);
+    await api.resolveToolApproval(requestId, approved, allowSession);
   };
 
   const filteredConversations = conversations.filter((c) =>
@@ -395,9 +395,30 @@ export function ChatView({ newChatSignal = 0 }: ChatViewProps) {
                           local-llm
                         </span>
                       </div>
-                      <span style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "monospace" }}>
-                        {formatTime(m.created_at)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <button
+                          className="btn secondary"
+                          style={{ padding: "2px 8px", fontSize: "11px" }}
+                          title="Speak message offline (Piper TTS)"
+                          onClick={() => {
+                            void api
+                              .synthesizeSpeechWav(m.content)
+                              .then((bytes) => {
+                                const blob = new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
+                                const url = URL.createObjectURL(blob);
+                                const audio = new Audio(url);
+                                audio.onended = () => URL.revokeObjectURL(url);
+                                void audio.play();
+                              })
+                              .catch((e) => setError(String(e)));
+                          }}
+                        >
+                          Speak
+                        </button>
+                        <span style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "monospace" }}>
+                          {formatTime(m.created_at)}
+                        </span>
+                      </div>
                     </div>
                     <MessageContent text={m.content} />
                   </div>

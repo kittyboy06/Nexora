@@ -10,10 +10,10 @@ use tauri::ipc::Channel;
 use tokio::sync::Mutex;
 
 use nexora_agent::{
-    AgentEvent, AgentRuntime, Conversation, McpClientSession, McpRegistry, McpServerConfig,
-    McpToolInfo, MemoryEntry, RagChunk, ResearchService, ScheduledTask, SkillManager,
-    SkillMetadata, StoredMessage, TaskRecord, TaskStepRecord, ToolDescriptor, ToolLedgerEntry,
-    ToolRegistry,
+    AgentEvent, AgentRuntime, CalendarEvent, Conversation, EmailConfig, EmailMessage, EmailService,
+    FilesystemTool, McpClientSession, McpRegistry, McpServerConfig, McpToolInfo, MemoryEntry,
+    NoteEntry, RagChunk, ResearchService, ScheduledTask, SkillManager, SkillMetadata,
+    StoredMessage, TaskRecord, TaskStepRecord, ToolDescriptor, ToolLedgerEntry, ToolRegistry,
 };
 use nexora_core::{
     AppConfig, AppLifecycle, AppPaths, Database, EncryptedFileVault, OsDesktopAutonomy,
@@ -22,9 +22,10 @@ use nexora_core::{
 };
 use nexora_llm::{
     BackendStatus, GgufMetadata, HfModelSummary, LlamaSidecarConfig, LlamaSidecarSupervisor,
-    LocalModelInfo, SidecarManifestEntry, SidecarVariant, available_variants_for_os,
+    LocalModelInfo, SidecarManifestEntry, SidecarVariant, VoiceStatus, available_variants_for_os,
     ensure_sidecar_installed, hf_resolve_url, install_sidecar_variant, read_gguf_metadata,
-    resolve_sidecar_binary, scan_gguf_models, search_hf_gguf, select_compute_strategy,
+    resolve_sidecar_binary, resolve_voice_status, scan_gguf_models, search_hf_gguf,
+    select_compute_strategy, synthesize_wav_offline, transcribe_wav_offline,
 };
 
 pub struct AppState {
@@ -354,8 +355,15 @@ async fn send_message(
 }
 
 #[tauri::command]
-fn resolve_tool_approval(state: State<'_, AppState>, request_id: String, approved: bool) -> bool {
-    state.runtime.resolve_tool_approval(&request_id, approved)
+fn resolve_tool_approval(
+    state: State<'_, AppState>,
+    request_id: String,
+    approved: bool,
+    allow_session: Option<bool>,
+) -> bool {
+    state
+        .runtime
+        .resolve_tool_approval_scoped(&request_id, approved, allow_session.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -717,6 +725,137 @@ fn get_gguf_metadata(path: String) -> Result<GgufMetadata, String> {
 }
 
 #[tauri::command]
+fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteEntry>, String> {
+    state.runtime.notes.list_notes().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_note(
+    state: State<'_, AppState>,
+    title: String,
+    body_md: String,
+    tags: String,
+) -> Result<NoteEntry, String> {
+    state
+        .runtime
+        .notes
+        .create_note(&title, &body_md, &tags)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_note(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state.runtime.notes.delete_note(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_calendar_events(state: State<'_, AppState>) -> Result<Vec<CalendarEvent>, String> {
+    state.runtime.notes.list_events().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_calendar_event(
+    state: State<'_, AppState>,
+    title: String,
+    due_epoch: i64,
+) -> Result<CalendarEvent, String> {
+    state
+        .runtime
+        .notes
+        .add_event(&title, due_epoch, None)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_calendar_event(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .runtime
+        .notes
+        .toggle_event_completed(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_workspace_files(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let ws = state.paths.workspace_dir.clone();
+    FilesystemTool::new(&ws)
+        .and_then(|fs| fs.list_dir(std::path::Path::new(".")))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_workspace_file(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let ws = state.paths.workspace_dir.clone();
+    FilesystemTool::new(&ws)
+        .and_then(|fs| fs.read_file(std::path::Path::new(&path)))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_workspace_file(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> Result<String, String> {
+    let ws = state.paths.workspace_dir.clone();
+    FilesystemTool::new(&ws)
+        .and_then(|fs| fs.write_file(std::path::Path::new(&path), &content))
+        .map(|p| p.display().to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn has_email_config(state: State<'_, AppState>) -> Result<bool, String> {
+    EmailService::load_config(&state.vault)
+        .map(|opt| opt.is_some())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_email_config(state: State<'_, AppState>, cfg: EmailConfig) -> Result<(), String> {
+    EmailService::save_config(&state.vault, &cfg).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_email_messages(state: State<'_, AppState>) -> Result<Vec<EmailMessage>, String> {
+    state
+        .runtime
+        .email
+        .list_messages(50)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_email_smtp(
+    state: State<'_, AppState>,
+    to: String,
+    subject: String,
+    body: String,
+) -> Result<String, String> {
+    let cfg = EmailService::load_config(&state.vault)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Email IMAP/SMTP settings are not configured yet.".to_string())?;
+    EmailService::send_smtp(&cfg, &to, &subject, &body)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_voice_status(state: State<'_, AppState>) -> VoiceStatus {
+    resolve_voice_status(&state.paths)
+}
+
+#[tauri::command]
+fn transcribe_audio_wav(state: State<'_, AppState>, wav_bytes: Vec<u8>) -> Result<String, String> {
+    transcribe_wav_offline(&state.paths, &wav_bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn synthesize_speech_wav(state: State<'_, AppState>, text: String) -> Result<Vec<u8>, String> {
+    synthesize_wav_offline(&state.paths, &text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn download_hf_model(
     state: State<'_, AppState>,
     repo_id: String,
@@ -958,6 +1097,22 @@ pub fn run() {
             cancel_task,
             search_hf_models,
             get_gguf_metadata,
+            list_notes,
+            create_note,
+            delete_note,
+            list_calendar_events,
+            add_calendar_event,
+            toggle_calendar_event,
+            list_workspace_files,
+            read_workspace_file,
+            write_workspace_file,
+            has_email_config,
+            save_email_config,
+            list_email_messages,
+            send_email_smtp,
+            get_voice_status,
+            transcribe_audio_wav,
+            synthesize_speech_wav,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXORA Tauri application");

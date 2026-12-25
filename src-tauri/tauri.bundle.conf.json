@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/llama-server"
+    ],
+    "resources": {
+      "binaries/*.dll": "./"
+    }
+  }
+}

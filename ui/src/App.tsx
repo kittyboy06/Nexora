@@ -3,8 +3,11 @@ import { api } from "./api/tauri";
 import {
   IconChat,
   IconCompanion,
+  IconDocs,
+  IconInbox,
   IconMcp,
   IconModels,
+  IconNotes,
   IconPlus,
   IconSettings,
   IconSkills,
@@ -15,8 +18,11 @@ import {
 import type { BackendStatus, NavTab, SystemStatus, ThemeMode } from "./types";
 import { ChatView } from "./views/ChatView";
 import { CompanionView } from "./views/CompanionView";
+import { DocsView } from "./views/DocsView";
+import { InboxView } from "./views/InboxView";
 import { McpView } from "./views/McpView";
 import { ModelsView } from "./views/ModelsView";
+import { NotesView } from "./views/NotesView";
 import { SettingsView } from "./views/SettingsView";
 import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
@@ -285,6 +291,27 @@ export default function App() {
           >
             <IconTools />
           </button>
+          <button
+            className={`rail-btn ${tab === "notes" ? "active" : ""}`}
+            title="Notes & Calendar"
+            onClick={() => setTab("notes")}
+          >
+            <IconNotes />
+          </button>
+          <button
+            className={`rail-btn ${tab === "docs" ? "active" : ""}`}
+            title="Document Editor"
+            onClick={() => setTab("docs")}
+          >
+            <IconDocs />
+          </button>
+          <button
+            className={`rail-btn ${tab === "inbox" ? "active" : ""}`}
+            title="Email Inbox"
+            onClick={() => setTab("inbox")}
+          >
+            <IconInbox />
+          </button>
 
           <div style={{ flex: 1 }} />
 
@@ -304,6 +331,9 @@ export default function App() {
           {tab === "skills" && <SkillsView />}
           {tab === "models" && <ModelsView />}
           {tab === "tools" && <ToolsView />}
+          {tab === "notes" && <NotesView />}
+          {tab === "docs" && <DocsView />}
+          {tab === "inbox" && <InboxView />}
           {tab === "settings" && (
             <SettingsView status={status} theme={theme} onThemeChange={setTheme} />
           )}
