@@ -5,14 +5,14 @@ target/
 
 # Tauri / Node / Vite
 node_modules/
-ui/node_modules/
-ui/dist/
-ui/.vite/
+**/ui/node_modules/
+**/ui/dist/
+**/ui/.vite/
 *.tsbuildinfo
-src-tauri/gen/
-src-tauri/binaries/*.exe
-src-tauri/binaries/*.dll
-src-tauri/binaries/llama-server-*
+**/src-tauri/gen/
+**/src-tauri/binaries/*.exe
+**/src-tauri/binaries/*.dll
+**/src-tauri/binaries/llama-server-*
 *.local
 npm-debug.log*
 
@@ -23,21 +23,21 @@ Thumbs.db
 *.deb
 *.dmg
 
-# Legacy Backup (track only core app source files; ignore build/data/caches)
-backup/*
-!backup/README.md
-!backup/backend/
-backup/backend/*
-!backup/backend/app/
-!backup/backend/requirements.txt
-!backup/backend/server_entrypoint.py
-!backup/backend/__init__.py
-!backup/desktop/
-backup/desktop/*
-!backup/desktop/Nexora.sln
-!backup/desktop/Nexora.Core/
-!backup/desktop/Nexora.Desktop/
-backup/desktop/Nexora.Desktop/Resources/*.exe
+# Legacy Backup (alpha-v0: track only core app source files; ignore build/data/caches)
+alpha-v0/*
+!alpha-v0/README.md
+!alpha-v0/backend/
+alpha-v0/backend/*
+!alpha-v0/backend/app/
+!alpha-v0/backend/requirements.txt
+!alpha-v0/backend/server_entrypoint.py
+!alpha-v0/backend/__init__.py
+!alpha-v0/desktop/
+alpha-v0/desktop/*
+!alpha-v0/desktop/Nexora.sln
+!alpha-v0/desktop/Nexora.Core/
+!alpha-v0/desktop/Nexora.Desktop/
+alpha-v0/desktop/Nexora.Desktop/Resources/*.exe
 
 # Python
 __pycache__/
