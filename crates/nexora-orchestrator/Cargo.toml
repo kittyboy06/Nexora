@@ -6,10 +6,12 @@ edition.workspace = true
 [dependencies]
 chrono.workspace = true
 nexora-domain = { path = "../nexora-domain" }
+nexora-llm = { path = "../nexora-llm" }
 nexora-storage = { path = "../nexora-storage" }
+nexora-tools = { path = "../nexora-tools" }
+nexora-verify = { path = "../nexora-verify" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 uuid.workspace = true

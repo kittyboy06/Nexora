@@ -65,6 +65,12 @@ export class NexoraClient {
     });
   }
 
+  runObjective(id: string): Promise<{ status: string; objective_id: string }> {
+    return this.request(`/api/v1/objectives/${id}/run`, {
+      method: "POST",
+    });
+  }
+
   proposePlan(
     id: string,
     reason: string,

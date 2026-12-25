@@ -8,8 +8,10 @@ axum.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 nexora-domain = { path = "../nexora-domain" }
+nexora-llm = { path = "../nexora-llm" }
 nexora-orchestrator = { path = "../nexora-orchestrator" }
 nexora-storage = { path = "../nexora-storage" }
+nexora-tools = { path = "../nexora-tools" }
 serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true

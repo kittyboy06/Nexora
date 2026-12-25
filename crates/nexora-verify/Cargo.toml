@@ -1,0 +1,12 @@
+[package]
+name = "nexora-verify"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-domain = { path = "../nexora-domain" }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

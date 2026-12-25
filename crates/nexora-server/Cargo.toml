@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 axum.workspace = true
 nexora-api = { path = "../nexora-api" }
+nexora-llm = { path = "../nexora-llm" }
 nexora-orchestrator = { path = "../nexora-orchestrator" }
 nexora-storage = { path = "../nexora-storage" }
 tokio.workspace = true

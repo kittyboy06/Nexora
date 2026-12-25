@@ -1,0 +1,9 @@
+[package]
+name = "nexora-policy"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-domain = { path = "../nexora-domain" }
+serde.workspace = true
+thiserror.workspace = true

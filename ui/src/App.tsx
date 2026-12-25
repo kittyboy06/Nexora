@@ -267,15 +267,11 @@ export function App() {
                         className="primary"
                         onClick={() =>
                           client
-                            .transitionObjective(
-                              detail.objective.id,
-                              "running",
-                              "user started",
-                            )
+                            .runObjective(detail.objective.id)
                             .then(refreshAll)
                         }
                       >
-                        Start
+                        Run Agent Loop
                       </button>
                     )}
                     {detail.objective.status === "running" && (

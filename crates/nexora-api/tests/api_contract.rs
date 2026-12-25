@@ -3,16 +3,19 @@ use axum::{
     http::{Request, StatusCode},
 };
 use nexora_api::build_router;
+use nexora_llm::MockLlmProvider;
 use nexora_orchestrator::Orchestrator;
 use nexora_storage::SqliteStore;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tower::util::ServiceExt;
 
 #[tokio::test]
 async fn api_enforces_bearer_auth_and_persists_objectives() {
     let store = SqliteStore::open_in_memory().unwrap();
     let orch = Orchestrator::new(store);
-    let app = build_router(orch, "secret-test-token".to_string());
+    let llm = Arc::new(MockLlmProvider::new(vec![]));
+    let app = build_router(orch, llm, "mock-qwen".into(), "secret-test-token".to_string());
 
     // Public health endpoint succeeds without token
     let res = app

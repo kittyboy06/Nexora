@@ -13,16 +13,20 @@ use nexora_domain::{
     Approval, ApprovalId, Evidence, EventEnvelope, Objective, ObjectiveId, ObjectiveState, PlanId,
     PlanVersion, StepId, StepState, TaskStep,
 };
+use nexora_llm::LlmProvider;
 use nexora_orchestrator::{
-    CreateObjectiveInput, Orchestrator, ProposePlanInput, RecordEvidenceInput,
+    AgentRunner, CreateObjectiveInput, Orchestrator, ProposePlanInput, RecordEvidenceInput,
     RequestApprovalInput,
 };
+use nexora_tools::{ExecutionRuntime, ToolRegistry};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 
 #[derive(Clone)]
 pub struct AppState {
     pub orchestrator: Orchestrator,
+    pub runner: AgentRunner,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,13 +94,24 @@ fn default_limit() -> usize {
     200
 }
 
-pub fn build_router(orchestrator: Orchestrator, api_token: String) -> Router {
-    let state = AppState { orchestrator };
+pub fn build_router(
+    orchestrator: Orchestrator,
+    llm: Arc<dyn LlmProvider>,
+    model_id: String,
+    api_token: String,
+) -> Router {
+    let runtime = ExecutionRuntime::new(ToolRegistry::m2_readonly());
+    let runner = AgentRunner::new(orchestrator.clone(), llm, runtime, model_id);
+    let state = AppState {
+        orchestrator,
+        runner,
+    };
     let auth = AuthToken(api_token);
 
     let protected = Router::new()
         .route("/api/v1/objectives", get(list_objectives).post(create_objective))
         .route("/api/v1/objectives/{id}", get(get_objective_detail))
+        .route("/api/v1/objectives/{id}/run", post(run_objective))
         .route(
             "/api/v1/objectives/{id}/transition",
             post(transition_objective),
@@ -187,6 +202,23 @@ async fn transition_objective(
         req.status,
         req.reason,
     )?))
+}
+
+async fn run_objective(
+    State(state): State<AppState>,
+    Path(id): Path<ObjectiveId>,
+) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), ApiError> {
+    let _ = state.orchestrator.get_objective(id)?;
+    let runner = state.runner.clone();
+    tokio::spawn(async move {
+        if let Err(e) = runner.run_objective(id).await {
+            tracing::error!(objective_id = %id, error = %e, "agent runner exited with error");
+        }
+    });
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "status": "started", "objective_id": id })),
+    ))
 }
 
 async fn propose_plan(

@@ -1,0 +1,11 @@
+[package]
+name = "nexora-tools"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nexora-domain = { path = "../nexora-domain" }
+nexora-policy = { path = "../nexora-policy" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
