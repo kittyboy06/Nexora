@@ -245,29 +245,31 @@ export function ChatSection({
           </div>
         ) : (
           <div className="chat-thread">
-            {chatMessages.map((m) => (
-              <div
-                key={m.id}
-                className={`chat-bubble ${m.role === "user" ? "user" : "assistant"}`}
-              >
+            <div className="chat-thread-inner">
+              {chatMessages.map((m) => (
                 <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 800,
-                    letterSpacing: "0.04em",
-                    marginBottom: 6,
-                    color: m.role === "user" ? "#111827" : "var(--ink)",
-                  }}
+                  key={m.id}
+                  className={`chat-bubble ${m.role === "user" ? "user" : "assistant"}`}
                 >
-                  {m.role === "user" ? (
-                    <strong>YOU</strong>
-                  ) : (
-                    <strong>NEXORA{m.model_id ? ` · ${m.model_id}` : ""}</strong>
-                  )}
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 800,
+                      letterSpacing: "0.04em",
+                      marginBottom: 6,
+                      color: m.role === "user" ? "#111827" : "var(--ink)",
+                    }}
+                  >
+                    {m.role === "user" ? (
+                      <strong>YOU</strong>
+                    ) : (
+                      <strong>NEXORA{m.model_id ? ` · ${m.model_id}` : ""}</strong>
+                    )}
+                  </div>
+                  <MarkdownText text={m.content} />
                 </div>
-                <MarkdownText text={m.content} />
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
 
