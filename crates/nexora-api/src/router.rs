@@ -4,13 +4,19 @@ use crate::{
     ws::events_ws_handler,
 };
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
+    http::{header, StatusCode, Uri},
     middleware,
-    response::sse::{Event as SseEvent, KeepAlive, Sse},
+    response::{
+        sse::{Event as SseEvent, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
     routing::{delete, get, post},
     Json, Router,
 };
 use futures_util::stream::Stream;
+use rust_embed::RustEmbed;
 use std::convert::Infallible;
 use nexora_domain::{
     Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, Evidence, EventEnvelope,
@@ -19,16 +25,17 @@ use nexora_domain::{
 };
 use nexora_llm::{ChatMessage, InferenceRequest, LlmProvider, SidecarStatus, UpdateSidecarConfig};
 use nexora_orchestrator::{
-    AgentRunner, CreateObjectiveInput, Orchestrator, ProposePlanInput, RecordEvidenceInput,
-    RequestApprovalInput,
+    AgentRunner, CombinedLearning, CreateObjectiveInput, Orchestrator, ProposePlanInput,
+    RecordEvidenceInput, RequestApprovalInput,
 };
 use nexora_tools::{ExecutionRuntime, ToolRegistry};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tower_http::{
-    cors::{Any, CorsLayer},
-    services::ServeDir,
-};
+use tower_http::cors::{Any, CorsLayer};
+
+#[derive(RustEmbed)]
+#[folder = "../../ui/dist"]
+struct UiAssets;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -152,6 +159,10 @@ pub fn build_router(
         .route("/api/v1/memories", get(list_memories).post(create_memory))
         .route("/api/v1/memories/{id}/confirm", post(confirm_memory))
         .route("/api/v1/memories/{id}", delete(delete_memory))
+        .route(
+            "/api/v1/learning",
+            get(get_learning).put(update_learning).delete(clear_learning),
+        )
         .route("/api/v1/rules", get(list_rules).post(create_rule))
         .route("/api/v1/rules/{id}/toggle", post(toggle_rule))
         .route("/api/v1/models/status", get(models_status))
@@ -164,23 +175,44 @@ pub fn build_router(
         .route("/api/v1/events/ws", get(events_ws_handler))
         .layer(middleware::from_fn_with_state(auth, require_bearer_auth));
 
-    let ui_dir = if std::path::Path::new("ui/index.html").is_file() {
-        "ui"
-    } else {
-        "ui/dist"
-    };
-
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .merge(protected)
         .with_state(state)
-        .fallback_service(ServeDir::new(ui_dir))
+        .fallback(serve_embedded_ui)
         .layer(
             CorsLayer::new()
                 .allow_origin(Any)
                 .allow_methods(Any)
                 .allow_headers(Any),
         )
+}
+
+async fn serve_embedded_ui(uri: Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    let asset = UiAssets::get(path).or_else(|| UiAssets::get("index.html"));
+    match asset {
+        Some(file) => {
+            let mime = mime_guess::from_path(if UiAssets::get(path).is_some() {
+                path
+            } else {
+                "index.html"
+            })
+            .first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .body(Body::from(file.data.into_owned()))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        None => (StatusCode::NOT_FOUND, "UI assets not embedded").into_response(),
+    }
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -510,6 +542,31 @@ async fn delete_memory(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct UpdateLearningRequest {
+    summary: String,
+}
+
+async fn get_learning(
+    State(state): State<AppState>,
+) -> Result<Json<Option<CombinedLearning>>, ApiError> {
+    Ok(Json(state.orchestrator.get_combined_learning()?))
+}
+
+async fn update_learning(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateLearningRequest>,
+) -> Result<Json<CombinedLearning>, ApiError> {
+    Ok(Json(
+        state.orchestrator.upsert_combined_learning(&req.summary)?,
+    ))
+}
+
+async fn clear_learning(State(state): State<AppState>) -> Result<axum::http::StatusCode, ApiError> {
+    state.orchestrator.clear_combined_learning()?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 async fn list_rules(State(state): State<AppState>) -> Result<Json<Vec<PolicyRule>>, ApiError> {
     Ok(Json(state.orchestrator.list_policy_rules()?))
 }
@@ -603,6 +660,46 @@ pub struct ChatTurnResponse {
     pub latency_ms: u64,
 }
 
+fn build_chat_system_prompt(state: &AppState, user_text: &str) -> String {
+    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
+    let combined_learning = state
+        .orchestrator
+        .get_combined_learning()
+        .ok()
+        .flatten();
+    let memories = state
+        .orchestrator
+        .retrieve_relevant_memories(user_text, None, 5)
+        .unwrap_or_default();
+
+    let mut sys = String::from(
+        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
+         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
+         Example:\n\
+         <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
+    );
+    if !rules.is_empty() {
+        sys.push_str("Behavioral rules:\n");
+        for r in rules.iter().filter(|r| r.enabled) {
+            sys.push_str(&format!("- {}\n", r.statement));
+        }
+    }
+    if let Some(learning) = combined_learning
+        && !learning.summary.trim().is_empty()
+    {
+        sys.push_str("What you have learned about the user:\n");
+        sys.push_str(learning.summary.trim());
+        sys.push('\n');
+    }
+    if !memories.is_empty() {
+        sys.push_str("Explicit user preferences:\n");
+        for m in &memories {
+            sys.push_str(&format!("- {}\n", m.statement));
+        }
+    }
+    sys
+}
+
 async fn chat_turn(
     State(state): State<AppState>,
     Json(req): Json<ChatTurnRequest>,
@@ -628,30 +725,7 @@ async fn chat_turn(
         .append_message(conv_id, "user", text, None)?;
 
     let history = state.orchestrator.list_messages(conv_id, 20)?;
-    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
-    let memories = state
-        .orchestrator
-        .retrieve_relevant_memories(text, None, 5)
-        .unwrap_or_default();
-
-    let mut sys = String::from(
-        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
-         Example:\n\
-         <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
-    );
-    if !rules.is_empty() {
-        sys.push_str("Behavioral rules:\n");
-        for r in rules.iter().filter(|r| r.enabled) {
-            sys.push_str(&format!("- {}\n", r.statement));
-        }
-    }
-    if !memories.is_empty() {
-        sys.push_str("Relevant user preferences:\n");
-        for m in &memories {
-            sys.push_str(&format!("- {}\n", m.statement));
-        }
-    }
+    let sys = build_chat_system_prompt(&state, text);
 
     let mut messages = vec![ChatMessage {
         role: "system".into(),
@@ -700,7 +774,7 @@ async fn chat_turn(
     let asst_bg = resp.content.clone();
     tokio::spawn(async move {
         let _ = orch_bg
-            .extract_memories_with_model(llm_bg, model_bg, conv_id, &user_bg, &asst_bg)
+            .update_combined_learning_with_model(llm_bg, model_bg, conv_id, &user_bg, &asst_bg)
             .await;
     });
 
@@ -737,30 +811,7 @@ async fn chat_stream(
         .append_message(conv_id, "user", &text, None)?;
 
     let history = state.orchestrator.list_messages(conv_id, 20)?;
-    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
-    let memories = state
-        .orchestrator
-        .retrieve_relevant_memories(&text, None, 5)
-        .unwrap_or_default();
-
-    let mut sys = String::from(
-        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
-         Example:\n\
-         <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
-    );
-    if !rules.is_empty() {
-        sys.push_str("Behavioral rules:\n");
-        for r in rules.iter().filter(|r| r.enabled) {
-            sys.push_str(&format!("- {}\n", r.statement));
-        }
-    }
-    if !memories.is_empty() {
-        sys.push_str("Relevant user preferences:\n");
-        for m in &memories {
-            sys.push_str(&format!("- {}\n", m.statement));
-        }
-    }
+    let sys = build_chat_system_prompt(&state, &text);
 
     let mut messages = vec![ChatMessage {
         role: "system".into(),
@@ -828,15 +879,17 @@ async fn chat_stream(
                     let _ = sse_tx
                         .send(SseEvent::default().event("done").data(payload))
                         .await;
-                    let _ = orch
-                        .extract_memories_with_model(
-                            llm,
-                            resp.model_id,
-                            conv_id,
-                            &text,
-                            &resp.content,
-                        )
-                        .await;
+                    tokio::spawn(async move {
+                        let _ = orch
+                            .update_combined_learning_with_model(
+                                llm,
+                                resp.model_id,
+                                conv_id,
+                                &text,
+                                &resp.content,
+                            )
+                            .await;
+                    });
                 }
             }
             Ok(Err(e)) => {

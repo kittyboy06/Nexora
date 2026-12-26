@@ -5,7 +5,15 @@ use nexora_domain::{
     MemoryScope, MemorySourceType, MemoryStatus, MessageId, ObjectiveId, PolicyRule, StepId,
 };
 use rusqlite::{params, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CombinedLearning {
+    pub summary: String,
+    pub version: i64,
+    pub updated_at: String,
+}
 
 impl SqliteStore {
     // ── Conversation Archive ────────────────────────────────────────────────
@@ -382,6 +390,60 @@ impl SqliteStore {
         Ok(())
     }
 
+    // ── Combined Learning (Separate from Explicit Memories) ─────────────────
+
+    pub fn get_combined_learning(&self) -> Result<Option<CombinedLearning>, StorageError> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.query_row(
+            "SELECT summary, version, updated_at FROM combined_learning WHERE id = 'default'",
+            [],
+            |row| {
+                Ok(CombinedLearning {
+                    summary: row.get(0)?,
+                    version: row.get(1)?,
+                    updated_at: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn upsert_combined_learning(&self, summary: &str) -> Result<CombinedLearning, StorageError> {
+        let mut conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let tx = conn.transaction()?;
+        let existing_version: Option<i64> = tx
+            .query_row(
+                "SELECT version FROM combined_learning WHERE id = 'default'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let version = existing_version.map(|v| v + 1).unwrap_or(1);
+        let updated_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO combined_learning (id, summary, version, updated_at)
+             VALUES ('default', ?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET
+                summary = excluded.summary,
+                version = excluded.version,
+                updated_at = excluded.updated_at",
+            params![summary, version, updated_at],
+        )?;
+        tx.commit()?;
+        Ok(CombinedLearning {
+            summary: summary.to_string(),
+            version,
+            updated_at,
+        })
+    }
+
+    pub fn clear_combined_learning(&self) -> Result<(), StorageError> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute("DELETE FROM combined_learning WHERE id = 'default'", [])?;
+        Ok(())
+    }
+
     // ── Behavioral Brain ────────────────────────────────────────────────────
 
     pub fn list_policy_rules(&self) -> Result<Vec<PolicyRule>, StorageError> {
@@ -665,5 +727,19 @@ mod tests {
         // 4. Deleting conversation removes it from search
         store.delete_conversation(conv.id).unwrap();
         assert!(store.search_messages("Axum", 10).unwrap().is_empty());
+
+        // 5. Combined learning is stored separately from explicit memory_items
+        assert!(store.get_combined_learning().unwrap().is_none());
+        let cl1 = store
+            .upsert_combined_learning("The user is Afsal and prefers Rust.")
+            .unwrap();
+        assert_eq!(cl1.version, 1);
+        let cl2 = store
+            .upsert_combined_learning("The user is Afsal, prefers Rust, and builds NEXORA.")
+            .unwrap();
+        assert_eq!(cl2.version, 2);
+        assert_eq!(store.list_memory_items().unwrap().len(), 2);
+        store.clear_combined_learning().unwrap();
+        assert!(store.get_combined_learning().unwrap().is_none());
     }
 }

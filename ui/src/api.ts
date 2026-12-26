@@ -1,6 +1,7 @@
 import type {
   Approval,
   ChatTurnResponse,
+  CombinedLearning,
   Conversation,
   HealthResponse,
   MemoryItem,
@@ -180,6 +181,24 @@ export class NexoraClient {
     }).then(() => undefined);
   }
 
+  getLearning(): Promise<CombinedLearning | null> {
+    return this.request("/api/v1/learning");
+  }
+
+  updateLearning(summary: string): Promise<CombinedLearning> {
+    return this.request("/api/v1/learning", {
+      method: "PUT",
+      body: JSON.stringify({ summary }),
+    });
+  }
+
+  clearLearning(): Promise<void> {
+    return fetch(`${this.baseUrl}/api/v1/learning`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${this.token}` },
+    }).then(() => undefined);
+  }
+
   listRules(): Promise<PolicyRule[]> {
     return this.request("/api/v1/rules");
   }
@@ -281,6 +300,7 @@ export class NexoraClient {
             onDelta(parsed.delta);
           } else if (currentEvent === "done") {
             onDone(parsed as ChatTurnResponse);
+            return;
           } else if (currentEvent === "error") {
             throw new Error(parsed.error || "Stream error");
           }

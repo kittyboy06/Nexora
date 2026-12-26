@@ -60,8 +60,18 @@
   box-sizing: border-box;
 }
 
-body {
+html,
+body,
+#root {
   margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
   background: var(--bg);
   color: var(--ink);
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -70,7 +80,8 @@ body {
 .app-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
 }
 
@@ -181,6 +192,7 @@ body {
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* Left Icon Rail */
@@ -286,9 +298,68 @@ body {
 /* Chat / Home Screen */
 .chat-split {
   flex: 1;
-  display: grid;
-  grid-template-columns: 260px 1fr;
+  display: flex;
   min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.chat-history-drawer {
+  width: 260px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--border);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
+    border-right-width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-history-drawer.closed {
+  width: 0;
+  opacity: 0;
+  border-right-width: 0;
+  pointer-events: none;
+}
+
+.chat-history-inner {
+  width: 260px;
+  height: 100%;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  transform: translateX(0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-history-drawer.closed .chat-history-inner {
+  transform: translateX(-16px);
+}
+
+.chat-sidebar-opener {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 9px;
+  opacity: 0;
+  transform: translateX(-10px) scale(0.94);
+  pointer-events: none;
+  transition:
+    opacity 0.22s ease,
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-sidebar-opener.visible {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
 }
 
 .chat-screen {
@@ -298,8 +369,13 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 24px;
-  overflow-y: auto;
+  overflow: hidden;
   min-height: 0;
+  transition: padding-left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chat-screen.sidebar-closed {
+  padding-left: 62px;
 }
 
 .chat-hero {
@@ -368,7 +444,9 @@ body {
   width: 100%;
   max-width: 760px;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -564,4 +642,81 @@ body {
 .log-line {
   padding: 4px 0;
   border-bottom: 1px dashed rgba(128, 128, 128, 0.25);
+}
+
+/* Dynamic Loading Screen */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: loadingFadeIn 0.18s ease-out;
+}
+
+@keyframes loadingFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.loading-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.loading-bar-track {
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--border);
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.loading-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--yellow), var(--blue));
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 999px;
+}
+
+.loading-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.loading-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.loading-step.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.loading-step.done {
+  color: var(--green);
+  font-weight: 600;
 }

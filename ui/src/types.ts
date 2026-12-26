@@ -145,6 +145,12 @@ export interface ChatTurnResponse {
   latency_ms: number;
 }
 
+export interface CombinedLearning {
+  summary: string;
+  version: number;
+  updated_at: string;
+}
+
 export interface MemoryItem {
   id: string;
   category: string;

@@ -1,0 +1,19 @@
+[package]
+name = "nexora-desktop"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum.workspace = true
+nexora-api = { path = "../crates/nexora-api" }
+nexora-llm = { path = "../crates/nexora-llm" }
+nexora-orchestrator = { path = "../crates/nexora-orchestrator" }
+nexora-storage = { path = "../crates/nexora-storage" }
+tauri = { version = "2", features = ["custom-protocol"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

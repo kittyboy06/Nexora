@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
@@ -43,13 +45,13 @@ impl LlamaServerProvider {
     }
 
     pub fn has_nvidia_gpu() -> bool {
-        std::process::Command::new("nvidia-smi")
-            .arg("-L")
+        let mut cmd = std::process::Command::new("nvidia-smi");
+        cmd.arg("-L")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.status().map(|s| s.success()).unwrap_or(false)
     }
 
     pub fn resolve_binary_for(mode: ComputeBackend) -> String {
@@ -187,6 +189,8 @@ impl LlamaServerProvider {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let port = cfg.port;
         let model_id = cfg.model_id.clone();
         drop(cfg);
