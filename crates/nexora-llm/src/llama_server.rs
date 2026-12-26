@@ -318,6 +318,7 @@ impl LlmProvider for LlamaServerProvider {
             let mut full_content = String::new();
             let mut buffer = String::new();
             let mut finish_reason = "stop".to_string();
+            let mut in_reasoning_content = false;
 
             while let Some(chunk) = resp.chunk().await? {
                 buffer.push_str(&String::from_utf8_lossy(&chunk));
@@ -337,9 +338,25 @@ impl LlmProvider for LlamaServerProvider {
                         if let Some(fr) = choice["finish_reason"].as_str() {
                             finish_reason = fr.to_string();
                         }
+                        if let Some(rc) = choice["delta"]["reasoning_content"].as_str()
+                            && !rc.is_empty()
+                        {
+                            if !in_reasoning_content {
+                                in_reasoning_content = true;
+                                full_content.push_str("<think>");
+                                let _ = on_token.send("<think>".to_string()).await;
+                            }
+                            full_content.push_str(rc);
+                            let _ = on_token.send(rc.to_string()).await;
+                        }
                         if let Some(delta) = choice["delta"]["content"].as_str()
                             && !delta.is_empty()
                         {
+                            if in_reasoning_content {
+                                in_reasoning_content = false;
+                                full_content.push_str("</think>");
+                                let _ = on_token.send("</think>".to_string()).await;
+                            }
                             full_content.push_str(delta);
                             let _ = on_token.send(delta.to_string()).await;
                         }

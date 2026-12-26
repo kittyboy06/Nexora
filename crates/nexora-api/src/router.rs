@@ -604,7 +604,9 @@ async fn chat_turn(
 
     let mut sys = String::from(
         "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         Always show your brief step-by-step reasoning inside <think>...</think> tags first, followed by your clear final response.\n",
+         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
+         Example:\n\
+         <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
     );
     if !rules.is_empty() {
         sys.push_str("Behavioral rules:\n");
@@ -699,7 +701,9 @@ async fn chat_stream(
 
     let mut sys = String::from(
         "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         Always show your brief step-by-step reasoning inside <think>...</think> tags first, followed by your clear final response.\n",
+         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
+         Example:\n\
+         <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
     );
     if !rules.is_empty() {
         sys.push_str("Behavioral rules:\n");
