@@ -25,10 +25,12 @@ import type {
 } from "./types";
 
 type NavTab = "chat" | "tasks" | "mcp" | "skills" | "models" | "tools" | "settings";
+type SettingsSection = "connection" | "appearance" | "memory" | "brain";
 type ThemeMode = "light" | "dark" | "high-contrast";
 
 export function App() {
   const [tab, setTab] = useState<NavTab>("chat");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("connection");
   const [theme, setTheme] = useState<ThemeMode>(
     () => (localStorage.getItem("nexora_theme") as ThemeMode) ?? "light",
   );
@@ -50,7 +52,6 @@ export function App() {
   const [objectives, setObjectives] = useState<Objective[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ObjectiveDetail | null>(null);
-  const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [rules, setRules] = useState<PolicyRule[]>([]);
@@ -116,9 +117,7 @@ export function App() {
       setSidecar(sc);
       setComputeBackend(sc.compute_backend);
       setLlamaBin(sc.binary_path);
-      if (!localStorage.getItem("nexora_models_dir")) {
-        setModelsDir(sc.models_dir);
-      }
+      setModelsDir(sc.models_dir);
       setModelPath(sc.model_path);
       setModelId(sc.model_id);
       setQuantization(sc.quantization);
@@ -175,7 +174,6 @@ export function App() {
           const ev = JSON.parse(msg.data) as EventEnvelope;
           if (ev.sequence <= lastSeqRef.current) return;
           lastSeqRef.current = ev.sequence;
-          setEvents((prev) => [ev, ...prev].slice(0, 150));
           void refreshAll();
         } catch {
           // ignore malformed frames
@@ -358,13 +356,6 @@ export function App() {
           </button>
           <button
             className="btn"
-            title="Live Event Stream & Diagnostics"
-            onClick={() => setTab("settings")}
-          >
-            {wsConnected ? "WS Live" : "Settings"}
-          </button>
-          <button
-            className="btn"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
           >
             {theme === "dark" ? "Light" : "Dark"}
@@ -465,9 +456,45 @@ export function App() {
                           );
                       }}
                     >
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{c.title}</div>
-                      <div className="muted" style={{ marginTop: 3 }}>
-                        {c.exclude_from_learning ? "Learning Excluded" : "Context Active"}
+                      <div
+                        className="row"
+                        style={{
+                          justifyContent: "space-between",
+                          flexWrap: "nowrap",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 13,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                          title={c.title}
+                        >
+                          {c.title}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-red"
+                          style={{ padding: "2px 7px", fontSize: 10, flexShrink: 0 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void client.deleteConversation(c.id).then(() => {
+                              if (activeConvId === c.id) {
+                                setActiveConvId(null);
+                                setChatMessages([]);
+                              }
+                              return refreshAll();
+                            });
+                          }}
+                        >
+                          ×
+                        </button>
                       </div>
                     </div>
                   ))
@@ -1340,215 +1367,191 @@ export function App() {
           )}
 
           {tab === "settings" && (
-            <div className="page-pad">
-              <h2 style={{ margin: 0 }}>Settings &amp; System Diagnostics</h2>
-              {error && <div className="error-banner">{error}</div>}
+            <div className="tasks-split">
+              <aside className="tasks-list-pane">
+                <strong>Settings</strong>
+                {(
+                  [
+                    ["connection", "Backend Connection", wsConnected ? "WS Live" : "Token / URL"],
+                    ["appearance", "Appearance", theme],
+                    ["memory", "Personalization", `${memories.length} memories`],
+                    ["brain", "Behavioral Brain", `${rules.length} rules`],
+                  ] as Array<[SettingsSection, string, string]>
+                ).map(([key, label, sub]) => (
+                  <div
+                    key={key}
+                    className={`task-row ${settingsSection === key ? "active" : ""}`}
+                    onClick={() => setSettingsSection(key)}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{label}</div>
+                    <div className="muted" style={{ marginTop: 2 }}>{sub}</div>
+                  </div>
+                ))}
+              </aside>
 
-              <div className="neo-card">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <strong>Backend Connection (LAN / VPN / Localhost)</strong>
-                  <span className={`tag ${wsConnected ? "tag-yellow" : ""}`}>
-                    {wsConnected
-                      ? "Authenticated · WS Live"
-                      : token
-                        ? "Token set · Connecting..."
-                        : "Token required"}
-                  </span>
-                </div>
-                <form className="row" style={{ marginTop: 10 }} onSubmit={saveConnection}>
-                  <input
-                    id="backend-url"
-                    name="backendUrl"
-                    className="neo-input"
-                    style={{ maxWidth: 260 }}
-                    value={draftUrl}
-                    onChange={(e) => setDraftUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:8420"
-                  />
-                  <input
-                    id="backend-token"
-                    name="backendToken"
-                    autoComplete="current-password"
-                    className="neo-input"
-                    type="password"
-                    style={{ maxWidth: 280 }}
-                    value={draftToken}
-                    onChange={(e) => setDraftToken(e.target.value)}
-                    placeholder="Bearer API token"
-                  />
-                  <button className="btn btn-blue" type="submit">
-                    Connect
-                  </button>
-                </form>
-              </div>
+              <section className="tasks-detail-pane">
+                {error && <div className="error-banner">{error}</div>}
 
-              <div className="neo-card">
-                <strong>Theme</strong>
-                <div className="row" style={{ marginTop: 10 }}>
-                  {(["light", "dark", "high-contrast"] as ThemeMode[]).map(
-                    (mode) => (
-                      <button
-                        key={mode}
-                        className={`btn ${theme === mode ? "btn-yellow" : ""}`}
-                        onClick={() => setTheme(mode)}
-                      >
-                        {mode}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-
-              <div className="neo-card">
-                <strong>Personalization Memories ({memories.length})</strong>
-                <form
-                  className="row"
-                  style={{ marginTop: 10 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!newMemory.trim() || !token) return;
-                    void client.createMemory(newMemory.trim()).then(() => {
-                      setNewMemory("");
-                      return refreshAll();
-                    });
-                  }}
-                >
-                  <input
-                    id="new-memory-input"
-                    name="newMemory"
-                    className="neo-input"
-                    style={{ maxWidth: 420 }}
-                    placeholder="Add explicit preference or instruction..."
-                    value={newMemory}
-                    onChange={(e) => setNewMemory(e.target.value)}
-                  />
-                  <button className="btn btn-blue" type="submit" disabled={!token}>
-                    Save Memory
-                  </button>
-                </form>
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-                  {memories.length === 0 ? (
-                    <div className="muted">No learned preferences stored yet.</div>
-                  ) : (
-                    memories.map((m) => (
-                      <div key={m.id} className="row" style={{ justifyContent: "space-between" }}>
-                        <div>
-                          <span className="tag tag-memory">{m.category}</span>{" "}
-                          <span style={{ fontSize: 13 }}>{m.statement}</span>{" "}
-                          <span className="muted">({m.status} · v{m.version})</span>
-                        </div>
-                        <div className="row">
-                          {m.status === "candidate" && (
-                            <button
-                              className="btn btn-blue"
-                              onClick={() => void client.confirmMemory(m.id).then(refreshAll)}
-                            >
-                              Confirm
-                            </button>
-                          )}
-                          <button
-                            className="btn btn-red"
-                            onClick={() => void client.deleteMemory(m.id).then(refreshAll)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="neo-card">
-                <strong>Behavioral Brain &amp; Policy Rules ({rules.length})</strong>
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-                  {rules.map((r) => (
-                    <div key={r.id} className="row" style={{ justifyContent: "space-between" }}>
-                      <div>
-                        <span className={`tag ${r.immutable ? "tag-yellow" : "tag-auto"}`}>
-                          {r.effect} · p{r.priority}
-                        </span>{" "}
-                        <strong>{r.title}</strong> — <span className="muted">{r.statement}</span>
-                      </div>
-                      <button
-                        className="btn"
-                        disabled={r.immutable}
-                        onClick={() => void client.toggleRule(r.id, !r.enabled).then(refreshAll)}
-                      >
-                        {r.immutable ? "Immutable" : r.enabled ? "Enabled" : "Disabled"}
-                      </button>
+                {settingsSection === "connection" && (
+                  <div className="neo-card">
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <strong>Backend Connection (LAN / VPN / Localhost)</strong>
+                      <span className={`tag ${wsConnected ? "tag-yellow" : ""}`}>
+                        {wsConnected
+                          ? "Authenticated · WS Live"
+                          : token
+                            ? "Token set · Connecting..."
+                            : "Token required"}
+                      </span>
                     </div>
-                  ))}
-                </div>
-              </div>
+                    <form className="row" style={{ marginTop: 12 }} onSubmit={saveConnection}>
+                      <input
+                        id="backend-url"
+                        name="backendUrl"
+                        className="neo-input"
+                        style={{ maxWidth: 260 }}
+                        value={draftUrl}
+                        onChange={(e) => setDraftUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:8420"
+                      />
+                      <input
+                        id="backend-token"
+                        name="backendToken"
+                        autoComplete="current-password"
+                        className="neo-input"
+                        type="password"
+                        style={{ maxWidth: 280 }}
+                        value={draftToken}
+                        onChange={(e) => setDraftToken(e.target.value)}
+                        placeholder="Bearer API token"
+                      />
+                      <button className="btn btn-blue" type="submit">
+                        Connect
+                      </button>
+                    </form>
+                  </div>
+                )}
 
-              <div className="neo-card">
-                <strong>Conversation Archive ({conversations.length})</strong>
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-                  {conversations.length === 0 ? (
-                    <div className="muted">No archived conversations yet.</div>
-                  ) : (
-                    conversations.map((c) => (
-                      <div key={c.id} className="row" style={{ justifyContent: "space-between" }}>
-                        <div>
-                          <strong>{c.title}</strong>{" "}
-                          <span className="muted">
-                            {c.exclude_from_learning ? "· Learning Excluded" : ""}
-                          </span>
+                {settingsSection === "appearance" && (
+                  <div className="neo-card">
+                    <strong>Theme</strong>
+                    <div className="row" style={{ marginTop: 12 }}>
+                      {(["light", "dark", "high-contrast"] as ThemeMode[]).map((mode) => (
+                        <button
+                          key={mode}
+                          className={`btn ${theme === mode ? "btn-yellow" : ""}`}
+                          onClick={() => setTheme(mode)}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {settingsSection === "memory" && (
+                  <div className="neo-card">
+                    <strong>Personalization Memories ({memories.length})</strong>
+                    <form
+                      className="row"
+                      style={{ marginTop: 12 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newMemory.trim() || !token) return;
+                        void client.createMemory(newMemory.trim()).then(() => {
+                          setNewMemory("");
+                          return refreshAll();
+                        });
+                      }}
+                    >
+                      <input
+                        id="new-memory-input"
+                        name="newMemory"
+                        className="neo-input"
+                        style={{ maxWidth: 420 }}
+                        placeholder="Add explicit preference or instruction..."
+                        value={newMemory}
+                        onChange={(e) => setNewMemory(e.target.value)}
+                      />
+                      <button className="btn btn-blue" type="submit" disabled={!token}>
+                        Save Memory
+                      </button>
+                    </form>
+                    <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                      {memories.length === 0 ? (
+                        <div className="muted">
+                          No memories learned yet. Share preferences in Chat (e.g. "I prefer Rust",
+                          "Always answer concisely") or add one above.
                         </div>
-                        <div className="row">
+                      ) : (
+                        memories.map((m) => (
+                          <div
+                            key={m.id}
+                            className="row"
+                            style={{
+                              justifyContent: "space-between",
+                              padding: "8px 10px",
+                              border: "1.5px solid var(--border)",
+                              borderRadius: 8,
+                            }}
+                          >
+                            <div>
+                              <div style={{ fontSize: 13.5, fontWeight: 600 }}>{m.statement}</div>
+                              <div className="row" style={{ marginTop: 4 }}>
+                                <span className="tag tag-memory">{m.category}</span>
+                                <span className="muted">
+                                  {m.source_type} · {Math.round(m.confidence * 100)}% · {m.status} · v{m.version}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="row">
+                              {m.status === "candidate" && (
+                                <button
+                                  className="btn btn-blue"
+                                  onClick={() => void client.confirmMemory(m.id).then(refreshAll)}
+                                >
+                                  Confirm
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-red"
+                                onClick={() => void client.deleteMemory(m.id).then(refreshAll)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {settingsSection === "brain" && (
+                  <div className="neo-card">
+                    <strong>Behavioral Brain &amp; Policy Rules ({rules.length})</strong>
+                    <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                      {rules.map((r) => (
+                        <div key={r.id} className="row" style={{ justifyContent: "space-between" }}>
+                          <div>
+                            <span className={`tag ${r.immutable ? "tag-yellow" : "tag-auto"}`}>
+                              {r.effect} · p{r.priority}
+                            </span>{" "}
+                            <strong>{r.title}</strong> — <span className="muted">{r.statement}</span>
+                          </div>
                           <button
                             className="btn"
-                            onClick={() =>
-                              void client
-                                .excludeConversation(c.id, !c.exclude_from_learning)
-                                .then(refreshAll)
-                            }
+                            disabled={r.immutable}
+                            onClick={() => void client.toggleRule(r.id, !r.enabled).then(refreshAll)}
                           >
-                            {c.exclude_from_learning ? "Allow Learning" : "Exclude Learning"}
-                          </button>
-                          <button
-                            className="btn btn-red"
-                            onClick={() => void client.deleteConversation(c.id).then(refreshAll)}
-                          >
-                            Delete
+                            {r.immutable ? "Immutable" : r.enabled ? "Enabled" : "Disabled"}
                           </button>
                         </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="neo-card">
-                <div
-                  className="row"
-                  style={{ justifyContent: "space-between", marginBottom: 8 }}
-                >
-                  <strong>Durable Event Stream ({events.length})</strong>
-                  <button
-                    className="btn btn-red"
-                    onClick={() => setEvents([])}
-                  >
-                    Clear
-                  </button>
-                </div>
-                <div className="mono-log">
-                  {events.length === 0 ? (
-                    <div className="muted">No events captured yet.</div>
-                  ) : (
-                    events.map((ev) => (
-                      <div key={ev.event_id} className="log-line">
-                        <strong>#{ev.sequence}</strong> {ev.event_type}{" "}
-                        <span className="muted">
-                          [{ev.aggregate_type}:{ev.aggregate_id.slice(0, 8)}]
-                        </span>{" "}
-                        {JSON.stringify(ev.payload)}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </main>

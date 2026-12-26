@@ -1,5 +1,7 @@
 use nexora_api::build_router;
-use nexora_llm::{LlamaServerProvider, LlmProvider, ModelConfig};
+use nexora_llm::{
+    ComputeBackend, LlamaServerProvider, LlmProvider, ModelConfig, QuantizationTier,
+};
 use nexora_orchestrator::Orchestrator;
 use nexora_storage::SqliteStore;
 use std::sync::Arc;
@@ -16,31 +18,75 @@ async fn main() {
     let _ = std::fs::create_dir_all("bin");
     let _ = std::fs::create_dir_all("models");
 
-    let bind_addr =
-        std::env::var("NEXORA_BIND").unwrap_or_else(|_| "127.0.0.1:8420".to_string());
-    let db_path =
-        std::env::var("NEXORA_DB_PATH").unwrap_or_else(|_| "data/nexora.db".to_string());
-    let api_token = std::env::var("NEXORA_API_TOKEN").unwrap_or_else(|_| {
-        let generated = uuid::Uuid::new_v4().to_string();
-        tracing::warn!(
-            "NEXORA_API_TOKEN not set; generated ephemeral session token: {}",
+    let bind_addr = std::env::var("NEXORA_BIND")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "127.0.0.1:8420".to_string());
+    let db_path = std::env::var("NEXORA_DB_PATH")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "data/nexora.db".to_string());
+    let api_token = std::env::var("NEXORA_API_TOKEN")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| {
+            let generated = uuid::Uuid::new_v4().to_string();
+            tracing::warn!(
+                "NEXORA_API_TOKEN not set; generated ephemeral session token: {}",
+                generated
+            );
             generated
-        );
-        generated
-    });
+        });
 
+    let store = SqliteStore::open(&db_path).expect("failed to open sqlite store");
+
+    let mut compute_backend = ComputeBackend::Auto;
+    let mut models_dir = "models".to_string();
     let mut model_cfg = ModelConfig::default();
+    let mut llama_bin = LlamaServerProvider::resolve_binary();
+
+    if let Ok(Some(saved)) = store.load_model_settings() {
+        compute_backend = match saved.compute_backend.as_str() {
+            "cuda" => ComputeBackend::Cuda,
+            "cpu" => ComputeBackend::Cpu,
+            _ => ComputeBackend::Auto,
+        };
+        models_dir = saved.models_dir;
+        model_cfg.model_path = saved.model_path;
+        model_cfg.model_id = saved.model_id;
+        model_cfg.quantization = match saved.quantization.as_str() {
+            "IQ4_XS" => QuantizationTier::Iq4Xs,
+            "UD-IQ3_XXS" => QuantizationTier::UdIq3Xxs,
+            _ => QuantizationTier::Q4KM,
+        };
+        model_cfg.context_size = saved.context_size;
+        model_cfg.gpu_layers = saved.gpu_layers;
+        model_cfg.port = saved.port;
+        llama_bin = if !saved.binary_path.trim().is_empty() {
+            saved.binary_path
+        } else {
+            LlamaServerProvider::resolve_binary_for(compute_backend)
+        };
+        tracing::info!(
+            models_dir = %models_dir,
+            model_path = %model_cfg.model_path,
+            "Restored persisted model settings from SQLite"
+        );
+    }
+
     if let Ok(path) = std::env::var("NEXORA_MODEL_PATH") {
-        model_cfg.model_path = path;
+        model_cfg.model_path = path.trim().to_string();
     }
     if let Ok(port) = std::env::var("NEXORA_LLAMA_PORT")
-        && let Ok(p) = port.parse::<u16>()
+        && let Ok(p) = port.trim().parse::<u16>()
     {
         model_cfg.port = p;
     }
-    let llama_bin = LlamaServerProvider::resolve_binary();
+
     let model_id = model_cfg.model_id.clone();
-    let llm = Arc::new(LlamaServerProvider::new(llama_bin, model_cfg));
+    let llm = Arc::new(LlamaServerProvider::with_settings(
+        compute_backend,
+        llama_bin,
+        models_dir,
+        model_cfg,
+    ));
 
     // Auto-start embedded llama-server sidecar alongside backend startup
     let llm_boot = llm.clone();
@@ -53,7 +99,6 @@ async fn main() {
         }
     });
 
-    let store = SqliteStore::open(&db_path).expect("failed to open sqlite store");
     let orchestrator = Orchestrator::new(store);
     let app = build_router(orchestrator, llm.clone(), model_id, api_token);
 

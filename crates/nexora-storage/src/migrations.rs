@@ -18,6 +18,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0002_continuity_systems",
         sql: include_str!("../migrations/0002_continuity_systems.sql"),
     },
+    Migration {
+        version: 3,
+        name: "0003_model_settings",
+        sql: include_str!("../migrations/0003_model_settings.sql"),
+    },
 ];
 
 /// Apply all pending SQLite schema migrations idempotently inside transactions.

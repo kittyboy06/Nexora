@@ -25,7 +25,10 @@ use nexora_orchestrator::{
 use nexora_tools::{ExecutionRuntime, ToolRegistry};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    services::ServeDir,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -161,10 +164,17 @@ pub fn build_router(
         .route("/api/v1/events/ws", get(events_ws_handler))
         .layer(middleware::from_fn_with_state(auth, require_bearer_auth));
 
+    let ui_dir = if std::path::Path::new("ui/index.html").is_file() {
+        "ui"
+    } else {
+        "ui/dist"
+    };
+
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .merge(protected)
         .with_state(state)
+        .fallback_service(ServeDir::new(ui_dir))
         .layer(
             CorsLayer::new()
                 .allow_origin(Any)
@@ -539,6 +549,28 @@ async fn models_update_config(
         status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
         message: e.to_string(),
     })?;
+    let persisted = nexora_storage::PersistedModelSettings {
+        compute_backend: match status.compute_backend {
+            nexora_llm::ComputeBackend::Auto => "auto",
+            nexora_llm::ComputeBackend::Cuda => "cuda",
+            nexora_llm::ComputeBackend::Cpu => "cpu",
+        }
+        .to_string(),
+        binary_path: status.binary_path.clone(),
+        models_dir: status.models_dir.clone(),
+        model_path: status.model_path.clone(),
+        model_id: status.model_id.clone(),
+        quantization: match status.quantization {
+            nexora_llm::QuantizationTier::Q4KM => "Q4_K_M",
+            nexora_llm::QuantizationTier::Iq4Xs => "IQ4_XS",
+            nexora_llm::QuantizationTier::UdIq3Xxs => "UD-IQ3_XXS",
+        }
+        .to_string(),
+        context_size: status.context_size,
+        gpu_layers: status.gpu_layers,
+        port: status.port,
+    };
+    let _ = state.orchestrator.store().save_model_settings(&persisted);
     Ok(Json(status))
 }
 
@@ -660,6 +692,18 @@ async fn chat_turn(
         message: e.to_string(),
     })?;
 
+    // Background model-driven memory extraction
+    let orch_bg = state.orchestrator.clone();
+    let llm_bg = state.llm.clone();
+    let model_bg = resp.model_id.clone();
+    let user_bg = text.to_string();
+    let asst_bg = resp.content.clone();
+    tokio::spawn(async move {
+        let _ = orch_bg
+            .extract_memories_with_model(llm_bg, model_bg, conv_id, &user_bg, &asst_bg)
+            .await;
+    });
+
     Ok(Json(ChatTurnResponse {
         conversation_id: conv_id,
         user_message: user_msg,
@@ -731,15 +775,16 @@ async fn chat_stream(
 
     let status = state.llm.sidecar_status().await;
     let model_id = status.model_id;
-    let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<SseEvent>(256);
+    let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<SseEvent>(256);
     let (tok_tx, mut tok_rx) = tokio::sync::mpsc::channel::<String>(256);
 
     let llm = state.llm.clone();
     let orch = state.orchestrator.clone();
 
     tokio::spawn(async move {
+        let llm_stream = llm.clone();
         let llm_handle = tokio::spawn(async move {
-            llm.generate_stream(
+            llm_stream.generate_stream(
                 InferenceRequest {
                     model_id,
                     messages,
@@ -782,6 +827,15 @@ async fn chat_stream(
                     .to_string();
                     let _ = sse_tx
                         .send(SseEvent::default().event("done").data(payload))
+                        .await;
+                    let _ = orch
+                        .extract_memories_with_model(
+                            llm,
+                            resp.model_id,
+                            conv_id,
+                            &text,
+                            &resp.content,
+                        )
                         .await;
                 }
             }

@@ -1,4 +1,5 @@
 pub mod error;
+pub mod learning;
 pub mod runner;
 pub mod service;
 

@@ -23,10 +23,19 @@ pub struct LlamaServerProvider {
 
 impl LlamaServerProvider {
     pub fn new(binary_path: impl Into<String>, config: ModelConfig) -> Self {
+        Self::with_settings(ComputeBackend::Auto, binary_path, "models", config)
+    }
+
+    pub fn with_settings(
+        compute_backend: ComputeBackend,
+        binary_path: impl Into<String>,
+        models_dir: impl Into<PathBuf>,
+        config: ModelConfig,
+    ) -> Self {
         Self {
-            compute_backend: Mutex::new(ComputeBackend::Auto),
+            compute_backend: Mutex::new(compute_backend),
             binary_path: Mutex::new(binary_path.into()),
-            models_dir: Mutex::new(PathBuf::from("models")),
+            models_dir: Mutex::new(models_dir.into()),
             config: Mutex::new(config),
             client: Client::new(),
             child: Arc::new(Mutex::new(None)),

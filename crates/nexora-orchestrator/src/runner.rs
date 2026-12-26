@@ -287,7 +287,7 @@ impl AgentRunner {
 }
 
 /// Extract a JSON object from raw model output (handles ```json ... ``` fences or leading prose).
-fn extract_json_object(raw: &str) -> &str {
+pub(crate) fn extract_json_object(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}'))
         && start <= end
