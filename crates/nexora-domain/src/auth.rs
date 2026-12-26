@@ -35,6 +35,8 @@ impl UserRole {
 pub struct UserAccount {
     pub id: String,
     pub username: String,
+    #[serde(default)]
+    pub email: Option<String>,
     pub role: UserRole,
     pub disabled: bool,
     pub tokens_used: i64,

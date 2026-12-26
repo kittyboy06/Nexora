@@ -11,7 +11,7 @@ import type {
 } from "../types";
 import type { ThemeMode } from "./Topbar";
 
-type SettingsSubSection = "account" | "connection" | "appearance" | "memory" | "brain";
+type SettingsSubSection = "account" | "connection" | "appearance" | "brain";
 
 interface SettingsSectionProps {
   client: NexoraClient;
@@ -60,6 +60,7 @@ export function SettingsSection({
   const [authError, setAuthError] = useState<string | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserAccount[]>([]);
   const [newUserUsername, setNewUserUsername] = useState("");
+  const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState<UserRole>("user");
 
@@ -83,12 +84,11 @@ export function SettingsSection({
           [
             [
               "account",
-              "Account & Devices",
-              authMe ? `${authMe.user.username} (${authMe.user.role})` : "Sign in",
+              "Account & Personalization",
+              authMe ? `${authMe.user.username} · ${memories.length} memories` : "Sign in",
             ],
             ["connection", "Backend Connection", wsConnected ? "WS Live" : "Token / URL"],
             ["appearance", "Appearance", theme],
-            ["memory", "Personalization", `${memories.length} memories`],
             ["brain", "Behavioral Brain", `${rules.length} rules`],
           ] as Array<[SettingsSubSection, string, string]>
         ).map(([key, label, sub]) => (
@@ -181,6 +181,11 @@ export function SettingsSection({
               {authMe && authMe.user.id !== "default" && (
                 <div className="row" style={{ marginTop: 12, justifyContent: "space-between" }}>
                   <div className="muted">
+                    {authMe.user.email && (
+                      <>
+                        <span>{authMe.user.email}</span> ·{" "}
+                      </>
+                    )}
                     Isolated store: <code>users/{authMe.user.username.toLowerCase()}/user.db</code>
                   </div>
                   <button className="btn btn-red" onClick={() => void onSignOut()}>
@@ -190,213 +195,6 @@ export function SettingsSection({
               )}
             </div>
 
-            {authMe && authMe.user.id !== "default" && (
-              <div className="neo-card">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <strong>Paired Devices ({authMe.devices.length})</strong>
-                  <button
-                    className="btn btn-blue"
-                    onClick={() =>
-                      void client
-                        .pairDevice(deviceName || "Local Client")
-                        .then(onRefresh)
-                        .catch((err) =>
-                          setAuthError(err instanceof Error ? err.message : String(err)),
-                        )
-                    }
-                  >
-                    Pair This Device
-                  </button>
-                </div>
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                  {authMe.devices.length === 0 ? (
-                    <div className="muted">No paired devices yet.</div>
-                  ) : (
-                    authMe.devices.map((d) => (
-                      <div
-                        key={d.id}
-                        className="row"
-                        style={{
-                          justifyContent: "space-between",
-                          padding: "8px 10px",
-                          border: "1.5px solid var(--border)",
-                          borderRadius: 8,
-                        }}
-                      >
-                        <div>
-                          <strong>{d.device_name}</strong> ·{" "}
-                          <span className="muted">{d.platform}</span>
-                          {d.revoked && <span className="tag">revoked</span>}
-                        </div>
-                        {!d.revoked && (
-                          <button
-                            className="btn btn-red"
-                            onClick={() => void client.revokeDevice(d.id).then(onRefresh)}
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-
-            {isAdmin && (
-              <div className="neo-card">
-                <strong>Admin — User Management ({adminUsers.length})</strong>
-                <form
-                  className="row"
-                  style={{ marginTop: 12 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setAuthError(null);
-                    void client
-                      .adminCreateUser(newUserUsername, newUserPassword, newUserRole)
-                      .then(() => {
-                        setNewUserUsername("");
-                        setNewUserPassword("");
-                        return client.adminListUsers().then(setAdminUsers);
-                      })
-                      .catch((err) =>
-                        setAuthError(err instanceof Error ? err.message : String(err)),
-                      );
-                  }}
-                >
-                  <input
-                    className="neo-input"
-                    style={{ maxWidth: 160 }}
-                    placeholder="New username"
-                    value={newUserUsername}
-                    onChange={(e) => setNewUserUsername(e.target.value)}
-                  />
-                  <input
-                    className="neo-input"
-                    type="password"
-                    style={{ maxWidth: 160 }}
-                    placeholder="Password"
-                    value={newUserPassword}
-                    onChange={(e) => setNewUserPassword(e.target.value)}
-                  />
-                  <select
-                    className="neo-select"
-                    style={{ width: 120 }}
-                    value={newUserRole}
-                    onChange={(e) => setNewUserRole(e.target.value as UserRole)}
-                  >
-                    <option value="user">User</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                  <button className="btn btn-yellow" type="submit">
-                    Create User
-                  </button>
-                </form>
-
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                  {adminUsers.map((u) => (
-                    <div
-                      key={u.id}
-                      className="row"
-                      style={{
-                        justifyContent: "space-between",
-                        padding: "8px 10px",
-                        border: "1.5px solid var(--border)",
-                        borderRadius: 8,
-                      }}
-                    >
-                      <div>
-                        <strong>{u.username}</strong>{" "}
-                        <span className="tag tag-auto">{u.role}</span>{" "}
-                        <span className="muted">· {u.tokens_used.toLocaleString()} tokens</span>{" "}
-                        {u.disabled && <span className="tag">disabled</span>}
-                      </div>
-                      {u.role !== "owner" && (
-                        <button
-                          className="btn"
-                          onClick={() =>
-                            void client
-                              .adminToggleUser(u.id, !u.disabled)
-                              .then(() => client.adminListUsers().then(setAdminUsers))
-                          }
-                        >
-                          {u.disabled ? "Enable" : "Disable"}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {section === "connection" && (
-          <div className="neo-card">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <strong>Backend Connection (LAN / VPN / Localhost)</strong>
-              <span className={`tag ${wsConnected ? "tag-yellow" : ""}`}>
-                {wsConnected
-                  ? "Authenticated · WS Live"
-                  : token
-                    ? "Token set · Connecting..."
-                    : "Token required"}
-              </span>
-            </div>
-            <form
-              className="row"
-              style={{ marginTop: 12 }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                onSaveConnection(draftUrl, draftToken);
-              }}
-            >
-              <input
-                id="backend-url"
-                name="backendUrl"
-                className="neo-input"
-                style={{ maxWidth: 260 }}
-                value={draftUrl}
-                onChange={(e) => setDraftUrl(e.target.value)}
-                placeholder="http://127.0.0.1:8420"
-              />
-              <input
-                id="backend-token"
-                name="backendToken"
-                autoComplete="current-password"
-                className="neo-input"
-                type="password"
-                style={{ maxWidth: 280 }}
-                value={draftToken}
-                onChange={(e) => setDraftToken(e.target.value)}
-                placeholder="Bearer API token"
-              />
-              <button className="btn btn-blue" type="submit">
-                Connect
-              </button>
-            </form>
-          </div>
-        )}
-
-        {section === "appearance" && (
-          <div className="neo-card">
-            <strong>Theme</strong>
-            <div className="row" style={{ marginTop: 12 }}>
-              {(["light", "dark", "high-contrast"] as ThemeMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  className={`btn ${theme === mode ? "btn-yellow" : ""}`}
-                  onClick={() => onSetTheme(mode)}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {section === "memory" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div className="neo-card">
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div>
@@ -516,6 +314,223 @@ export function SettingsSection({
                   ))
                 )}
               </div>
+            </div>
+
+            {authMe && authMe.user.id !== "default" && (
+              <div className="neo-card">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>Paired Devices ({authMe.devices.length})</strong>
+                  <button
+                    className="btn btn-blue"
+                    onClick={() =>
+                      void client
+                        .pairDevice(deviceName || "Local Client")
+                        .then(onRefresh)
+                        .catch((err) =>
+                          setAuthError(err instanceof Error ? err.message : String(err)),
+                        )
+                    }
+                  >
+                    Pair This Device
+                  </button>
+                </div>
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {authMe.devices.length === 0 ? (
+                    <div className="muted">No paired devices yet.</div>
+                  ) : (
+                    authMe.devices.map((d) => (
+                      <div
+                        key={d.id}
+                        className="row"
+                        style={{
+                          justifyContent: "space-between",
+                          padding: "8px 10px",
+                          border: "1.5px solid var(--border)",
+                          borderRadius: 8,
+                        }}
+                      >
+                        <div>
+                          <strong>{d.device_name}</strong> ·{" "}
+                          <span className="muted">{d.platform}</span>
+                          {d.revoked && <span className="tag">revoked</span>}
+                        </div>
+                        {!d.revoked && (
+                          <button
+                            className="btn btn-red"
+                            onClick={() => void client.revokeDevice(d.id).then(onRefresh)}
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {isAdmin && (
+              <div className="neo-card">
+                <strong>Admin — User Management ({adminUsers.length})</strong>
+                <form
+                  className="row"
+                  style={{ marginTop: 12 }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setAuthError(null);
+                    void client
+                      .adminCreateUser(
+                        newUserUsername,
+                        newUserPassword,
+                        newUserRole,
+                        newUserEmail,
+                      )
+                      .then(() => {
+                        setNewUserUsername("");
+                        setNewUserEmail("");
+                        setNewUserPassword("");
+                        return client.adminListUsers().then(setAdminUsers);
+                      })
+                      .catch((err) =>
+                        setAuthError(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  <input
+                    className="neo-input"
+                    style={{ maxWidth: 150 }}
+                    placeholder="New username"
+                    value={newUserUsername}
+                    onChange={(e) => setNewUserUsername(e.target.value)}
+                  />
+                  <input
+                    className="neo-input"
+                    style={{ maxWidth: 190 }}
+                    placeholder="Email (optional)"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                  />
+                  <input
+                    className="neo-input"
+                    type="password"
+                    style={{ maxWidth: 150 }}
+                    placeholder="Password"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                  />
+                  <select
+                    className="neo-select"
+                    style={{ width: 120 }}
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                  >
+                    <option value="user">User</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button className="btn btn-yellow" type="submit">
+                    Create User
+                  </button>
+                </form>
+
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {adminUsers.map((u) => (
+                    <div
+                      key={u.id}
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        padding: "8px 10px",
+                        border: "1.5px solid var(--border)",
+                        borderRadius: 8,
+                      }}
+                    >
+                      <div>
+                        <strong>{u.username}</strong>{" "}
+                        {u.email && <span className="muted">({u.email}) </span>}
+                        <span className="tag tag-auto">{u.role}</span>{" "}
+                        <span className="muted">· {u.tokens_used.toLocaleString()} tokens</span>{" "}
+                        {u.disabled && <span className="tag">disabled</span>}
+                      </div>
+                      {u.role !== "owner" && (
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            void client
+                              .adminToggleUser(u.id, !u.disabled)
+                              .then(() => client.adminListUsers().then(setAdminUsers))
+                          }
+                        >
+                          {u.disabled ? "Enable" : "Disable"}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {section === "connection" && (
+          <div className="neo-card">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>Backend Connection (LAN / VPN / Localhost)</strong>
+              <span className={`tag ${wsConnected ? "tag-yellow" : ""}`}>
+                {wsConnected
+                  ? "Authenticated · WS Live"
+                  : token
+                    ? "Token set · Connecting..."
+                    : "Token required"}
+              </span>
+            </div>
+            <form
+              className="row"
+              style={{ marginTop: 12 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSaveConnection(draftUrl, draftToken);
+              }}
+            >
+              <input
+                id="backend-url"
+                name="backendUrl"
+                className="neo-input"
+                style={{ maxWidth: 260 }}
+                value={draftUrl}
+                onChange={(e) => setDraftUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8420"
+              />
+              <input
+                id="backend-token"
+                name="backendToken"
+                autoComplete="current-password"
+                className="neo-input"
+                type="password"
+                style={{ maxWidth: 280 }}
+                value={draftToken}
+                onChange={(e) => setDraftToken(e.target.value)}
+                placeholder="Bearer API token"
+              />
+              <button className="btn btn-blue" type="submit">
+                Connect
+              </button>
+            </form>
+          </div>
+        )}
+
+        {section === "appearance" && (
+          <div className="neo-card">
+            <strong>Theme</strong>
+            <div className="row" style={{ marginTop: 12 }}>
+              {(["light", "dark", "high-contrast"] as ThemeMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  className={`btn ${theme === mode ? "btn-yellow" : ""}`}
+                  onClick={() => onSetTheme(mode)}
+                >
+                  {mode}
+                </button>
+              ))}
             </div>
           </div>
         )}

@@ -8,6 +8,7 @@ pub mod user_pool;
 
 pub use continuity::CombinedLearning;
 pub use error::StorageError;
+pub use nexora_domain::UserRole;
 pub use settings::PersistedModelSettings;
 pub use store::SqliteStore;
 pub use system::SystemStore;

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NexoraClient } from "./api";
+import { AuthGate } from "./components/AuthGate";
 import { ChatSection, type EffortLevel } from "./components/ChatSection";
 import { LoadingScreen, type LoadingStep } from "./components/LoadingScreen";
 import { NavRail, type NavTab } from "./components/NavRail";
@@ -167,26 +168,50 @@ export function App() {
         }
       }
       setHealth(h);
-      void client
-        .authStatus()
-        .then((st) => setNeedsSetup(st.needs_setup))
-        .catch(() => undefined);
+      const st = await client.authStatus().catch(() => ({ needs_setup: false }));
+      setNeedsSetup(st.needs_setup);
 
-      if (!token) {
+      let activeToken = token;
+      let meRes: AuthMeResponse | null = null;
+
+      if (activeToken) {
+        meRes = await client.authMe().catch(() => null);
+      }
+
+      if (!meRes || meRes.user.id === "default") {
         const rt = localStorage.getItem("nexora_refresh_token");
         if (rt) {
           try {
             const refreshed = await client.authRefresh(rt);
             handleAuthSuccess(refreshed);
+            activeToken = refreshed.access_token;
           } catch {
             localStorage.removeItem("nexora_refresh_token");
+            localStorage.removeItem("nexora_token");
+            setToken("");
+            setAuthMe(null);
+            if (isInitialBoot) {
+              bootDoneRef.current = true;
+              setProcessLoading(null);
+            }
+            return;
           }
+        } else {
+          if (activeToken) {
+            localStorage.removeItem("nexora_token");
+            setToken("");
+          }
+          setAuthMe(null);
+          if (isInitialBoot) {
+            bootDoneRef.current = true;
+            setProcessLoading(null);
+          }
+          return;
         }
-        if (isInitialBoot) {
-          bootDoneRef.current = true;
-          setProcessLoading(null);
-        }
-        return;
+      }
+
+      if (meRes) {
+        setAuthMe(meRes);
       }
 
       if (isInitialBoot && !loadingDismissedRef.current) {
@@ -214,16 +239,14 @@ export function App() {
         });
       }
 
-      const [mems, learned, polRules, meRes] = await Promise.all([
+      const [mems, learned, polRules] = await Promise.all([
         client.listMemories(),
         client.getLearning(),
         client.listRules(),
-        client.authMe().catch(() => null),
       ]);
       setMemories(mems);
       setLearning(learned);
       setRules(polRules);
-      setAuthMe(meRes);
 
       if (isInitialBoot && !loadingDismissedRef.current) {
         setProcessLoading({
@@ -555,6 +578,36 @@ export function App() {
   );
 
   const isOnline = health?.status === "ok";
+  const isAuthenticated = Boolean(token && authMe && authMe.user.id !== "default");
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        <AuthGate
+          client={client}
+          baseUrl={baseUrl}
+          needsSetup={needsSetup}
+          theme={theme}
+          initialError={error}
+          onSaveBaseUrl={(url) => saveConnection(url, "")}
+          onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
+          onAuthSuccess={handleAuthSuccess}
+        />
+        {processLoading && (
+          <LoadingScreen
+            title={processLoading.title}
+            detail={processLoading.detail}
+            progress={processLoading.progress}
+            steps={processLoading.steps}
+            onDismiss={() => {
+              loadingDismissedRef.current = true;
+              setProcessLoading(null);
+            }}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">

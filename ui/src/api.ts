@@ -282,10 +282,11 @@ export class NexoraClient {
     username: string,
     password: string,
     role: UserRole = "user",
+    email?: string,
   ): Promise<UserAccount> {
     return this.request("/api/v1/admin/users", {
       method: "POST",
-      body: JSON.stringify({ username, password, role }),
+      body: JSON.stringify({ username, email: email || undefined, password, role }),
     });
   }
 

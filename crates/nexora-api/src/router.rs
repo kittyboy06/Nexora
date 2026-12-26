@@ -322,6 +322,8 @@ struct AuthStatusResponse {
 #[derive(Deserialize)]
 struct AuthSetupRequest {
     username: String,
+    #[serde(default)]
+    email: Option<String>,
     password: String,
     #[serde(default)]
     device_name: Option<String>,
@@ -364,6 +366,8 @@ struct PairDeviceRequest {
 #[derive(Deserialize)]
 struct AdminCreateUserRequest {
     username: String,
+    #[serde(default)]
+    email: Option<String>,
     password: String,
     #[serde(default = "default_user_role")]
     role: UserRole,
@@ -394,9 +398,12 @@ async fn auth_setup(
             message: "initial owner already exists; self-registration is disabled".into(),
         });
     }
-    let user = state
-        .system
-        .create_user(&req.username, &req.password, UserRole::Owner)?;
+    let user = state.system.create_user_with_email(
+        &req.username,
+        req.email.as_deref(),
+        &req.password,
+        UserRole::Owner,
+    )?;
     let _ = state.user_pool.for_user(&user.username)?;
     let device = if let Some(dname) = req.device_name.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(state.system.pair_device(&user.id, dname, std::env::consts::OS)?)
@@ -490,6 +497,7 @@ async fn auth_me(
             user: UserAccount {
                 id: user.user_id,
                 username: user.username,
+                email: None,
                 role: user.role,
                 disabled: false,
                 tokens_used: 0,
@@ -562,7 +570,12 @@ async fn admin_create_user(
     } else {
         req.role
     };
-    let created = state.system.create_user(&req.username, &req.password, role)?;
+    let created = state.system.create_user_with_email(
+        &req.username,
+        req.email.as_deref(),
+        &req.password,
+        role,
+    )?;
     let _ = state.user_pool.for_user(&created.username)?;
     Ok(Json(created))
 }
@@ -1064,19 +1077,25 @@ pub struct ChatTurnRequest {
 fn resolve_effort_params(effort: Option<&str>) -> (f32, u32, &'static str) {
     match effort.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("low") => (
-            0.5,
-            512,
-            "1 short reasoning bullet",
+            0.4,
+            0,
+            "EFFORT MODE: LOW.\n\
+             - Inside <think>...</think>, write ONLY 1 very brief bullet.\n\
+             - Outside </think>, give an ultra-concise, direct 1-2 sentence answer with zero fluff.",
         ),
         Some("high") => (
-            0.7,
-            2048,
-            "3-6 thorough step-by-step reasoning bullets analyzing edge cases",
+            0.75,
+            0,
+            "EFFORT MODE: HIGH.\n\
+             - Inside <think>...</think>, write 4-6 thorough step-by-step reasoning bullets examining context, edge cases, and the best way to help.\n\
+             - Outside </think>, give a rich, comprehensive, well-structured response (e.g., clear explanations, breakdown, or helpful next steps/options tailored to the user).",
         ),
         _ => (
             0.7,
-            1024,
-            "1-3 short reasoning steps",
+            0,
+            "EFFORT MODE: MEDIUM.\n\
+             - Inside <think>...</think>, write 2-3 clear reasoning bullets.\n\
+             - Outside </think>, give a balanced, helpful answer with the key details.",
         ),
     }
 }
@@ -1092,7 +1111,7 @@ pub struct ChatTurnResponse {
 fn build_chat_system_prompt(
     orch: &Orchestrator,
     user_text: &str,
-    think_guidance: &str,
+    effort_guidance: &str,
 ) -> String {
     let rules = orch.list_policy_rules().unwrap_or_default();
     let combined_learning = orch.get_combined_learning().ok().flatten();
@@ -1101,8 +1120,9 @@ fn build_chat_system_prompt(
         .unwrap_or_default();
 
     let mut sys = format!(
-        "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing {think_guidance}, followed by your final answer outside the tags.\n\
+        "You are NEXORA, a helpful local autonomous intelligence assistant.\n\
+         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think>, followed by your final answer outside the tags.\n\
+         {effort_guidance}\n\
          Example:\n\
          <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
     );

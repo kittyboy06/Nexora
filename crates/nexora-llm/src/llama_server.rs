@@ -261,8 +261,10 @@ impl LlmProvider for LlamaServerProvider {
                 "model": req.model_id,
                 "messages": req.messages,
                 "temperature": req.temperature,
-                "max_tokens": req.max_tokens,
             });
+            if req.max_tokens > 0 {
+                body["max_tokens"] = json!(req.max_tokens);
+            }
             if let Some(schema) = req.json_schema {
                 body["response_format"] = json!({
                     "type": "json_schema",
@@ -312,13 +314,15 @@ impl LlmProvider for LlamaServerProvider {
             let url = format!("http://127.0.0.1:{}/v1/chat/completions", cfg.port);
             drop(cfg);
 
-            let body = json!({
+            let mut body = json!({
                 "model": req.model_id,
                 "messages": req.messages,
                 "temperature": req.temperature,
-                "max_tokens": req.max_tokens,
                 "stream": true,
             });
+            if req.max_tokens > 0 {
+                body["max_tokens"] = json!(req.max_tokens);
+            }
 
             let mut resp = self.client.post(url).json(&body).send().await?;
             if !resp.status().is_success() {

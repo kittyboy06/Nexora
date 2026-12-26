@@ -77,18 +77,13 @@ fn main() {
     );
 
     let llm_for_exit = llm.clone();
-    let token_for_ui = api_token.clone();
 
     tauri::Builder::default()
         .setup(move |app| {
-            // Auto-configure standalone local backend URL & token inside the WebView
+            // Auto-configure standalone local backend URL inside the WebView (user login required)
             if let Some(window) = app.get_webview_window("main") {
-                let js = format!(
-                    "if (!localStorage.getItem('nexora_url')) {{ localStorage.setItem('nexora_url', 'http://127.0.0.1:8420'); }} \
-                     if (!localStorage.getItem('nexora_refresh_token') && localStorage.getItem('nexora_token') !== '{0}') {{ localStorage.setItem('nexora_token', '{0}'); window.location.reload(); }}",
-                    token_for_ui
-                );
-                let _ = window.eval(&js);
+                let js = "if (!localStorage.getItem('nexora_url')) { localStorage.setItem('nexora_url', 'http://127.0.0.1:8420'); window.location.reload(); }";
+                let _ = window.eval(js);
             }
 
             // Start embedded Axum server + llama-server sidecar in background

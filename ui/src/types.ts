@@ -181,6 +181,7 @@ export type UserRole = "owner" | "admin" | "user";
 export interface UserAccount {
   id: string;
   username: string;
+  email?: string | null;
   role: UserRole;
   disabled: boolean;
   tokens_used: number;

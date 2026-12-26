@@ -25,6 +25,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL,
     disabled INTEGER NOT NULL DEFAULT 0,
@@ -102,6 +103,7 @@ impl SystemStore {
             "ALTER TABLE users ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let _ = conn.execute("ALTER TABLE users ADD COLUMN email TEXT", []);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -147,6 +149,16 @@ impl SystemStore {
         password: &str,
         role: UserRole,
     ) -> Result<UserAccount, StorageError> {
+        self.create_user_with_email(username, None, password, role)
+    }
+
+    pub fn create_user_with_email(
+        &self,
+        username: &str,
+        email: Option<&str>,
+        password: &str,
+        role: UserRole,
+    ) -> Result<UserAccount, StorageError> {
         let clean_user = username.trim();
         if clean_user.len() < 2
             || clean_user.len() > 32
@@ -163,20 +175,31 @@ impl SystemStore {
                 "password must be at least 6 characters".into(),
             ));
         }
+        let clean_email = email
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty());
         let id = Uuid::new_v4().simple().to_string();
         let password_hash = hash_password(password)?;
         let now = Utc::now();
         let conn = self.conn.lock().expect("system sqlite mutex poisoned");
         conn.execute(
-            "INSERT INTO users (id, username, password_hash, role, disabled, created_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-            params![id, clean_user, password_hash, role.as_str(), now.to_rfc3339()],
+            "INSERT INTO users (id, username, email, password_hash, role, disabled, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            params![
+                id,
+                clean_user,
+                clean_email,
+                password_hash,
+                role.as_str(),
+                now.to_rfc3339()
+            ],
         )
         .map_err(|e| StorageError::InvalidData(format!("create user failed: {e}")))?;
 
         Ok(UserAccount {
             id,
             username: clean_user.to_string(),
+            email: clean_email,
             role,
             disabled: false,
             tokens_used: 0,
@@ -186,15 +209,58 @@ impl SystemStore {
 
     pub fn authenticate_user(
         &self,
-        username: &str,
+        username_or_email: &str,
         password: &str,
     ) -> Result<UserAccount, StorageError> {
+        let identifier = username_or_email.trim();
         let conn = self.conn.lock().expect("system sqlite mutex poisoned");
-        let row: Option<(String, String, String, String, i64, i64, String)> = conn
+        let row: Option<(String, String, Option<String>, String, String, i64, i64, String)> = conn
             .query_row(
-                "SELECT id, username, password_hash, role, disabled, tokens_used, created_at
-                 FROM users WHERE username = ?1",
-                [username.trim()],
+                "SELECT id, username, email, password_hash, role, disabled, tokens_used, created_at
+                 FROM users WHERE username = ?1 OR (email IS NOT NULL AND lower(email) = lower(?1))",
+                [identifier],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .optional()?;
+
+        let Some((id, uname, email, p_hash, role_str, disabled_i, tokens_used, created_str)) = row
+        else {
+            return Err(StorageError::NotFound("invalid username or password".into()));
+        };
+        if disabled_i != 0 {
+            return Err(StorageError::InvalidData("user account is disabled".into()));
+        }
+        if !verify_password(password, &p_hash) {
+            return Err(StorageError::NotFound("invalid username or password".into()));
+        }
+        Ok(UserAccount {
+            id,
+            username: uname,
+            email,
+            role: UserRole::from_str_lossy(&role_str),
+            disabled: false,
+            tokens_used,
+            created_at: parse_dt(&created_str),
+        })
+    }
+
+    pub fn get_user(&self, user_id: &str) -> Result<UserAccount, StorageError> {
+        let conn = self.conn.lock().expect("system sqlite mutex poisoned");
+        let row: Option<(String, String, Option<String>, String, i64, i64, String)> = conn
+            .query_row(
+                "SELECT id, username, email, role, disabled, tokens_used, created_at FROM users WHERE id = ?1",
+                [user_id],
                 |r| {
                     Ok((
                         r.get(0)?,
@@ -208,50 +274,14 @@ impl SystemStore {
                 },
             )
             .optional()?;
-
-        let Some((id, uname, p_hash, role_str, disabled_i, tokens_used, created_str)) = row else {
-            return Err(StorageError::NotFound("invalid username or password".into()));
-        };
-        if disabled_i != 0 {
-            return Err(StorageError::InvalidData("user account is disabled".into()));
-        }
-        if !verify_password(password, &p_hash) {
-            return Err(StorageError::NotFound("invalid username or password".into()));
-        }
-        Ok(UserAccount {
-            id,
-            username: uname,
-            role: UserRole::from_str_lossy(&role_str),
-            disabled: false,
-            tokens_used,
-            created_at: parse_dt(&created_str),
-        })
-    }
-
-    pub fn get_user(&self, user_id: &str) -> Result<UserAccount, StorageError> {
-        let conn = self.conn.lock().expect("system sqlite mutex poisoned");
-        let row: Option<(String, String, String, i64, i64, String)> = conn
-            .query_row(
-                "SELECT id, username, role, disabled, tokens_used, created_at FROM users WHERE id = ?1",
-                [user_id],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((id, username, role_str, disabled_i, tokens_used, created_str)) = row else {
+        let Some((id, username, email, role_str, disabled_i, tokens_used, created_str)) = row
+        else {
             return Err(StorageError::NotFound(format!("user {user_id}")));
         };
         Ok(UserAccount {
             id,
             username,
+            email,
             role: UserRole::from_str_lossy(&role_str),
             disabled: disabled_i != 0,
             tokens_used,
@@ -262,16 +292,17 @@ impl SystemStore {
     pub fn list_users(&self) -> Result<Vec<UserAccount>, StorageError> {
         let conn = self.conn.lock().expect("system sqlite mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, username, role, disabled, tokens_used, created_at FROM users ORDER BY created_at ASC",
+            "SELECT id, username, email, role, disabled, tokens_used, created_at FROM users ORDER BY created_at ASC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(UserAccount {
                 id: r.get(0)?,
                 username: r.get(1)?,
-                role: UserRole::from_str_lossy(&r.get::<_, String>(2)?),
-                disabled: r.get::<_, i64>(3)? != 0,
-                tokens_used: r.get(4)?,
-                created_at: parse_dt(&r.get::<_, String>(5)?),
+                email: r.get(2)?,
+                role: UserRole::from_str_lossy(&r.get::<_, String>(3)?),
+                disabled: r.get::<_, i64>(4)? != 0,
+                tokens_used: r.get(5)?,
+                created_at: parse_dt(&r.get::<_, String>(6)?),
             })
         })?;
         let mut out = Vec::new();
