@@ -1,9 +1,9 @@
-use nexora_api::build_router;
+use nexora_api::build_router_with_stores;
 use nexora_llm::{
     ComputeBackend, LlamaServerProvider, LlmProvider, ModelConfig, QuantizationTier,
 };
 use nexora_orchestrator::Orchestrator;
-use nexora_storage::SqliteStore;
+use nexora_storage::{SqliteStore, SystemStore, UserStorePool};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
@@ -99,8 +99,22 @@ async fn main() {
         }
     });
 
-    let orchestrator = Orchestrator::new(store);
-    let app = build_router(orchestrator, llm.clone(), model_id, api_token);
+    let orchestrator = Orchestrator::new(store.clone());
+    let data_root = std::path::Path::new(&db_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("data"));
+    let system = SystemStore::open(data_root.join("system.db"))
+        .expect("failed to open system sqlite store");
+    let user_pool = UserStorePool::new(data_root).with_default_store("default", store);
+    let app = build_router_with_stores(
+        orchestrator,
+        system,
+        user_pool,
+        llm.clone(),
+        model_id,
+        api_token,
+    );
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

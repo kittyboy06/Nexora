@@ -1,11 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NexoraClient } from "./api";
-import { ChatSection } from "./components/ChatSection";
+import { ChatSection, type EffortLevel } from "./components/ChatSection";
 import { LoadingScreen, type LoadingStep } from "./components/LoadingScreen";
 import { NavRail, type NavTab } from "./components/NavRail";
 import { Topbar, type ThemeMode } from "./components/Topbar";
 import type {
   ArchiveMessage,
+  AuthMeResponse,
+  AuthSessionResponse,
   CombinedLearning,
   Conversation,
   EventEnvelope,
@@ -56,18 +58,14 @@ export function App() {
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [learning, setLearning] = useState<CombinedLearning | null>(null);
   const [rules, setRules] = useState<PolicyRule[]>([]);
+  const [authMe, setAuthMe] = useState<AuthMeResponse | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
-  const [computeBackend, setComputeBackend] = useState<"auto" | "cuda" | "cpu">("auto");
-  const [llamaBin, setLlamaBin] = useState("bin/cpu/llama-server.exe");
   const [modelsDir, setModelsDir] = useState(
     () => localStorage.getItem("nexora_models_dir") ?? "models",
   );
   const [modelPath, setModelPath] = useState("");
   const [modelId, setModelId] = useState("qwen3-8b");
-  const [quantization, setQuantization] = useState<"Q4_K_M" | "IQ4_XS" | "UD-IQ3_XXS">("Q4_K_M");
-  const [contextSize, setContextSize] = useState(8192);
-  const [gpuLayers, setGpuLayers] = useState(-1);
-  const [llamaPort, setLlamaPort] = useState(8081);
   const [error, setError] = useState<string | null>(null);
 
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -99,22 +97,36 @@ export function App() {
     setToken(cleanToken);
   }, []);
 
+  const handleAuthSuccess = useCallback((session: AuthSessionResponse) => {
+    localStorage.setItem("nexora_token", session.access_token);
+    localStorage.setItem("nexora_refresh_token", session.refresh_token);
+    setToken(session.access_token);
+    setNeedsSetup(false);
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    const rt = localStorage.getItem("nexora_refresh_token");
+    if (rt) {
+      await client.authLogout(rt).catch(() => undefined);
+    }
+    localStorage.removeItem("nexora_refresh_token");
+    localStorage.removeItem("nexora_token");
+    setToken("");
+    setAuthMe(null);
+    setConversations([]);
+    setObjectives([]);
+    setMemories([]);
+    setLearning(null);
+    setActiveConvId(null);
+    setChatMessages([]);
+  }, [client]);
+
   const applySidecarSnapshot = useCallback((sc: SidecarStatus) => {
     setSidecar(sc);
-    setComputeBackend(sc.compute_backend);
-    setLlamaBin(sc.binary_path);
     setModelsDir(sc.models_dir);
     localStorage.setItem("nexora_models_dir", sc.models_dir);
     setModelPath(sc.model_path);
     setModelId(sc.model_id);
-    if (sc.quantization === "IQ4_XS" || sc.quantization === "UD-IQ3_XXS") {
-      setQuantization(sc.quantization);
-    } else {
-      setQuantization("Q4_K_M");
-    }
-    setContextSize(sc.context_size);
-    setGpuLayers(sc.gpu_layers);
-    setLlamaPort(sc.port);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -155,8 +167,21 @@ export function App() {
         }
       }
       setHealth(h);
+      void client
+        .authStatus()
+        .then((st) => setNeedsSetup(st.needs_setup))
+        .catch(() => undefined);
 
       if (!token) {
+        const rt = localStorage.getItem("nexora_refresh_token");
+        if (rt) {
+          try {
+            const refreshed = await client.authRefresh(rt);
+            handleAuthSuccess(refreshed);
+          } catch {
+            localStorage.removeItem("nexora_refresh_token");
+          }
+        }
         if (isInitialBoot) {
           bootDoneRef.current = true;
           setProcessLoading(null);
@@ -189,14 +214,16 @@ export function App() {
         });
       }
 
-      const [mems, learned, polRules] = await Promise.all([
+      const [mems, learned, polRules, meRes] = await Promise.all([
         client.listMemories(),
         client.getLearning(),
         client.listRules(),
+        client.authMe().catch(() => null),
       ]);
       setMemories(mems);
       setLearning(learned);
       setRules(polRules);
+      setAuthMe(meRes);
 
       if (isInitialBoot && !loadingDismissedRef.current) {
         setProcessLoading({
@@ -368,7 +395,7 @@ export function App() {
   }, [client, token, refreshAll]);
 
   const handleSendChat = useCallback(
-    async (text: string) => {
+    async (text: string, effort: EffortLevel = "medium") => {
       const clean = text.trim();
       if (!clean || chatBusy) return;
       if (!token) {
@@ -420,6 +447,7 @@ export function App() {
             ]);
             void refreshAll();
           },
+          effort,
         );
       } catch (err) {
         setChatMessages((prev) => prev.filter((m) => m.id !== tempBotId));
@@ -503,6 +531,29 @@ export function App() {
     await refreshAll();
   }, [client, detail, refreshAll]);
 
+  const handleSwitchModel = useCallback(
+    async (nextPath: string, nextId: string) => {
+      if (!token || !nextPath) return;
+      setModelPath(nextPath);
+      setModelId(nextId);
+      await trackSidecarLoad(`Loading ${nextId}`, () =>
+        client
+          .updateModelsConfig({
+            compute_backend: "auto",
+            models_dir: modelsDir,
+            model_path: nextPath,
+            model_id: nextId,
+            restart: true,
+          })
+          .then((sc) => {
+            applySidecarSnapshot(sc);
+            return sc;
+          }),
+      );
+    },
+    [applySidecarSnapshot, client, modelsDir, token, trackSidecarLoad],
+  );
+
   const isOnline = health?.status === "ok";
 
   return (
@@ -510,6 +561,7 @@ export function App() {
       <Topbar
         isOnline={isOnline}
         theme={theme}
+        user={authMe?.user ?? null}
         onNewAction={() => {
           if (tab === "chat") {
             setActiveConvId(null);
@@ -522,6 +574,7 @@ export function App() {
         }}
         onRefresh={() => void refreshAll()}
         onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
+        onOpenAccount={() => setTab("settings")}
       />
 
       <div className="body-layout">
@@ -535,11 +588,13 @@ export function App() {
               activeConvId={activeConvId}
               chatMessages={chatMessages}
               chatBusy={chatBusy}
-              isOnline={isOnline}
+              sidecar={sidecar}
+              modelPath={modelPath}
               error={error}
               onSelectConversation={setActiveConvId}
               onSetChatMessages={setChatMessages}
               onSendChat={handleSendChat}
+              onSwitchModel={handleSwitchModel}
               onCreateTask={(title, desc) => createAndOpenTask(title, desc)}
               onRefresh={refreshAll}
               onError={setError}
@@ -582,26 +637,13 @@ export function App() {
                 client={client}
                 token={token}
                 sidecar={sidecar}
-                computeBackend={computeBackend}
-                llamaBin={llamaBin}
                 modelsDir={modelsDir}
                 modelPath={modelPath}
-                modelId={modelId}
-                quantization={quantization}
-                contextSize={contextSize}
-                gpuLayers={gpuLayers}
-                llamaPort={llamaPort}
                 error={error}
                 onSetSidecar={setSidecar}
-                onSetComputeBackend={setComputeBackend}
-                onSetLlamaBin={setLlamaBin}
                 onSetModelsDir={setModelsDir}
                 onSetModelPath={setModelPath}
                 onSetModelId={setModelId}
-                onSetQuantization={setQuantization}
-                onSetContextSize={setContextSize}
-                onSetGpuLayers={setGpuLayers}
-                onSetLlamaPort={setLlamaPort}
                 onError={setError}
                 onTrackSidecarLoad={trackSidecarLoad}
               />
@@ -621,8 +663,12 @@ export function App() {
                 memories={memories}
                 learning={learning}
                 rules={rules}
+                authMe={authMe}
+                needsSetup={needsSetup}
                 error={error}
                 onSaveConnection={saveConnection}
+                onAuthSuccess={handleAuthSuccess}
+                onSignOut={handleSignOut}
                 onSetTheme={setTheme}
                 onRefresh={refreshAll}
               />

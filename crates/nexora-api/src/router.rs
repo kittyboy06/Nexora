@@ -1,5 +1,5 @@
 use crate::{
-    auth::{require_bearer_auth, AuthToken},
+    auth::{issue_jwt, require_bearer_auth, AuthConfig, AuthenticatedUser},
     error::ApiError,
     ws::events_ws_handler,
 };
@@ -13,24 +13,32 @@ use axum::{
         IntoResponse, Response,
     },
     routing::{delete, get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use futures_util::stream::Stream;
-use rust_embed::RustEmbed;
-use std::convert::Infallible;
 use nexora_domain::{
     Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, Evidence, EventEnvelope,
     MemoryCategory, MemoryId, MemoryItem, MemoryScope, MemorySourceType, MemoryStatus, Objective,
-    ObjectiveId, ObjectiveState, PlanId, PlanVersion, PolicyRule, StepId, StepState, TaskStep,
+    ObjectiveId, ObjectiveState, PairedDevice, PlanId, PlanVersion, PolicyRule, StepId, StepState,
+    TaskStep, UserAccount, UserRole,
 };
-use nexora_llm::{ChatMessage, InferenceRequest, LlmProvider, SidecarStatus, UpdateSidecarConfig};
+use nexora_llm::{
+    ChatMessage, FairInferenceQueue, InferenceRequest, LlmProvider, SidecarStatus,
+    UpdateSidecarConfig,
+};
 use nexora_orchestrator::{
     AgentRunner, CombinedLearning, CreateObjectiveInput, Orchestrator, ProposePlanInput,
     RecordEvidenceInput, RequestApprovalInput,
 };
+use nexora_storage::{SystemStore, UserStorePool};
 use nexora_tools::{ExecutionRuntime, ToolRegistry};
+use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 use tower_http::cors::{Any, CorsLayer};
 
 #[derive(RustEmbed)]
@@ -40,8 +48,49 @@ struct UiAssets;
 #[derive(Clone)]
 pub struct AppState {
     pub orchestrator: Orchestrator,
+    pub system: SystemStore,
+    pub user_pool: UserStorePool,
+    pub user_orchestrators: Arc<Mutex<HashMap<String, Orchestrator>>>,
+    pub inference_queue: FairInferenceQueue,
     pub runner: AgentRunner,
     pub llm: Arc<dyn LlmProvider>,
+    pub auth: AuthConfig,
+    pub default_model_id: String,
+}
+
+impl AppState {
+    pub fn orchestrator_for(&self, user: &AuthenticatedUser) -> Result<Orchestrator, ApiError> {
+        if user.is_legacy_token || user.user_id == "default" {
+            return Ok(self.orchestrator.clone());
+        }
+        let key = user.username.to_ascii_lowercase();
+        let mut cache = self
+            .user_orchestrators
+            .lock()
+            .expect("user orchestrator cache mutex poisoned");
+        if let Some(existing) = cache.get(&key) {
+            return Ok(existing.clone());
+        }
+        let store = self.user_pool.for_user(&key)?;
+        let orch = Orchestrator::new(store);
+        cache.insert(key, orch.clone());
+        Ok(orch)
+    }
+
+    pub fn runner_for(&self, user: &AuthenticatedUser) -> Result<AgentRunner, ApiError> {
+        if user.is_legacy_token || user.user_id == "default" {
+            return Ok(self.runner.clone());
+        }
+        let orch = self.orchestrator_for(user)?;
+        let _ws = self.user_pool.user_workspace_dir(&user.username)?;
+        let runtime = ExecutionRuntime::new(ToolRegistry::m2_readonly());
+        Ok(AgentRunner::new(
+            orch,
+            self.llm.clone(),
+            runtime,
+            self.default_model_id.clone(),
+        ))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -115,16 +164,52 @@ pub fn build_router(
     model_id: String,
     api_token: String,
 ) -> Router {
+    let system = SystemStore::open_in_memory().expect("failed to open in-memory system store");
+    let user_pool = UserStorePool::new_in_memory()
+        .with_default_store("default", orchestrator.store().clone());
+    build_router_with_stores(orchestrator, system, user_pool, llm, model_id, api_token)
+}
+
+pub fn build_router_with_stores(
+    orchestrator: Orchestrator,
+    system: SystemStore,
+    user_pool: UserStorePool,
+    llm: Arc<dyn LlmProvider>,
+    model_id: String,
+    api_token: String,
+) -> Router {
     let runtime = ExecutionRuntime::new(ToolRegistry::m2_readonly());
-    let runner = AgentRunner::new(orchestrator.clone(), llm.clone(), runtime, model_id);
+    let runner = AgentRunner::new(orchestrator.clone(), llm.clone(), runtime, model_id.clone());
+    let jwt_secret = std::env::var("NEXORA_JWT_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            system
+                .get_or_create_jwt_secret()
+                .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string())
+        });
+    let auth = AuthConfig {
+        legacy_token: api_token,
+        jwt_secret,
+    };
     let state = AppState {
         orchestrator,
+        system,
+        user_pool,
+        user_orchestrators: Arc::new(Mutex::new(HashMap::new())),
+        inference_queue: FairInferenceQueue::new(),
         runner,
         llm,
+        auth: auth.clone(),
+        default_model_id: model_id,
     };
-    let auth = AuthToken(api_token);
 
     let protected = Router::new()
+        .route("/api/v1/auth/me", get(auth_me))
+        .route("/api/v1/devices/pair", post(pair_device))
+        .route("/api/v1/devices/{id}", delete(revoke_device))
+        .route("/api/v1/admin/users", get(admin_list_users).post(admin_create_user))
+        .route("/api/v1/admin/users/{id}/toggle", post(admin_toggle_user))
         .route("/api/v1/objectives", get(list_objectives).post(create_objective))
         .route("/api/v1/objectives/{id}", get(get_objective_detail))
         .route("/api/v1/objectives/{id}/run", post(run_objective))
@@ -177,6 +262,11 @@ pub fn build_router(
 
     Router::new()
         .route("/api/v1/health", get(health_handler))
+        .route("/api/v1/auth/status", get(auth_status))
+        .route("/api/v1/auth/setup", post(auth_setup))
+        .route("/api/v1/auth/login", post(auth_login))
+        .route("/api/v1/auth/refresh", post(auth_refresh))
+        .route("/api/v1/auth/logout", post(auth_logout))
         .merge(protected)
         .with_state(state)
         .fallback(serve_embedded_ui)
@@ -224,32 +314,301 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
     })
 }
 
+#[derive(Serialize)]
+struct AuthStatusResponse {
+    needs_setup: bool,
+}
+
+#[derive(Deserialize)]
+struct AuthSetupRequest {
+    username: String,
+    password: String,
+    #[serde(default)]
+    device_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AuthLoginRequest {
+    username: String,
+    password: String,
+    #[serde(default)]
+    device_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AuthRefreshRequest {
+    refresh_token: String,
+}
+
+#[derive(Serialize)]
+struct AuthSessionResponse {
+    access_token: String,
+    refresh_token: String,
+    user: UserAccount,
+    device: Option<PairedDevice>,
+}
+
+#[derive(Serialize)]
+struct AuthMeResponse {
+    user: UserAccount,
+    devices: Vec<PairedDevice>,
+}
+
+#[derive(Deserialize)]
+struct PairDeviceRequest {
+    device_name: String,
+    #[serde(default)]
+    platform: String,
+}
+
+#[derive(Deserialize)]
+struct AdminCreateUserRequest {
+    username: String,
+    password: String,
+    #[serde(default = "default_user_role")]
+    role: UserRole,
+}
+
+fn default_user_role() -> UserRole {
+    UserRole::User
+}
+
+#[derive(Deserialize)]
+struct AdminToggleUserRequest {
+    disabled: bool,
+}
+
+async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusResponse>, ApiError> {
+    Ok(Json(AuthStatusResponse {
+        needs_setup: !state.system.has_any_users()?,
+    }))
+}
+
+async fn auth_setup(
+    State(state): State<AppState>,
+    Json(req): Json<AuthSetupRequest>,
+) -> Result<Json<AuthSessionResponse>, ApiError> {
+    if state.system.has_any_users()? {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "initial owner already exists; self-registration is disabled".into(),
+        });
+    }
+    let user = state
+        .system
+        .create_user(&req.username, &req.password, UserRole::Owner)?;
+    let _ = state.user_pool.for_user(&user.username)?;
+    let device = if let Some(dname) = req.device_name.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(state.system.pair_device(&user.id, dname, std::env::consts::OS)?)
+    } else {
+        None
+    };
+    let access_token = issue_jwt(&state.auth.jwt_secret, &user).map_err(|e| ApiError {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        message: e.to_string(),
+    })?;
+    let refresh_token = state
+        .system
+        .issue_refresh_token(&user.id, device.as_ref().map(|d| d.id.as_str()))?;
+    Ok(Json(AuthSessionResponse {
+        access_token,
+        refresh_token,
+        user,
+        device,
+    }))
+}
+
+async fn auth_login(
+    State(state): State<AppState>,
+    Json(req): Json<AuthLoginRequest>,
+) -> Result<Json<AuthSessionResponse>, ApiError> {
+    let user = state
+        .system
+        .authenticate_user(&req.username, &req.password)
+        .map_err(|e| ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: e.to_string(),
+        })?;
+    let _ = state.user_pool.for_user(&user.username)?;
+    let device = if let Some(dname) = req.device_name.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(state.system.pair_device(&user.id, dname, std::env::consts::OS)?)
+    } else {
+        None
+    };
+    let access_token = issue_jwt(&state.auth.jwt_secret, &user).map_err(|e| ApiError {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        message: e.to_string(),
+    })?;
+    let refresh_token = state
+        .system
+        .issue_refresh_token(&user.id, device.as_ref().map(|d| d.id.as_str()))?;
+    Ok(Json(AuthSessionResponse {
+        access_token,
+        refresh_token,
+        user,
+        device,
+    }))
+}
+
+async fn auth_refresh(
+    State(state): State<AppState>,
+    Json(req): Json<AuthRefreshRequest>,
+) -> Result<Json<AuthSessionResponse>, ApiError> {
+    let (user, next_refresh) = state
+        .system
+        .rotate_refresh_token(&req.refresh_token)
+        .map_err(|e| ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: e.to_string(),
+        })?;
+    let access_token = issue_jwt(&state.auth.jwt_secret, &user).map_err(|e| ApiError {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        message: e.to_string(),
+    })?;
+    Ok(Json(AuthSessionResponse {
+        access_token,
+        refresh_token: next_refresh,
+        user,
+        device: None,
+    }))
+}
+
+async fn auth_logout(
+    State(state): State<AppState>,
+    Json(req): Json<AuthRefreshRequest>,
+) -> Result<StatusCode, ApiError> {
+    state.system.revoke_refresh_token(&req.refresh_token)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn auth_me(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<Json<AuthMeResponse>, ApiError> {
+    if user.is_legacy_token {
+        return Ok(Json(AuthMeResponse {
+            user: UserAccount {
+                id: user.user_id,
+                username: user.username,
+                role: user.role,
+                disabled: false,
+                tokens_used: 0,
+                created_at: chrono::Utc::now(),
+            },
+            devices: Vec::new(),
+        }));
+    }
+    let account = state.system.get_user(&user.user_id)?;
+    let devices = state.system.list_devices(&user.user_id)?;
+    Ok(Json(AuthMeResponse {
+        user: account,
+        devices,
+    }))
+}
+
+async fn pair_device(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Json(req): Json<PairDeviceRequest>,
+) -> Result<Json<PairedDevice>, ApiError> {
+    if user.is_legacy_token {
+        return Err(ApiError {
+            status: StatusCode::BAD_REQUEST,
+            message: "sign in with a user account to pair devices".into(),
+        });
+    }
+    Ok(Json(
+        state
+            .system
+            .pair_device(&user.user_id, &req.device_name, &req.platform)?,
+    ))
+}
+
+async fn revoke_device(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state.system.revoke_device(&user.user_id, &id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn require_admin(user: &AuthenticatedUser) -> Result<(), ApiError> {
+    if !user.role.is_admin() {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "admin or owner role required".into(),
+        });
+    }
+    Ok(())
+}
+
+async fn admin_list_users(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<Json<Vec<UserAccount>>, ApiError> {
+    require_admin(&user)?;
+    Ok(Json(state.system.list_users()?))
+}
+
+async fn admin_create_user(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Json(req): Json<AdminCreateUserRequest>,
+) -> Result<Json<UserAccount>, ApiError> {
+    require_admin(&user)?;
+    let role = if req.role == UserRole::Owner {
+        UserRole::Admin
+    } else {
+        req.role
+    };
+    let created = state.system.create_user(&req.username, &req.password, role)?;
+    let _ = state.user_pool.for_user(&created.username)?;
+    Ok(Json(created))
+}
+
+async fn admin_toggle_user(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Path(id): Path<String>,
+    Json(req): Json<AdminToggleUserRequest>,
+) -> Result<Json<UserAccount>, ApiError> {
+    require_admin(&user)?;
+    Ok(Json(state.system.set_user_disabled(&id, req.disabled)?))
+}
+
 async fn list_objectives(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
 ) -> Result<Json<Vec<Objective>>, ApiError> {
-    Ok(Json(state.orchestrator.list_objectives()?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_objectives()?))
 }
 
 async fn create_objective(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(input): Json<CreateObjectiveInput>,
 ) -> Result<Json<Objective>, ApiError> {
-    Ok(Json(state.orchestrator.create_objective(input)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.create_objective(input)?))
 }
 
 async fn get_objective_detail(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
 ) -> Result<Json<ObjectiveDetailResponse>, ApiError> {
-    let objective = state.orchestrator.get_objective(id)?;
-    let plans = state.orchestrator.list_plans(id)?;
+    let orch = state.orchestrator_for(&user)?;
+    let objective = orch.get_objective(id)?;
+    let plans = orch.list_plans(id)?;
     let steps = if let Some(active) = plans.last() {
-        state.orchestrator.list_steps(active.id)?
+        orch.list_steps(active.id)?
     } else {
         Vec::new()
     };
-    let approvals = state.orchestrator.list_approvals(Some(id))?;
-    let evidence = state.orchestrator.list_evidence(id)?;
+    let approvals = orch.list_approvals(Some(id))?;
+    let evidence = orch.list_evidence(id)?;
     Ok(Json(ObjectiveDetailResponse {
         objective,
         plans,
@@ -261,22 +620,22 @@ async fn get_objective_detail(
 
 async fn transition_objective(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
     Json(req): Json<TransitionObjectiveRequest>,
 ) -> Result<Json<Objective>, ApiError> {
-    Ok(Json(state.orchestrator.transition_objective(
-        id,
-        req.status,
-        req.reason,
-    )?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.transition_objective(id, req.status, req.reason)?))
 }
 
 async fn run_objective(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
 ) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), ApiError> {
-    let _ = state.orchestrator.get_objective(id)?;
-    let runner = state.runner.clone();
+    let orch = state.orchestrator_for(&user)?;
+    let _ = orch.get_objective(id)?;
+    let runner = state.runner_for(&user)?;
     tokio::spawn(async move {
         if let Err(e) = runner.run_objective(id).await {
             tracing::error!(objective_id = %id, error = %e, "agent runner exited with error");
@@ -290,57 +649,61 @@ async fn run_objective(
 
 async fn propose_plan(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
     Json(input): Json<ProposePlanInput>,
 ) -> Result<Json<(PlanVersion, Vec<TaskStep>)>, ApiError> {
-    Ok(Json(state.orchestrator.propose_plan(id, input)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.propose_plan(id, input)?))
 }
 
 async fn approve_plan(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path((id, plan_id)): Path<(ObjectiveId, PlanId)>,
     Json(req): Json<ApprovePlanRequest>,
 ) -> Result<Json<Objective>, ApiError> {
-    Ok(Json(state.orchestrator.approve_plan(
-        id,
-        plan_id,
-        req.approved_by,
-    )?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.approve_plan(id, plan_id, req.approved_by)?))
 }
 
 async fn transition_step(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(step_id): Path<StepId>,
     Json(req): Json<TransitionStepRequest>,
 ) -> Result<Json<TaskStep>, ApiError> {
-    Ok(Json(state.orchestrator.transition_step(
-        step_id,
-        req.status,
-        req.reason,
-    )?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.transition_step(step_id, req.status, req.reason)?))
 }
 
 async fn list_approvals(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Query(q): Query<ApprovalsQuery>,
 ) -> Result<Json<Vec<Approval>>, ApiError> {
-    Ok(Json(state.orchestrator.list_approvals(q.objective_id)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_approvals(q.objective_id)?))
 }
 
 async fn request_approval(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
     Json(input): Json<RequestApprovalInput>,
 ) -> Result<Json<Approval>, ApiError> {
-    Ok(Json(state.orchestrator.request_approval(id, input)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.request_approval(id, input)?))
 }
 
 async fn decide_approval(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(approval_id): Path<ApprovalId>,
     Json(req): Json<DecideApprovalRequest>,
 ) -> Result<Json<Approval>, ApiError> {
-    Ok(Json(state.orchestrator.decide_approval(
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.decide_approval(
         approval_id,
         req.granted,
         req.decided_by,
@@ -349,17 +712,21 @@ async fn decide_approval(
 
 async fn record_evidence(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ObjectiveId>,
     Json(input): Json<RecordEvidenceInput>,
 ) -> Result<Json<Evidence>, ApiError> {
-    Ok(Json(state.orchestrator.record_evidence(id, input)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.record_evidence(id, input)?))
 }
 
 async fn list_events(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Query(q): Query<EventsQuery>,
 ) -> Result<Json<Vec<EventEnvelope>>, ApiError> {
-    Ok(Json(state.orchestrator.replay_events(
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.replay_events(
         q.since_sequence,
         q.objective_id,
         q.limit.min(1000),
@@ -445,54 +812,60 @@ pub struct ToggleRuleRequest {
 
 async fn list_conversations(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
 ) -> Result<Json<Vec<Conversation>>, ApiError> {
-    Ok(Json(state.orchestrator.list_conversations()?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_conversations()?))
 }
 
 async fn create_conversation(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<CreateConversationRequest>,
 ) -> Result<Json<Conversation>, ApiError> {
+    let orch = state.orchestrator_for(&user)?;
     Ok(Json(
-        state
-            .orchestrator
-            .create_conversation(&req.title, req.exclude_from_learning)?,
+        orch.create_conversation(&req.title, req.exclude_from_learning)?,
     ))
 }
 
 async fn delete_conversation(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ConversationId>,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    state.orchestrator.delete_conversation(id)?;
+    let orch = state.orchestrator_for(&user)?;
+    orch.delete_conversation(id)?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 async fn exclude_conversation(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ConversationId>,
     Json(req): Json<ExcludeConversationRequest>,
 ) -> Result<Json<Conversation>, ApiError> {
-    Ok(Json(
-        state
-            .orchestrator
-            .set_conversation_learning_excluded(id, req.excluded)?,
-    ))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.set_conversation_learning_excluded(id, req.excluded)?))
 }
 
 async fn list_messages(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ConversationId>,
 ) -> Result<Json<Vec<ArchiveMessage>>, ApiError> {
-    Ok(Json(state.orchestrator.list_messages(id, 200)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_messages(id, 200)?))
 }
 
 async fn append_message(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<ConversationId>,
     Json(req): Json<AppendMessageRequest>,
 ) -> Result<Json<ArchiveMessage>, ApiError> {
-    Ok(Json(state.orchestrator.append_message(
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.append_message(
         id,
         &req.role,
         &req.content,
@@ -502,20 +875,28 @@ async fn append_message(
 
 async fn search_messages(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Query(q): Query<SearchQuery>,
 ) -> Result<Json<Vec<ArchiveMessage>>, ApiError> {
-    Ok(Json(state.orchestrator.search_messages(&q.q, 50)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.search_messages(&q.q, 50)?))
 }
 
-async fn list_memories(State(state): State<AppState>) -> Result<Json<Vec<MemoryItem>>, ApiError> {
-    Ok(Json(state.orchestrator.list_memory_items()?))
+async fn list_memories(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<Json<Vec<MemoryItem>>, ApiError> {
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_memory_items()?))
 }
 
 async fn create_memory(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<CreateMemoryRequest>,
 ) -> Result<Json<MemoryItem>, ApiError> {
-    Ok(Json(state.orchestrator.create_memory_item(
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.create_memory_item(
         req.category,
         &req.statement,
         req.source_type,
@@ -529,16 +910,20 @@ async fn create_memory(
 
 async fn confirm_memory(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<MemoryId>,
 ) -> Result<Json<MemoryItem>, ApiError> {
-    Ok(Json(state.orchestrator.confirm_memory_item(id)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.confirm_memory_item(id)?))
 }
 
 async fn delete_memory(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<MemoryId>,
 ) -> Result<axum::http::StatusCode, ApiError> {
-    state.orchestrator.delete_memory_item(id)?;
+    let orch = state.orchestrator_for(&user)?;
+    orch.delete_memory_item(id)?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -549,33 +934,45 @@ struct UpdateLearningRequest {
 
 async fn get_learning(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
 ) -> Result<Json<Option<CombinedLearning>>, ApiError> {
-    Ok(Json(state.orchestrator.get_combined_learning()?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.get_combined_learning()?))
 }
 
 async fn update_learning(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<UpdateLearningRequest>,
 ) -> Result<Json<CombinedLearning>, ApiError> {
-    Ok(Json(
-        state.orchestrator.upsert_combined_learning(&req.summary)?,
-    ))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.upsert_combined_learning(&req.summary)?))
 }
 
-async fn clear_learning(State(state): State<AppState>) -> Result<axum::http::StatusCode, ApiError> {
-    state.orchestrator.clear_combined_learning()?;
+async fn clear_learning(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let orch = state.orchestrator_for(&user)?;
+    orch.clear_combined_learning()?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-async fn list_rules(State(state): State<AppState>) -> Result<Json<Vec<PolicyRule>>, ApiError> {
-    Ok(Json(state.orchestrator.list_policy_rules()?))
+async fn list_rules(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<Json<Vec<PolicyRule>>, ApiError> {
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.list_policy_rules()?))
 }
 
 async fn create_rule(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<CreateRuleRequest>,
 ) -> Result<Json<PolicyRule>, ApiError> {
-    Ok(Json(state.orchestrator.create_user_policy_rule(
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.create_user_policy_rule(
         &req.id,
         &req.title,
         &req.domain,
@@ -588,10 +985,12 @@ async fn create_rule(
 
 async fn toggle_rule(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Path(id): Path<String>,
     Json(req): Json<ToggleRuleRequest>,
 ) -> Result<Json<PolicyRule>, ApiError> {
-    Ok(Json(state.orchestrator.toggle_policy_rule(&id, req.enabled)?))
+    let orch = state.orchestrator_for(&user)?;
+    Ok(Json(orch.toggle_policy_rule(&id, req.enabled)?))
 }
 
 async fn models_status(State(state): State<AppState>) -> Json<SidecarStatus> {
@@ -600,8 +999,10 @@ async fn models_status(State(state): State<AppState>) -> Json<SidecarStatus> {
 
 async fn models_update_config(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<UpdateSidecarConfig>,
 ) -> Result<Json<SidecarStatus>, ApiError> {
+    require_admin(&user)?;
     let status = state.llm.update_config(req).await.map_err(|e| ApiError {
         status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
         message: e.to_string(),
@@ -633,7 +1034,9 @@ async fn models_update_config(
 
 async fn models_start(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
 ) -> Result<Json<SidecarStatus>, ApiError> {
+    require_admin(&user)?;
     state.llm.start_sidecar().await.map_err(|e| ApiError {
         status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
         message: e.to_string(),
@@ -641,15 +1044,41 @@ async fn models_start(
     Ok(Json(state.llm.sidecar_status().await))
 }
 
-async fn models_stop(State(state): State<AppState>) -> Json<SidecarStatus> {
+async fn models_stop(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+) -> Result<Json<SidecarStatus>, ApiError> {
+    require_admin(&user)?;
     let _ = state.llm.unload().await;
-    Json(state.llm.sidecar_status().await)
+    Ok(Json(state.llm.sidecar_status().await))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ChatTurnRequest {
     pub conversation_id: Option<ConversationId>,
     pub message: String,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+fn resolve_effort_params(effort: Option<&str>) -> (f32, u32, &'static str) {
+    match effort.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("low") => (
+            0.5,
+            512,
+            "1 short reasoning bullet",
+        ),
+        Some("high") => (
+            0.7,
+            2048,
+            "3-6 thorough step-by-step reasoning bullets analyzing edge cases",
+        ),
+        _ => (
+            0.7,
+            1024,
+            "1-3 short reasoning steps",
+        ),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -660,21 +1089,20 @@ pub struct ChatTurnResponse {
     pub latency_ms: u64,
 }
 
-fn build_chat_system_prompt(state: &AppState, user_text: &str) -> String {
-    let rules = state.orchestrator.list_policy_rules().unwrap_or_default();
-    let combined_learning = state
-        .orchestrator
-        .get_combined_learning()
-        .ok()
-        .flatten();
-    let memories = state
-        .orchestrator
+fn build_chat_system_prompt(
+    orch: &Orchestrator,
+    user_text: &str,
+    think_guidance: &str,
+) -> String {
+    let rules = orch.list_policy_rules().unwrap_or_default();
+    let combined_learning = orch.get_combined_learning().ok().flatten();
+    let memories = orch
         .retrieve_relevant_memories(user_text, None, 5)
         .unwrap_or_default();
 
-    let mut sys = String::from(
+    let mut sys = format!(
         "You are NEXORA, a helpful, concise local autonomous intelligence assistant.\n\
-         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing 1-3 short reasoning steps, followed by your final answer outside the tags.\n\
+         CRITICAL FORMAT RULE: You MUST begin EVERY reply with <think>...</think> containing {think_guidance}, followed by your final answer outside the tags.\n\
          Example:\n\
          <think>\n- Identify what the user is asking.\n- Formulate a clear, helpful response.\n</think>\nHere is the answer.\n",
     );
@@ -700,8 +1128,15 @@ fn build_chat_system_prompt(state: &AppState, user_text: &str) -> String {
     sys
 }
 
+fn estimate_tokens(messages: &[ChatMessage], output: &str) -> i64 {
+    let input_chars: usize = messages.iter().map(|m| m.content.len()).sum();
+    let total_chars = input_chars + output.len();
+    total_chars.div_ceil(4).max(1) as i64
+}
+
 async fn chat_turn(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<ChatTurnRequest>,
 ) -> Result<Json<ChatTurnResponse>, ApiError> {
     let text = req.message.trim();
@@ -712,20 +1147,21 @@ async fn chat_turn(
         });
     }
 
+    let orch = state.orchestrator_for(&user)?;
     let conv_id = match req.conversation_id {
         Some(id) => id,
         None => {
             let title: String = text.chars().take(48).collect();
-            state.orchestrator.create_conversation(&title, false)?.id
+            orch.create_conversation(&title, false)?.id
         }
     };
 
-    let user_msg = state
-        .orchestrator
-        .append_message(conv_id, "user", text, None)?;
+    let user_msg = orch.append_message(conv_id, "user", text, None)?;
 
-    let history = state.orchestrator.list_messages(conv_id, 20)?;
-    let sys = build_chat_system_prompt(&state, text);
+    let history = orch.list_messages(conv_id, 20)?;
+    let (temperature, max_tokens, think_guidance) =
+        resolve_effort_params(req.effort.as_deref());
+    let sys = build_chat_system_prompt(&orch, text, think_guidance);
 
     let mut messages = vec![ChatMessage {
         role: "system".into(),
@@ -738,15 +1174,17 @@ async fn chat_turn(
         });
     }
 
+    let _permit = state.inference_queue.acquire(&user.user_id).await;
     let status = state.llm.sidecar_status().await;
+    let input_chars: usize = messages.iter().map(|m| m.content.len()).sum();
     let resp = state
         .llm
         .generate(InferenceRequest {
             model_id: status.model_id,
             messages,
             json_schema: None,
-            temperature: 0.7,
-            max_tokens: 1024,
+            temperature,
+            max_tokens,
         })
         .await
         .map_err(|e| ApiError {
@@ -754,20 +1192,28 @@ async fn chat_turn(
             message: e.to_string(),
         })?;
 
-    let assistant_msg = state.orchestrator.store().append_message(
-        conv_id,
-        "assistant",
-        &resp.content,
-        None,
-        None,
-        Some(&resp.model_id),
-    ).map_err(|e| ApiError {
-        status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-        message: e.to_string(),
-    })?;
+    if !user.is_legacy_token {
+        let used = (input_chars + resp.content.len()).div_ceil(4).max(1) as i64;
+        let _ = state.system.record_user_tokens(&user.user_id, used);
+    }
+
+    let assistant_msg = orch
+        .store()
+        .append_message(
+            conv_id,
+            "assistant",
+            &resp.content,
+            None,
+            None,
+            Some(&resp.model_id),
+        )
+        .map_err(|e| ApiError {
+            status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            message: e.to_string(),
+        })?;
 
     // Background model-driven memory extraction
-    let orch_bg = state.orchestrator.clone();
+    let orch_bg = orch.clone();
     let llm_bg = state.llm.clone();
     let model_bg = resp.model_id.clone();
     let user_bg = text.to_string();
@@ -788,6 +1234,7 @@ async fn chat_turn(
 
 async fn chat_stream(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<ChatTurnRequest>,
 ) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
     let text = req.message.trim().to_string();
@@ -798,20 +1245,21 @@ async fn chat_stream(
         });
     }
 
+    let orch = state.orchestrator_for(&user)?;
     let conv_id = match req.conversation_id {
         Some(id) => id,
         None => {
             let title: String = text.chars().take(48).collect();
-            state.orchestrator.create_conversation(&title, false)?.id
+            orch.create_conversation(&title, false)?.id
         }
     };
 
-    let user_msg = state
-        .orchestrator
-        .append_message(conv_id, "user", &text, None)?;
+    let user_msg = orch.append_message(conv_id, "user", &text, None)?;
 
-    let history = state.orchestrator.list_messages(conv_id, 20)?;
-    let sys = build_chat_system_prompt(&state, &text);
+    let history = orch.list_messages(conv_id, 20)?;
+    let (temperature, max_tokens, think_guidance) =
+        resolve_effort_params(req.effort.as_deref());
+    let sys = build_chat_system_prompt(&orch, &text, think_guidance);
 
     let mut messages = vec![ChatMessage {
         role: "system".into(),
@@ -830,9 +1278,14 @@ async fn chat_stream(
     let (tok_tx, mut tok_rx) = tokio::sync::mpsc::channel::<String>(256);
 
     let llm = state.llm.clone();
-    let orch = state.orchestrator.clone();
+    let queue = state.inference_queue.clone();
+    let system_bg = state.system.clone();
+    let is_legacy = user.is_legacy_token;
+    let queue_user_id = user.user_id.clone();
+    let input_tokens_est = estimate_tokens(&messages, "");
 
     tokio::spawn(async move {
+        let _permit = queue.acquire(&queue_user_id).await;
         let llm_stream = llm.clone();
         let llm_handle = tokio::spawn(async move {
             llm_stream.generate_stream(
@@ -840,8 +1293,8 @@ async fn chat_stream(
                     model_id,
                     messages,
                     json_schema: None,
-                    temperature: 0.7,
-                    max_tokens: 1024,
+                    temperature,
+                    max_tokens,
                 },
                 tok_tx,
             )
@@ -861,6 +1314,10 @@ async fn chat_stream(
 
         match llm_handle.await {
             Ok(Ok(resp)) => {
+                if !is_legacy {
+                    let out_tokens = resp.content.len().div_ceil(4).max(1) as i64;
+                    let _ = system_bg.record_user_tokens(&queue_user_id, input_tokens_est + out_tokens);
+                }
                 if let Ok(assistant_msg) = orch.store().append_message(
                     conv_id,
                     "assistant",

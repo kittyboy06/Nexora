@@ -48,6 +48,33 @@ impl From<OrchestratorError> for ApiError {
     }
 }
 
+impl From<StorageError> for ApiError {
+    fn from(err: StorageError) -> Self {
+        match err {
+            StorageError::NotFound(m) => Self {
+                status: StatusCode::NOT_FOUND,
+                message: m,
+            },
+            StorageError::VersionConflict { .. } => Self {
+                status: StatusCode::CONFLICT,
+                message: err.to_string(),
+            },
+            StorageError::CorruptData(m) => Self {
+                status: StatusCode::FORBIDDEN,
+                message: m,
+            },
+            StorageError::InvalidData(m) => Self {
+                status: StatusCode::BAD_REQUEST,
+                message: m,
+            },
+            e => Self {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                message: e.to_string(),
+            },
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(json!({ "error": self.message }))).into_response()

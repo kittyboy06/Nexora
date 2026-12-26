@@ -20,4 +20,7 @@ pub enum StorageError {
 
     #[error("invalid stored data: {0}")]
     CorruptData(String),
+
+    #[error("invalid data: {0}")]
+    InvalidData(String),
 }

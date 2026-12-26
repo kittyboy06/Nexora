@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import type { NexoraClient } from "../api";
-import type { ArchiveMessage, Conversation } from "../types";
+import type { ArchiveMessage, Conversation, SidecarStatus } from "../types";
+import { formatModelInfo } from "../utils/modelFormat";
 import { IconSidebar, NexoraLogo } from "./Icons";
 import { MarkdownText } from "./MarkdownText";
+
+export type EffortLevel = "low" | "medium" | "high";
 
 interface ChatSectionProps {
   client: NexoraClient;
@@ -10,11 +13,13 @@ interface ChatSectionProps {
   activeConvId: string | null;
   chatMessages: ArchiveMessage[];
   chatBusy: boolean;
-  isOnline: boolean;
+  sidecar: SidecarStatus | null;
+  modelPath: string;
   error: string | null;
   onSelectConversation: (id: string | null) => void;
   onSetChatMessages: (msgs: ArchiveMessage[]) => void;
-  onSendChat: (text: string) => Promise<void>;
+  onSendChat: (text: string, effort: EffortLevel) => Promise<void>;
+  onSwitchModel: (modelPath: string, modelId: string) => Promise<void>;
   onCreateTask: (title: string, description: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onError: (msg: string | null) => void;
@@ -26,19 +31,28 @@ export function ChatSection({
   activeConvId,
   chatMessages,
   chatBusy,
-  isOnline,
+  sidecar,
+  modelPath,
   error,
   onSelectConversation,
   onSetChatMessages,
   onSendChat,
+  onSwitchModel,
   onCreateTask,
   onRefresh,
   onError,
 }: ChatSectionProps) {
   const [chatInput, setChatInput] = useState("");
+  const [effort, setEffort] = useState<EffortLevel>(
+    () => (localStorage.getItem("nexora_effort") as EffortLevel) ?? "medium",
+  );
   const [chatSidebarOpen, setChatSidebarOpen] = useState(
     () => localStorage.getItem("nexora_chat_sidebar_open") !== "false",
   );
+
+  useEffect(() => {
+    localStorage.setItem("nexora_effort", effort);
+  }, [effort]);
 
   useEffect(() => {
     localStorage.setItem("nexora_chat_sidebar_open", String(chatSidebarOpen));
@@ -265,7 +279,7 @@ export function ChatSection({
             if (!chatInput.trim() || chatBusy) return;
             const text = chatInput.trim();
             setChatInput("");
-            void onSendChat(text);
+            void onSendChat(text, effort);
           }}
         >
           <input
@@ -276,11 +290,56 @@ export function ChatSection({
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
           />
-          <span className="btn" style={{ cursor: "default" }}>
-            {chatBusy ? "Thinking" : isOnline ? "Ready" : "Idle"}
-          </span>
+          <select
+            id="composer-model-select"
+            className="composer-select"
+            title="Switch active model"
+            disabled={chatBusy}
+            value={modelPath}
+            onChange={(e) => {
+              const nextPath = e.target.value;
+              const match = sidecar?.discovered_models.find((m) => m.path === nextPath);
+              const nextId = (match?.name ?? nextPath.split(/[\\/]/).pop() ?? "model").replace(
+                /\.gguf$/i,
+                "",
+              );
+              void onSwitchModel(nextPath, nextId);
+            }}
+          >
+            {(sidecar?.discovered_models ?? []).length === 0 ? (
+              <option value={modelPath}>
+                {sidecar?.model_id ? formatModelInfo(sidecar.model_id).shortName : "No model"}
+              </option>
+            ) : (
+              sidecar!.discovered_models.map((m) => (
+                <option key={m.path} value={m.path}>
+                  {formatModelInfo(m.name).shortName}
+                </option>
+              ))
+            )}
+          </select>
+          <div className="effort-bar" role="group" aria-label="Reasoning effort">
+            {(
+              [
+                ["low", "Low"],
+                ["medium", "Med"],
+                ["high", "High"],
+              ] as Array<[EffortLevel, string]>
+            ).map(([level, label]) => (
+              <button
+                key={level}
+                type="button"
+                className={`effort-btn ${effort === level ? "active" : ""}`}
+                disabled={chatBusy}
+                title={`Reasoning effort: ${level}`}
+                onClick={() => setEffort(level)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button className="btn btn-yellow" type="submit" disabled={chatBusy}>
-            Send
+            {chatBusy ? "Thinking..." : "Send"}
           </button>
         </form>
       </div>

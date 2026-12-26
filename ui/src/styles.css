@@ -432,12 +432,96 @@ body {
 
 .composer-dock input {
   flex: 1;
+  min-width: 120px;
   border: none;
   background: transparent;
   color: var(--ink);
   font-size: 14px;
   padding: 4px 2px;
   outline: none;
+}
+
+.composer-select {
+  max-width: 190px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.effort-bar {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.effort-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 8px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.effort-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.effort-btn.active {
+  background: var(--yellow);
+  color: #111827;
+}
+
+.effort-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.info-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+
+.info-icon-btn:hover,
+.info-icon-btn.active {
+  background: var(--yellow);
+  color: #111827;
+}
+
+.model-info-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 12px;
 }
 
 .chat-thread {

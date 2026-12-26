@@ -1,10 +1,11 @@
-use crate::router::AppState;
+use crate::{auth::AuthenticatedUser, router::AppState};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Query, State,
     },
     response::IntoResponse,
+    Extension,
 };
 use nexora_domain::ObjectiveId;
 use serde::Deserialize;
@@ -19,20 +20,26 @@ pub struct WsEventsQuery {
 pub async fn events_ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
     Query(query): Query<WsEventsQuery>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state, query))
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user, query))
 }
 
-async fn handle_socket(mut socket: WebSocket, state: AppState, query: WsEventsQuery) {
-    let mut rx = state.orchestrator.subscribe_events();
+async fn handle_socket(
+    mut socket: WebSocket,
+    state: AppState,
+    user: AuthenticatedUser,
+    query: WsEventsQuery,
+) {
+    let Ok(orch) = state.orchestrator_for(&user) else {
+        return;
+    };
+    let mut rx = orch.subscribe_events();
     let mut last_seq = query.since_sequence;
 
     // 1. Replay persisted events since `since_sequence`
-    if let Ok(missed) = state
-        .orchestrator
-        .replay_events(last_seq, query.objective_id, 500)
-    {
+    if let Ok(missed) = orch.replay_events(last_seq, query.objective_id, 500) {
         for ev in missed {
             if ev.sequence > last_seq {
                 last_seq = ev.sequence;

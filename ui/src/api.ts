@@ -1,5 +1,7 @@
 import type {
   Approval,
+  AuthMeResponse,
+  AuthSessionResponse,
   ChatTurnResponse,
   CombinedLearning,
   Conversation,
@@ -9,9 +11,12 @@ import type {
   ObjectiveDetail,
   ObjectiveState,
   OperatingMode,
+  PairedDevice,
   PolicyRule,
   SidecarStatus,
   StepState,
+  UserAccount,
+  UserRole,
 } from "./types";
 
 export class NexoraClient {
@@ -210,6 +215,87 @@ export class NexoraClient {
     });
   }
 
+  authStatus(): Promise<{ needs_setup: boolean }> {
+    return fetch(`${this.baseUrl}/api/v1/auth/status`).then((r) => r.json());
+  }
+
+  authSetup(
+    username: string,
+    password: string,
+    device_name?: string,
+  ): Promise<AuthSessionResponse> {
+    return this.request("/api/v1/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ username, password, device_name }),
+    });
+  }
+
+  authLogin(
+    username: string,
+    password: string,
+    device_name?: string,
+  ): Promise<AuthSessionResponse> {
+    return this.request("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password, device_name }),
+    });
+  }
+
+  authRefresh(refresh_token: string): Promise<AuthSessionResponse> {
+    return this.request("/api/v1/auth/refresh", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token }),
+    });
+  }
+
+  authLogout(refresh_token: string): Promise<void> {
+    return fetch(`${this.baseUrl}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token }),
+    }).then(() => undefined);
+  }
+
+  authMe(): Promise<AuthMeResponse> {
+    return this.request("/api/v1/auth/me");
+  }
+
+  pairDevice(device_name: string, platform = "windows"): Promise<PairedDevice> {
+    return this.request("/api/v1/devices/pair", {
+      method: "POST",
+      body: JSON.stringify({ device_name, platform }),
+    });
+  }
+
+  revokeDevice(id: string): Promise<void> {
+    return fetch(`${this.baseUrl}/api/v1/devices/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${this.token}` },
+    }).then(() => undefined);
+  }
+
+  adminListUsers(): Promise<UserAccount[]> {
+    return this.request("/api/v1/admin/users");
+  }
+
+  adminCreateUser(
+    username: string,
+    password: string,
+    role: UserRole = "user",
+  ): Promise<UserAccount> {
+    return this.request("/api/v1/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ username, password, role }),
+    });
+  }
+
+  adminToggleUser(id: string, disabled: boolean): Promise<UserAccount> {
+    return this.request(`/api/v1/admin/users/${id}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ disabled }),
+    });
+  }
+
   modelsStatus(): Promise<SidecarStatus> {
     return this.request("/api/v1/models/status");
   }
@@ -243,12 +329,14 @@ export class NexoraClient {
   sendChat(
     message: string,
     conversation_id?: string | null,
+    effort: "low" | "medium" | "high" = "medium",
   ): Promise<ChatTurnResponse> {
     return this.request("/api/v1/chat", {
       method: "POST",
       body: JSON.stringify({
         message,
         conversation_id: conversation_id ?? null,
+        effort,
       }),
     });
   }
@@ -258,6 +346,7 @@ export class NexoraClient {
     conversation_id: string | null | undefined,
     onDelta: (delta: string) => void,
     onDone: (res: ChatTurnResponse) => void,
+    effort: "low" | "medium" | "high" = "medium",
   ): Promise<void> {
     const res = await fetch(`${this.baseUrl}/api/v1/chat/stream`, {
       method: "POST",
@@ -268,6 +357,7 @@ export class NexoraClient {
       body: JSON.stringify({
         message,
         conversation_id: conversation_id ?? null,
+        effort,
       }),
     });
     if (!res.ok || !res.body) {

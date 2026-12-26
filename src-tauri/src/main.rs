@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use nexora_api::build_router;
+use nexora_api::build_router_with_stores;
 use nexora_llm::{
     ComputeBackend, LlamaServerProvider, LlmProvider, ModelConfig, QuantizationTier,
 };
 use nexora_orchestrator::Orchestrator;
-use nexora_storage::SqliteStore;
+use nexora_storage::{SqliteStore, SystemStore, UserStorePool};
 use std::sync::Arc;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
@@ -64,8 +64,17 @@ fn main() {
         model_cfg,
     ));
 
-    let orchestrator = Orchestrator::new(store);
-    let app_router = build_router(orchestrator, llm.clone(), model_id, api_token.clone());
+    let orchestrator = Orchestrator::new(store.clone());
+    let system = SystemStore::open("data/system.db").expect("failed to open system sqlite store");
+    let user_pool = UserStorePool::new("data").with_default_store("default", store);
+    let app_router = build_router_with_stores(
+        orchestrator,
+        system,
+        user_pool,
+        llm.clone(),
+        model_id,
+        api_token.clone(),
+    );
 
     let llm_for_exit = llm.clone();
     let token_for_ui = api_token.clone();
@@ -76,7 +85,7 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 let js = format!(
                     "if (!localStorage.getItem('nexora_url')) {{ localStorage.setItem('nexora_url', 'http://127.0.0.1:8420'); }} \
-                     if (localStorage.getItem('nexora_token') !== '{0}') {{ localStorage.setItem('nexora_token', '{0}'); window.location.reload(); }}",
+                     if (!localStorage.getItem('nexora_refresh_token') && localStorage.getItem('nexora_token') !== '{0}') {{ localStorage.setItem('nexora_token', '{0}'); window.location.reload(); }}",
                     token_for_ui
                 );
                 let _ = window.eval(&js);

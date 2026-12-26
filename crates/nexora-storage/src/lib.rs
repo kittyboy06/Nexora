@@ -3,8 +3,12 @@ pub mod error;
 pub mod migrations;
 pub mod settings;
 pub mod store;
+pub mod system;
+pub mod user_pool;
 
 pub use continuity::CombinedLearning;
 pub use error::StorageError;
 pub use settings::PersistedModelSettings;
 pub use store::SqliteStore;
+pub use system::SystemStore;
+pub use user_pool::UserStorePool;
