@@ -10,6 +10,7 @@ import type {
   UserRole,
 } from "../types";
 import { formatCompactCount } from "../utils/modelFormat";
+import type { BackendMode } from "../utils/tauriBridge";
 import type { ThemeMode } from "./Topbar";
 
 type SettingsSubSection = "account" | "connection" | "appearance" | "brain";
@@ -17,6 +18,8 @@ type SettingsSubSection = "account" | "connection" | "appearance" | "brain";
 interface SettingsSectionProps {
   client: NexoraClient;
   baseUrl: string;
+  backendMode: BackendMode;
+  modeBusy: boolean;
   token: string;
   wsConnected: boolean;
   theme: ThemeMode;
@@ -26,6 +29,7 @@ interface SettingsSectionProps {
   authMe: AuthMeResponse | null;
   needsSetup: boolean;
   error: string | null;
+  onSwitchBackendMode: (mode: BackendMode, remoteUrl?: string) => Promise<void>;
   onSaveConnection: (url: string, token: string) => void;
   onAuthSuccess: (session: AuthSessionResponse) => void;
   onSignOut: () => Promise<void>;
@@ -36,6 +40,8 @@ interface SettingsSectionProps {
 export function SettingsSection({
   client,
   baseUrl,
+  backendMode,
+  modeBusy,
   token,
   wsConnected,
   theme,
@@ -45,6 +51,7 @@ export function SettingsSection({
   authMe,
   needsSetup,
   error,
+  onSwitchBackendMode,
   onSaveConnection,
   onAuthSuccess,
   onSignOut,
@@ -607,7 +614,7 @@ export function SettingsSection({
         {section === "connection" && (
           <div className="neo-card">
             <div className="row" style={{ justifyContent: "space-between" }}>
-              <strong>Backend Connection (LAN / VPN / Localhost)</strong>
+              <strong>Backend Connection (Hybrid Mode)</strong>
               <span className={`tag ${wsConnected ? "tag-yellow" : ""}`}>
                 {wsConnected
                   ? "Authenticated · WS Live"
@@ -615,6 +622,31 @@ export function SettingsSection({
                     ? "Token set · Connecting..."
                     : "Token required"}
               </span>
+            </div>
+            <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {backendMode === "local"
+                  ? "Local Embedded (Frontend + Backend running locally)"
+                  : "Remote URL (Frontend-only client connected to remote backend)"}
+              </span>
+              <div className="effort-bar" role="group" aria-label="Backend mode">
+                <button
+                  type="button"
+                  className={`effort-btn ${backendMode === "remote" ? "active" : ""}`}
+                  disabled={modeBusy}
+                  onClick={() => void onSwitchBackendMode("remote", draftUrl)}
+                >
+                  Remote URL
+                </button>
+                <button
+                  type="button"
+                  className={`effort-btn ${backendMode === "local" ? "active" : ""}`}
+                  disabled={modeBusy}
+                  onClick={() => void onSwitchBackendMode("local")}
+                >
+                  Local Embedded
+                </button>
+              </div>
             </div>
             <form
               className="row"

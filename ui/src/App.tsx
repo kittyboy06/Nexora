@@ -5,6 +5,7 @@ import { ChatSection, type EffortLevel } from "./components/ChatSection";
 import { LoadingScreen, type LoadingStep } from "./components/LoadingScreen";
 import { NavRail, type NavTab } from "./components/NavRail";
 import { Topbar, type ThemeMode } from "./components/Topbar";
+import { invokeTauri, isTauriRuntime, type BackendMode } from "./utils/tauriBridge";
 import type {
   ArchiveMessage,
   AuthMeResponse,
@@ -43,6 +44,10 @@ export function App() {
   const [baseUrl, setBaseUrl] = useState(
     () => localStorage.getItem("nexora_url") ?? "http://127.0.0.1:8420",
   );
+  const [backendMode, setBackendMode] = useState<BackendMode>(
+    () => (localStorage.getItem("nexora_backend_mode") as BackendMode) ?? "remote",
+  );
+  const [modeBusy, setModeBusy] = useState(false);
   const [token, setToken] = useState(
     () => localStorage.getItem("nexora_token") ?? "",
   );
@@ -85,20 +90,87 @@ export function App() {
   const lastSeqRef = useRef(0);
   const bootDoneRef = useRef(false);
   const loadingDismissedRef = useRef(false);
+  const activeConvIdRef = useRef<string | null>(null);
+  const chatBusyRef = useRef(false);
+
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+  }, [activeConvId]);
+
+  useEffect(() => {
+    chatBusyRef.current = chatBusy;
+  }, [chatBusy]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("nexora_theme", theme);
   }, [theme]);
 
-  const saveConnection = useCallback((url: string, nextToken: string) => {
-    const cleanUrl = url.trim().replace(/\/$/, "");
-    const cleanToken = nextToken.trim();
-    localStorage.setItem("nexora_url", cleanUrl);
-    localStorage.setItem("nexora_token", cleanToken);
-    setBaseUrl(cleanUrl);
-    setToken(cleanToken);
-  }, []);
+  const saveConnection = useCallback(
+    (url: string, nextToken: string) => {
+      const cleanUrl = url.trim().replace(/\/$/, "");
+      const cleanToken = nextToken.trim();
+      const urlChanged = cleanUrl !== baseUrl;
+      localStorage.setItem("nexora_url", cleanUrl);
+      if (urlChanged && !cleanToken) {
+        localStorage.removeItem("nexora_token");
+        localStorage.removeItem("nexora_refresh_token");
+        setAuthMe(null);
+      } else {
+        localStorage.setItem("nexora_token", cleanToken);
+      }
+      setBaseUrl(cleanUrl);
+      setToken(cleanToken);
+    },
+    [baseUrl],
+  );
+
+  const handleSwitchBackendMode = useCallback(
+    async (nextMode: BackendMode, remoteUrl?: string) => {
+      setModeBusy(true);
+      setError(null);
+      try {
+        localStorage.removeItem("nexora_token");
+        localStorage.removeItem("nexora_refresh_token");
+        setToken("");
+        setAuthMe(null);
+        setConversations([]);
+        setObjectives([]);
+        setMemories([]);
+        setLearning(null);
+        setActiveConvId(null);
+        setChatMessages([]);
+        setRagStatus(null);
+        setSidecar(null);
+
+        localStorage.setItem("nexora_backend_mode", nextMode);
+        setBackendMode(nextMode);
+
+        if (nextMode === "local") {
+          if (isTauriRuntime()) {
+            await invokeTauri("start_local_backend");
+          }
+          const localUrl = "http://127.0.0.1:8420";
+          localStorage.setItem("nexora_url", localUrl);
+          setBaseUrl(localUrl);
+        } else {
+          if (isTauriRuntime()) {
+            await invokeTauri("stop_local_backend");
+          }
+          if (remoteUrl && remoteUrl.trim()) {
+            const cleanUrl = remoteUrl.trim().replace(/\/$/, "");
+            localStorage.setItem("nexora_url", cleanUrl);
+            setBaseUrl(cleanUrl);
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setModeBusy(false);
+      }
+    },
+    [],
+  );
 
   const handleAuthSuccess = useCallback((session: AuthSessionResponse) => {
     localStorage.setItem("nexora_token", session.access_token);
@@ -369,8 +441,20 @@ export function App() {
   );
 
   useEffect(() => {
-    void refreshAll();
-  }, [refreshAll]);
+    let cancelled = false;
+    const boot = async () => {
+      if (isTauriRuntime() && backendMode === "local") {
+        await invokeTauri("start_local_backend").catch(() => undefined);
+      }
+      if (!cancelled) {
+        void refreshAll();
+      }
+    };
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [backendMode, refreshAll]);
 
   useEffect(() => {
     if (!selectedId || !token) {
@@ -404,8 +488,20 @@ export function App() {
       };
       ws.onmessage = (msg) => {
         try {
-          const ev = JSON.parse(msg.data) as EventEnvelope;
-          if (ev.sequence <= lastSeqRef.current) return;
+          const data = JSON.parse(msg.data) as EventEnvelope | { type?: string; kind?: string };
+          if ("type" in data && data.type === "user_sync") {
+            void refreshAll();
+            const openConvId = activeConvIdRef.current;
+            if (openConvId && !chatBusyRef.current) {
+              void client
+                .listMessages(openConvId)
+                .then(setChatMessages)
+                .catch(() => undefined);
+            }
+            return;
+          }
+          const ev = data as EventEnvelope;
+          if (typeof ev.sequence !== "number" || ev.sequence <= lastSeqRef.current) return;
           lastSeqRef.current = ev.sequence;
           void refreshAll();
         } catch {
@@ -414,9 +510,26 @@ export function App() {
       };
     };
 
+    const onFocusSync = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAll();
+        const openConvId = activeConvIdRef.current;
+        if (openConvId && !chatBusyRef.current) {
+          void client
+            .listMessages(openConvId)
+            .then(setChatMessages)
+            .catch(() => undefined);
+        }
+      }
+    };
+    window.addEventListener("focus", onFocusSync);
+    document.addEventListener("visibilitychange", onFocusSync);
+
     connect();
     return () => {
       closed = true;
+      window.removeEventListener("focus", onFocusSync);
+      document.removeEventListener("visibilitychange", onFocusSync);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.close();
       }
@@ -433,6 +546,7 @@ export function App() {
         return;
       }
       setError(null);
+      chatBusyRef.current = true;
       setChatBusy(true);
       const tempUserId = `temp-user-${Date.now()}`;
       const tempBotId = `temp-bot-${Date.now()}`;
@@ -468,6 +582,7 @@ export function App() {
             );
           },
           (res) => {
+            activeConvIdRef.current = res.conversation_id;
             setActiveConvId(res.conversation_id);
             setChatMessages((prev) => [
               ...prev.filter((m) => m.id !== tempUserId && m.id !== tempBotId),
@@ -479,9 +594,19 @@ export function App() {
           effort,
         );
       } catch (err) {
-        setChatMessages((prev) => prev.filter((m) => m.id !== tempBotId));
-        setError(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (accumulated.trim().length > 0) {
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempBotId ? { ...m, content: `${accumulated}\n\n[Stream interrupted: ${msg}]` } : m,
+            ),
+          );
+        } else {
+          setChatMessages((prev) => prev.filter((m) => m.id !== tempBotId));
+        }
+        setError(msg);
       } finally {
+        chatBusyRef.current = false;
         setChatBusy(false);
       }
     },
@@ -614,9 +739,12 @@ export function App() {
         <AuthGate
           client={client}
           baseUrl={baseUrl}
+          backendMode={backendMode}
+          modeBusy={modeBusy}
           needsSetup={needsSetup}
           theme={theme}
           initialError={error}
+          onSwitchBackendMode={handleSwitchBackendMode}
           onSaveBaseUrl={(url) => saveConnection(url, "")}
           onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
           onAuthSuccess={handleAuthSuccess}
@@ -662,7 +790,7 @@ export function App() {
         <NavRail tab={tab} onSelectTab={setTab} />
 
         <main className="content-area">
-          {tab === "chat" && (
+          <div style={{ display: tab === "chat" ? "contents" : "none" }}>
             <ChatSection
               client={client}
               conversations={conversations}
@@ -683,7 +811,7 @@ export function App() {
               onRefresh={refreshAll}
               onError={setError}
             />
-          )}
+          </div>
 
           <Suspense
             fallback={
@@ -751,6 +879,8 @@ export function App() {
               <SettingsSection
                 client={client}
                 baseUrl={baseUrl}
+                backendMode={backendMode}
+                modeBusy={modeBusy}
                 token={token}
                 wsConnected={wsConnected}
                 theme={theme}
@@ -760,6 +890,7 @@ export function App() {
                 authMe={authMe}
                 needsSetup={needsSetup}
                 error={error}
+                onSwitchBackendMode={handleSwitchBackendMode}
                 onSaveConnection={saveConnection}
                 onAuthSuccess={handleAuthSuccess}
                 onSignOut={handleSignOut}

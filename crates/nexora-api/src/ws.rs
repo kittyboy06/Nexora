@@ -36,6 +36,7 @@ async fn handle_socket(
         return;
     };
     let mut rx = orch.subscribe_events();
+    let mut sync_rx = state.subscribe_user_sync(&user.user_id);
     let mut last_seq = query.since_sequence;
 
     // 1. Replay persisted events since `since_sequence`
@@ -52,21 +53,33 @@ async fn handle_socket(
         }
     }
 
-    // 2. Stream live events, deduplicating anything <= last_seq
-    while let Ok(ev) = rx.recv().await {
-        if ev.sequence <= last_seq {
-            continue;
-        }
-        if let Some(filter_oid) = query.objective_id
-            && ev.objective_id != Some(filter_oid)
-        {
-            continue;
-        }
-        last_seq = ev.sequence;
-        if let Ok(text) = serde_json::to_string(&ev)
-            && socket.send(Message::Text(text.into())).await.is_err()
-        {
-            break;
+    // 2. Stream live events and cross-device user sync notifications
+    loop {
+        tokio::select! {
+            res = rx.recv() => {
+                let Ok(ev) = res else { break; };
+                if ev.sequence <= last_seq {
+                    continue;
+                }
+                if let Some(filter_oid) = query.objective_id
+                    && ev.objective_id != Some(filter_oid)
+                {
+                    continue;
+                }
+                last_seq = ev.sequence;
+                if let Ok(text) = serde_json::to_string(&ev)
+                    && socket.send(Message::Text(text.into())).await.is_err()
+                {
+                    break;
+                }
+            }
+            res = sync_rx.recv() => {
+                let Ok(kind) = res else { continue; };
+                let payload = serde_json::json!({ "type": "user_sync", "kind": kind }).to_string();
+                if socket.send(Message::Text(payload.into())).await.is_err() {
+                    break;
+                }
+            }
         }
     }
 }

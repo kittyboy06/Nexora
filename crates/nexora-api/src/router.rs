@@ -52,6 +52,7 @@ pub struct AppState {
     pub system: SystemStore,
     pub user_pool: UserStorePool,
     pub user_orchestrators: Arc<Mutex<HashMap<String, Orchestrator>>>,
+    pub user_sync_channels: Arc<Mutex<HashMap<String, tokio::sync::broadcast::Sender<String>>>>,
     pub inference_queue: FairInferenceQueue,
     pub runner: AgentRunner,
     pub llm: Arc<dyn LlmProvider>,
@@ -61,6 +62,27 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn subscribe_user_sync(&self, user_id: &str) -> tokio::sync::broadcast::Receiver<String> {
+        let mut map = self
+            .user_sync_channels
+            .lock()
+            .expect("user sync mutex poisoned");
+        let tx = map
+            .entry(user_id.to_string())
+            .or_insert_with(|| tokio::sync::broadcast::channel(64).0);
+        tx.subscribe()
+    }
+
+    pub fn notify_user_sync(&self, user_id: &str, kind: &str) {
+        let map = self
+            .user_sync_channels
+            .lock()
+            .expect("user sync mutex poisoned");
+        if let Some(tx) = map.get(user_id) {
+            let _ = tx.send(kind.to_string());
+        }
+    }
+
     pub fn orchestrator_for(&self, user: &AuthenticatedUser) -> Result<Orchestrator, ApiError> {
         if user.is_legacy_token || user.user_id == "default" {
             return Ok(self.orchestrator.clone());
@@ -203,9 +225,11 @@ pub fn build_router_with_stores(
         8082,
     ));
     let emb_boot = embedding.clone();
-    tokio::spawn(async move {
-        let _ = emb_boot.start_sidecar().await;
-    });
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            let _ = emb_boot.start_sidecar().await;
+        });
+    }
     build_router_with_all(
         orchestrator,
         system,
@@ -245,6 +269,7 @@ pub fn build_router_with_all(
         system,
         user_pool,
         user_orchestrators: Arc::new(Mutex::new(HashMap::new())),
+        user_sync_channels: Arc::new(Mutex::new(HashMap::new())),
         inference_queue: FairInferenceQueue::new(),
         runner,
         llm,
@@ -895,9 +920,9 @@ async fn create_conversation(
     Json(req): Json<CreateConversationRequest>,
 ) -> Result<Json<Conversation>, ApiError> {
     let orch = state.orchestrator_for(&user)?;
-    Ok(Json(
-        orch.create_conversation(&req.title, req.exclude_from_learning)?,
-    ))
+    let conv = orch.create_conversation(&req.title, req.exclude_from_learning)?;
+    state.notify_user_sync(&user.user_id, "chat");
+    Ok(Json(conv))
 }
 
 async fn delete_conversation(
@@ -907,6 +932,7 @@ async fn delete_conversation(
 ) -> Result<axum::http::StatusCode, ApiError> {
     let orch = state.orchestrator_for(&user)?;
     orch.delete_conversation(id)?;
+    state.notify_user_sync(&user.user_id, "chat");
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -979,9 +1005,13 @@ async fn create_memory(
     )?;
     let emb = state.embedding.clone();
     let item_bg = item.clone();
+    let state_bg = state.clone();
+    let uid_bg = user.user_id.clone();
     tokio::spawn(async move {
         let _ = orch.index_memory_for_rag(emb.as_ref(), &item_bg).await;
+        state_bg.notify_user_sync(&uid_bg, "memory");
     });
+    state.notify_user_sync(&user.user_id, "memory");
     Ok(Json(item))
 }
 
@@ -1001,6 +1031,7 @@ async fn delete_memory(
 ) -> Result<axum::http::StatusCode, ApiError> {
     let orch = state.orchestrator_for(&user)?;
     orch.delete_memory_item(id)?;
+    state.notify_user_sync(&user.user_id, "memory");
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -1441,6 +1472,8 @@ async fn chat_turn(
     let model_bg = resp.model_id.clone();
     let user_bg = text.to_string();
     let asst_bg = resp.content.clone();
+    let state_sync = state.clone();
+    state.notify_user_sync(&user.user_id, "chat");
     tokio::spawn(async move {
         let _ = orch_bg
             .index_conversation_for_rag(emb_bg.as_ref(), conv_id)
@@ -1449,6 +1482,7 @@ async fn chat_turn(
         let _ = orch_bg
             .update_combined_learning_with_model(llm_bg, model_bg, conv_id, &user_bg, &asst_bg)
             .await;
+        state_sync.notify_user_sync(&queue_uid_bg, "learning");
     });
 
     Ok(Json(ChatTurnResponse {
@@ -1499,6 +1533,7 @@ async fn chat_stream(
     let emb = state.embedding.clone();
     let queue = state.inference_queue.clone();
     let system_bg = state.system.clone();
+    let state_stream = state.clone();
     let is_legacy = user.is_legacy_token;
     let queue_user_id = user.user_id.clone();
 
@@ -1582,9 +1617,11 @@ async fn chat_stream(
                     let _ = sse_tx
                         .send(SseEvent::default().event("done").data(payload))
                         .await;
+                    state_stream.notify_user_sync(&queue_user_id, "chat");
                     let queue_bg = queue.clone();
                     let queue_uid_bg = queue_user_id.clone();
                     let emb_bg = emb.clone();
+                    let state_bg = state_stream.clone();
                     tokio::spawn(async move {
                         let _ = orch
                             .index_conversation_for_rag(emb_bg.as_ref(), conv_id)
@@ -1599,6 +1636,7 @@ async fn chat_stream(
                                 &resp.content,
                             )
                             .await;
+                        state_bg.notify_user_sync(&queue_uid_bg, "learning");
                     });
                 }
             }

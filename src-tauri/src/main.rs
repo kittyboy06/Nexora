@@ -1,14 +1,173 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use nexora_api::build_router_with_stores;
+use nexora_api::build_router_with_all;
 use nexora_llm::{
-    ComputeBackend, LlamaServerProvider, LlmProvider, ModelConfig, QuantizationTier,
+    ComputeBackend, EmbeddingProvider, LlamaEmbeddingSidecar, LlamaServerProvider, LlmProvider,
+    ModelConfig, QuantizationTier,
 };
 use nexora_orchestrator::Orchestrator;
 use nexora_storage::{SqliteStore, SystemStore, UserStorePool};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tauri::Manager;
+use tokio::sync::{oneshot, Mutex};
 use tracing_subscriber::EnvFilter;
+
+struct RunningLocalBackend {
+    llm: Arc<dyn LlmProvider>,
+    embedding: Arc<dyn EmbeddingProvider>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    server_task: tauri::async_runtime::JoinHandle<()>,
+}
+
+struct LocalBackendManager {
+    data_dir: PathBuf,
+    api_token: String,
+    running: Mutex<Option<RunningLocalBackend>>,
+}
+
+impl LocalBackendManager {
+    fn new(data_dir: PathBuf, api_token: String) -> Self {
+        Self {
+            data_dir,
+            api_token,
+            running: Mutex::new(None),
+        }
+    }
+
+    async fn start(&self) -> Result<(), String> {
+        let mut guard = self.running.lock().await;
+        if guard.is_some() {
+            return Ok(());
+        }
+
+        let _ = std::fs::create_dir_all("bin");
+        let _ = std::fs::create_dir_all("models");
+        let _ = std::fs::create_dir_all(&self.data_dir);
+
+        let store = SqliteStore::open(self.data_dir.join("nexora.db"))
+            .map_err(|e| format!("failed to open sqlite store: {e}"))?;
+
+        let mut compute_backend = ComputeBackend::Auto;
+        let mut models_dir = "models".to_string();
+        let mut model_cfg = ModelConfig::default();
+        let mut llama_bin = LlamaServerProvider::resolve_binary();
+
+        if let Ok(Some(saved)) = store.load_model_settings() {
+            compute_backend = match saved.compute_backend.as_str() {
+                "cuda" => ComputeBackend::Cuda,
+                "cpu" => ComputeBackend::Cpu,
+                _ => ComputeBackend::Auto,
+            };
+            models_dir = saved.models_dir;
+            model_cfg.model_path = saved.model_path;
+            model_cfg.model_id = saved.model_id;
+            model_cfg.quantization = match saved.quantization.as_str() {
+                "IQ4_XS" => QuantizationTier::Iq4Xs,
+                "UD-IQ3_XXS" => QuantizationTier::UdIq3Xxs,
+                _ => QuantizationTier::Q4KM,
+            };
+            model_cfg.context_size = saved.context_size;
+            model_cfg.gpu_layers = saved.gpu_layers;
+            model_cfg.port = saved.port;
+            llama_bin = if !saved.binary_path.trim().is_empty() {
+                saved.binary_path
+            } else {
+                LlamaServerProvider::resolve_binary_for(compute_backend)
+            };
+        }
+
+        let model_id = model_cfg.model_id.clone();
+        let llm: Arc<dyn LlmProvider> = Arc::new(LlamaServerProvider::with_settings(
+            compute_backend,
+            llama_bin,
+            models_dir.clone(),
+            model_cfg,
+        ));
+        let embedding: Arc<dyn EmbeddingProvider> =
+            Arc::new(LlamaEmbeddingSidecar::new(compute_backend, models_dir, 8082));
+
+        let orchestrator = Orchestrator::new(store.clone());
+        let system = SystemStore::open(self.data_dir.join("system.db"))
+            .map_err(|e| format!("failed to open system sqlite store: {e}"))?;
+        let user_pool = UserStorePool::new(&self.data_dir).with_default_store("default", store);
+
+        let app_router = build_router_with_all(
+            orchestrator,
+            system,
+            user_pool,
+            llm.clone(),
+            embedding.clone(),
+            model_id,
+            self.api_token.clone(),
+        );
+
+        let llm_boot = llm.clone();
+        let emb_boot = embedding.clone();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+        let server_task = tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
+                let _ = llm_boot.start_sidecar().await;
+            });
+            tokio::spawn(async move {
+                let _ = emb_boot.start_sidecar().await;
+            });
+            if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8420").await {
+                let _ = axum::serve(listener, app_router)
+                    .with_graceful_shutdown(async move {
+                        let _ = shutdown_rx.await;
+                    })
+                    .await;
+            }
+        });
+
+        *guard = Some(RunningLocalBackend {
+            llm,
+            embedding,
+            shutdown_tx: Some(shutdown_tx),
+            server_task,
+        });
+        Ok(())
+    }
+
+    async fn stop(&self) {
+        let mut guard = self.running.lock().await;
+        if let Some(mut active) = guard.take() {
+            if let Some(tx) = active.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+            let _ = active.llm.unload().await;
+            let _ = active.embedding.unload().await;
+            active.server_task.abort();
+        }
+    }
+
+    async fn is_running(&self) -> bool {
+        self.running.lock().await.is_some()
+    }
+}
+
+#[tauri::command]
+async fn start_local_backend(
+    state: tauri::State<'_, LocalBackendManager>,
+) -> Result<(), String> {
+    state.start().await
+}
+
+#[tauri::command]
+async fn stop_local_backend(
+    state: tauri::State<'_, LocalBackendManager>,
+) -> Result<(), String> {
+    state.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn local_backend_status(
+    state: tauri::State<'_, LocalBackendManager>,
+) -> Result<bool, String> {
+    Ok(state.is_running().await)
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -17,93 +176,27 @@ fn main() {
         )
         .init();
 
-    let _ = std::fs::create_dir_all("bin");
-    let _ = std::fs::create_dir_all("models");
-    let _ = std::fs::create_dir_all("data");
-
+    let data_dir = nexora_storage::resolve_data_dir();
     let api_token = std::env::var("NEXORA_API_TOKEN")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
 
-    let store = SqliteStore::open("data/nexora.db").expect("failed to open sqlite store");
-
-    let mut compute_backend = ComputeBackend::Auto;
-    let mut models_dir = "models".to_string();
-    let mut model_cfg = ModelConfig::default();
-    let mut llama_bin = LlamaServerProvider::resolve_binary();
-
-    if let Ok(Some(saved)) = store.load_model_settings() {
-        compute_backend = match saved.compute_backend.as_str() {
-            "cuda" => ComputeBackend::Cuda,
-            "cpu" => ComputeBackend::Cpu,
-            _ => ComputeBackend::Auto,
-        };
-        models_dir = saved.models_dir;
-        model_cfg.model_path = saved.model_path;
-        model_cfg.model_id = saved.model_id;
-        model_cfg.quantization = match saved.quantization.as_str() {
-            "IQ4_XS" => QuantizationTier::Iq4Xs,
-            "UD-IQ3_XXS" => QuantizationTier::UdIq3Xxs,
-            _ => QuantizationTier::Q4KM,
-        };
-        model_cfg.context_size = saved.context_size;
-        model_cfg.gpu_layers = saved.gpu_layers;
-        model_cfg.port = saved.port;
-        llama_bin = if !saved.binary_path.trim().is_empty() {
-            saved.binary_path
-        } else {
-            LlamaServerProvider::resolve_binary_for(compute_backend)
-        };
-    }
-
-    let model_id = model_cfg.model_id.clone();
-    let llm = Arc::new(LlamaServerProvider::with_settings(
-        compute_backend,
-        llama_bin,
-        models_dir,
-        model_cfg,
-    ));
-
-    let orchestrator = Orchestrator::new(store.clone());
-    let system = SystemStore::open("data/system.db").expect("failed to open system sqlite store");
-    let user_pool = UserStorePool::new("data").with_default_store("default", store);
-    let app_router = build_router_with_stores(
-        orchestrator,
-        system,
-        user_pool,
-        llm.clone(),
-        model_id,
-        api_token.clone(),
-    );
-
-    let llm_for_exit = llm.clone();
+    let manager = LocalBackendManager::new(data_dir, api_token);
 
     tauri::Builder::default()
-        .setup(move |app| {
-            // Auto-configure standalone local backend URL inside the WebView (user login required)
-            if let Some(window) = app.get_webview_window("main") {
-                let js = "if (!localStorage.getItem('nexora_url')) { localStorage.setItem('nexora_url', 'http://127.0.0.1:8420'); window.location.reload(); }";
-                let _ = window.eval(js);
-            }
-
-            // Start embedded Axum server + llama-server sidecar in background
-            let llm_boot = llm.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::spawn(async move {
-                    let _ = llm_boot.start().await;
-                });
-                if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8420").await {
-                    let _ = axum::serve(listener, app_router).await;
-                }
-            });
-
-            Ok(())
-        })
-        .on_window_event(move |_window, event| {
+        .manage(manager)
+        .invoke_handler(tauri::generate_handler![
+            start_local_backend,
+            stop_local_backend,
+            local_backend_status,
+        ])
+        .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                let llm_drop = llm_for_exit.clone();
+                let handle = window.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = llm_drop.unload().await;
+                    if let Some(mgr) = handle.try_state::<LocalBackendManager>() {
+                        mgr.stop().await;
+                    }
                 });
             }
         })

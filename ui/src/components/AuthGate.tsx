@@ -1,15 +1,19 @@
 import { useState } from "react";
 import type { NexoraClient } from "../api";
 import type { AuthSessionResponse } from "../types";
+import { isTauriRuntime, type BackendMode } from "../utils/tauriBridge";
 import { NexoraLogo } from "./Icons";
 import type { ThemeMode } from "./Topbar";
 
 interface AuthGateProps {
   client: NexoraClient;
   baseUrl: string;
+  backendMode: BackendMode;
+  modeBusy: boolean;
   needsSetup: boolean;
   theme: ThemeMode;
   initialError: string | null;
+  onSwitchBackendMode: (mode: BackendMode, remoteUrl?: string) => Promise<void>;
   onSaveBaseUrl: (url: string) => void;
   onToggleTheme: () => void;
   onAuthSuccess: (session: AuthSessionResponse) => void;
@@ -18,9 +22,12 @@ interface AuthGateProps {
 export function AuthGate({
   client,
   baseUrl,
+  backendMode,
+  modeBusy,
   needsSetup,
   theme,
   initialError,
+  onSwitchBackendMode,
   onSaveBaseUrl,
   onToggleTheme,
   onAuthSuccess,
@@ -28,9 +35,9 @@ export function AuthGate({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [draftUrl, setDraftUrl] = useState(baseUrl);
-  const [showServer, setShowServer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
+  const inTauri = isTauriRuntime();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +95,69 @@ export function AuthGate({
           <div className="error-banner">{error || initialError}</div>
         )}
 
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            padding: 10,
+            border: "1.5px solid var(--border)",
+            borderRadius: 10,
+            background: "var(--surface-alt)",
+          }}
+        >
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong style={{ fontSize: 12 }}>Connection Mode</strong>
+            <div className="effort-bar" role="group" aria-label="Connection mode">
+              <button
+                type="button"
+                className={`effort-btn ${backendMode === "remote" ? "active" : ""}`}
+                disabled={modeBusy || busy}
+                onClick={() => void onSwitchBackendMode("remote", draftUrl)}
+              >
+                Remote URL
+              </button>
+              <button
+                type="button"
+                className={`effort-btn ${backendMode === "local" ? "active" : ""}`}
+                disabled={modeBusy || busy}
+                onClick={() => void onSwitchBackendMode("local")}
+              >
+                Local Embedded
+              </button>
+            </div>
+          </div>
+
+          {backendMode === "remote" ? (
+            <div className="row">
+              <input
+                id="auth-server-url"
+                className="neo-input"
+                style={{ flex: 1 }}
+                value={draftUrl}
+                onChange={(e) => setDraftUrl(e.target.value)}
+                placeholder="http://192.168.1.10:8420"
+              />
+              <button
+                type="button"
+                className="btn btn-blue"
+                disabled={modeBusy || busy}
+                onClick={() => onSaveBaseUrl(draftUrl)}
+              >
+                Connect
+              </button>
+            </div>
+          ) : (
+            <div className="muted" style={{ fontSize: 11.5 }}>
+              {modeBusy
+                ? "Starting local embedded backend & sidecars..."
+                : inTauri
+                  ? "Local Embedded backend active on http://127.0.0.1:8420"
+                  : "Targeting local backend on http://127.0.0.1:8420"}
+            </div>
+          )}
+        </div>
+
         <form
           onSubmit={(e) => void handleSubmit(e)}
           style={{ display: "flex", flexDirection: "column", gap: 10 }}
@@ -128,40 +198,13 @@ export function AuthGate({
           </button>
         </form>
 
-        <div className="row" style={{ justifyContent: "space-between", marginTop: 2 }}>
-          <button
-            type="button"
-            className="btn"
-            style={{ fontSize: 11, padding: "4px 8px" }}
-            onClick={() => setShowServer((v) => !v)}
-          >
-            {showServer ? "Hide Server URL" : "Server URL"}
-          </button>
+        <div className="row" style={{ justifyContent: "flex-end", marginTop: 2 }}>
           <span className="muted" style={{ fontSize: 11 }}>
             {needsSetup
               ? "First-run setup · Self-registration locks after Owner creation"
               : "Registered accounts only"}
           </span>
         </div>
-
-        {showServer && (
-          <div className="row" style={{ marginTop: 4 }}>
-            <input
-              className="neo-input"
-              style={{ flex: 1 }}
-              value={draftUrl}
-              onChange={(e) => setDraftUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8420"
-            />
-            <button
-              type="button"
-              className="btn btn-blue"
-              onClick={() => onSaveBaseUrl(draftUrl)}
-            >
-              Save
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

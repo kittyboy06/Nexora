@@ -21,9 +21,10 @@ async fn main() {
     let bind_addr = std::env::var("NEXORA_BIND")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "127.0.0.1:8420".to_string());
+    let data_dir = nexora_storage::resolve_data_dir();
     let db_path = std::env::var("NEXORA_DB_PATH")
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "data/nexora.db".to_string());
+        .unwrap_or_else(|_| data_dir.join("nexora.db").to_string_lossy().to_string());
     let api_token = std::env::var("NEXORA_API_TOKEN")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| {
