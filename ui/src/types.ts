@@ -178,6 +178,11 @@ export interface PolicyRule {
 
 export type UserRole = "owner" | "admin" | "user";
 
+export interface DailyTokenUsage {
+  day: string;
+  tokens: number;
+}
+
 export interface UserAccount {
   id: string;
   username: string;
@@ -185,6 +190,7 @@ export interface UserAccount {
   role: UserRole;
   disabled: boolean;
   tokens_used: number;
+  today_tokens_used: number;
   created_at: string;
 }
 
@@ -208,6 +214,7 @@ export interface AuthSessionResponse {
 export interface AuthMeResponse {
   user: UserAccount;
   devices: PairedDevice[];
+  daily_tokens: DailyTokenUsage[];
 }
 
 export interface DiscoveredModel {

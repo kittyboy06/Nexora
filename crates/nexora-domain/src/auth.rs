@@ -32,6 +32,12 @@ impl UserRole {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailyTokenUsage {
+    pub day: String,
+    pub tokens: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserAccount {
     pub id: String,
     pub username: String,
@@ -40,6 +46,8 @@ pub struct UserAccount {
     pub role: UserRole,
     pub disabled: bool,
     pub tokens_used: i64,
+    #[serde(default)]
+    pub today_tokens_used: i64,
     pub created_at: DateTime<Utc>,
 }
 

@@ -102,7 +102,7 @@ impl Orchestrator {
                 messages: vec![
                     ChatMessage {
                         role: "system".into(),
-                        content: "You are a precise learning compiler. Output ONLY valid JSON."
+                        content: "You are a precise learning compiler. Do NOT output <think> tags. Output ONLY valid JSON."
                             .into(),
                     },
                     ChatMessage {
@@ -112,18 +112,25 @@ impl Orchestrator {
                 ],
                 json_schema: None,
                 temperature: 0.1,
-                max_tokens: 384,
+                max_tokens: 1024,
             })
             .await
         {
             Ok(r) => r,
-            Err(_) => return Ok(None),
+            Err(e) => {
+                tracing::warn!(error = %e, "combined learning LLM call failed");
+                return Ok(None);
+            }
         };
 
-        let cleaned = extract_json_object(&resp.content);
+        let no_think = strip_think_tags(&resp.content);
+        let cleaned = extract_json_object(&no_think);
         let parsed: CombinedLearningResponse = match serde_json::from_str(cleaned) {
             Ok(p) => p,
-            Err(_) => return Ok(None),
+            Err(e) => {
+                tracing::warn!(error = %e, raw = %cleaned, "combined learning JSON parse failed");
+                return Ok(None);
+            }
         };
 
         if !parsed.changed {

@@ -17,10 +17,10 @@ use axum::{
 };
 use futures_util::stream::Stream;
 use nexora_domain::{
-    Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, Evidence, EventEnvelope,
-    MemoryCategory, MemoryId, MemoryItem, MemoryScope, MemorySourceType, MemoryStatus, Objective,
-    ObjectiveId, ObjectiveState, PairedDevice, PlanId, PlanVersion, PolicyRule, StepId, StepState,
-    TaskStep, UserAccount, UserRole,
+    Approval, ApprovalId, ArchiveMessage, Conversation, ConversationId, DailyTokenUsage, Evidence,
+    EventEnvelope, MemoryCategory, MemoryId, MemoryItem, MemoryScope, MemorySourceType,
+    MemoryStatus, Objective, ObjectiveId, ObjectiveState, PairedDevice, PlanId, PlanVersion,
+    PolicyRule, StepId, StepState, TaskStep, UserAccount, UserRole,
 };
 use nexora_llm::{
     ChatMessage, FairInferenceQueue, InferenceRequest, LlmProvider, SidecarStatus,
@@ -354,6 +354,7 @@ struct AuthSessionResponse {
 struct AuthMeResponse {
     user: UserAccount,
     devices: Vec<PairedDevice>,
+    daily_tokens: Vec<DailyTokenUsage>,
 }
 
 #[derive(Deserialize)]
@@ -501,16 +502,20 @@ async fn auth_me(
                 role: user.role,
                 disabled: false,
                 tokens_used: 0,
+                today_tokens_used: 0,
                 created_at: chrono::Utc::now(),
             },
             devices: Vec::new(),
+            daily_tokens: Vec::new(),
         }));
     }
     let account = state.system.get_user(&user.user_id)?;
     let devices = state.system.list_devices(&user.user_id)?;
+    let daily_tokens = state.system.get_user_daily_tokens(&user.user_id)?;
     Ok(Json(AuthMeResponse {
         user: account,
         devices,
+        daily_tokens,
     }))
 }
 
@@ -1115,9 +1120,18 @@ fn build_chat_system_prompt(
 ) -> String {
     let rules = orch.list_policy_rules().unwrap_or_default();
     let combined_learning = orch.get_combined_learning().ok().flatten();
-    let memories = orch
+    let mut memories = orch
         .retrieve_relevant_memories(user_text, None, 5)
         .unwrap_or_default();
+    if memories.is_empty() {
+        memories = orch
+            .list_memory_items()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.status == MemoryStatus::Active)
+            .take(8)
+            .collect();
+    }
 
     let mut sys = format!(
         "You are NEXORA, a helpful local autonomous intelligence assistant.\n\
@@ -1135,12 +1149,14 @@ fn build_chat_system_prompt(
     if let Some(learning) = combined_learning
         && !learning.summary.trim().is_empty()
     {
-        sys.push_str("What you have learned about the user:\n");
+        sys.push_str(
+            "What you have learned about the user (use this to personalize answers, including their name, preferences, and projects):\n",
+        );
         sys.push_str(learning.summary.trim());
         sys.push('\n');
     }
     if !memories.is_empty() {
-        sys.push_str("Explicit user preferences:\n");
+        sys.push_str("Explicit user preferences & facts (always honor these):\n");
         for m in &memories {
             sys.push_str(&format!("- {}\n", m.statement));
         }
@@ -1235,10 +1251,13 @@ async fn chat_turn(
     // Background model-driven memory extraction
     let orch_bg = orch.clone();
     let llm_bg = state.llm.clone();
+    let queue_bg = state.inference_queue.clone();
+    let queue_uid_bg = user.user_id.clone();
     let model_bg = resp.model_id.clone();
     let user_bg = text.to_string();
     let asst_bg = resp.content.clone();
     tokio::spawn(async move {
+        let _permit = queue_bg.acquire(&queue_uid_bg).await;
         let _ = orch_bg
             .update_combined_learning_with_model(llm_bg, model_bg, conv_id, &user_bg, &asst_bg)
             .await;
@@ -1279,18 +1298,6 @@ async fn chat_stream(
     let history = orch.list_messages(conv_id, 20)?;
     let (temperature, max_tokens, think_guidance) =
         resolve_effort_params(req.effort.as_deref());
-    let sys = build_chat_system_prompt(&orch, &text, think_guidance);
-
-    let mut messages = vec![ChatMessage {
-        role: "system".into(),
-        content: sys,
-    }];
-    for m in history {
-        messages.push(ChatMessage {
-            role: m.role,
-            content: m.content,
-        });
-    }
 
     let status = state.llm.sidecar_status().await;
     let model_id = status.model_id;
@@ -1302,10 +1309,21 @@ async fn chat_stream(
     let system_bg = state.system.clone();
     let is_legacy = user.is_legacy_token;
     let queue_user_id = user.user_id.clone();
-    let input_tokens_est = estimate_tokens(&messages, "");
 
     tokio::spawn(async move {
         let _permit = queue.acquire(&queue_user_id).await;
+        let sys = build_chat_system_prompt(&orch, &text, think_guidance);
+        let mut messages = vec![ChatMessage {
+            role: "system".into(),
+            content: sys,
+        }];
+        for m in history {
+            messages.push(ChatMessage {
+                role: m.role,
+                content: m.content,
+            });
+        }
+        let input_tokens_est = estimate_tokens(&messages, "");
         let llm_stream = llm.clone();
         let llm_handle = tokio::spawn(async move {
             llm_stream.generate_stream(
@@ -1356,7 +1374,10 @@ async fn chat_stream(
                     let _ = sse_tx
                         .send(SseEvent::default().event("done").data(payload))
                         .await;
+                    let queue_bg = queue.clone();
+                    let queue_uid_bg = queue_user_id.clone();
                     tokio::spawn(async move {
+                        let _permit = queue_bg.acquire(&queue_uid_bg).await;
                         let _ = orch
                             .update_combined_learning_with_model(
                                 llm,

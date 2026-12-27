@@ -40,11 +40,11 @@ export function Topbar({
         {user && user.id !== "default" && (
           <button
             className="btn"
-            title={`${user.username} (${user.role}) · ${user.tokens_used.toLocaleString()} tokens used`}
+            title={`${user.username} (${user.role}) · Today: ${user.today_tokens_used.toLocaleString()} tokens · All-time: ${user.tokens_used.toLocaleString()} tokens`}
             onClick={onOpenAccount}
           >
             <strong>{user.username}</strong>
-            <span className="muted">· {formatTokens(user.tokens_used)}</span>
+            <span className="muted">· {formatTokens(user.today_tokens_used)} today</span>
           </button>
         )}
         <button className="btn" onClick={onRefresh}>

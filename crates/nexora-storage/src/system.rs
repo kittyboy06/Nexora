@@ -3,8 +3,8 @@ use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
 };
-use chrono::{DateTime, Duration, Utc};
-use nexora_domain::{PairedDevice, UserAccount, UserRole};
+use chrono::{DateTime, Duration, Local, Utc};
+use nexora_domain::{DailyTokenUsage, PairedDevice, UserAccount, UserRole};
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::{
@@ -57,7 +57,18 @@ CREATE TABLE IF NOT EXISTS system_secrets (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_daily_tokens (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
 ";
+
+fn today_key() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
 
 fn hash_password(password: &str) -> Result<String, StorageError> {
     let salt = SaltString::encode_b64(Uuid::new_v4().as_bytes())
@@ -203,6 +214,7 @@ impl SystemStore {
             role,
             disabled: false,
             tokens_used: 0,
+            today_tokens_used: 0,
             created_at: now,
         })
     }
@@ -244,6 +256,14 @@ impl SystemStore {
         if !verify_password(password, &p_hash) {
             return Err(StorageError::NotFound("invalid username or password".into()));
         }
+        let today = today_key();
+        let today_tokens_used: i64 = conn
+            .query_row(
+                "SELECT COALESCE((SELECT tokens FROM user_daily_tokens WHERE user_id = ?1 AND day = ?2), 0)",
+                params![id, today],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
         Ok(UserAccount {
             id,
             username: uname,
@@ -251,6 +271,7 @@ impl SystemStore {
             role: UserRole::from_str_lossy(&role_str),
             disabled: false,
             tokens_used,
+            today_tokens_used,
             created_at: parse_dt(&created_str),
         })
     }
@@ -278,6 +299,14 @@ impl SystemStore {
         else {
             return Err(StorageError::NotFound(format!("user {user_id}")));
         };
+        let today = today_key();
+        let today_tokens_used: i64 = conn
+            .query_row(
+                "SELECT COALESCE((SELECT tokens FROM user_daily_tokens WHERE user_id = ?1 AND day = ?2), 0)",
+                params![id, today],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
         Ok(UserAccount {
             id,
             username,
@@ -285,16 +314,22 @@ impl SystemStore {
             role: UserRole::from_str_lossy(&role_str),
             disabled: disabled_i != 0,
             tokens_used,
+            today_tokens_used,
             created_at: parse_dt(&created_str),
         })
     }
 
     pub fn list_users(&self) -> Result<Vec<UserAccount>, StorageError> {
+        let today = today_key();
         let conn = self.conn.lock().expect("system sqlite mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, username, email, role, disabled, tokens_used, created_at FROM users ORDER BY created_at ASC",
+            "SELECT u.id, u.username, u.email, u.role, u.disabled, u.tokens_used,
+                    COALESCE(d.tokens, 0), u.created_at
+             FROM users u
+             LEFT JOIN user_daily_tokens d ON d.user_id = u.id AND d.day = ?1
+             ORDER BY u.created_at ASC",
         )?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map([today], |r| {
             Ok(UserAccount {
                 id: r.get(0)?,
                 username: r.get(1)?,
@@ -302,7 +337,8 @@ impl SystemStore {
                 role: UserRole::from_str_lossy(&r.get::<_, String>(3)?),
                 disabled: r.get::<_, i64>(4)? != 0,
                 tokens_used: r.get(5)?,
-                created_at: parse_dt(&r.get::<_, String>(6)?),
+                today_tokens_used: r.get(6)?,
+                created_at: parse_dt(&r.get::<_, String>(7)?),
             })
         })?;
         let mut out = Vec::new();
@@ -316,12 +352,40 @@ impl SystemStore {
         if tokens <= 0 {
             return Ok(());
         }
+        let today = today_key();
         let conn = self.conn.lock().expect("system sqlite mutex poisoned");
         conn.execute(
             "UPDATE users SET tokens_used = tokens_used + ?1 WHERE id = ?2",
             params![tokens, user_id],
         )?;
+        conn.execute(
+            "INSERT INTO user_daily_tokens (user_id, day, tokens)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens",
+            params![user_id, today, tokens],
+        )?;
         Ok(())
+    }
+
+    pub fn get_user_daily_tokens(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<DailyTokenUsage>, StorageError> {
+        let conn = self.conn.lock().expect("system sqlite mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT day, tokens FROM user_daily_tokens WHERE user_id = ?1 ORDER BY day ASC",
+        )?;
+        let rows = stmt.query_map([user_id], |r| {
+            Ok(DailyTokenUsage {
+                day: r.get(0)?,
+                tokens: r.get(1)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 
     pub fn set_user_disabled(

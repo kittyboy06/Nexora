@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { NexoraClient } from "../api";
 import type {
   AuthMeResponse,
@@ -9,6 +9,7 @@ import type {
   UserAccount,
   UserRole,
 } from "../types";
+import { formatCompactCount } from "../utils/modelFormat";
 import type { ThemeMode } from "./Topbar";
 
 type SettingsSubSection = "account" | "connection" | "appearance" | "brain";
@@ -63,9 +64,55 @@ export function SettingsSection({
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState<UserRole>("user");
+  const [calMonth, setCalMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
   const isAdmin =
     authMe?.user.role === "owner" || authMe?.user.role === "admin";
+
+  const dailyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of authMe?.daily_tokens ?? []) {
+      map.set(entry.day, entry.tokens);
+    }
+    return map;
+  }, [authMe?.daily_tokens]);
+
+  const calendarCells = useMemo(() => {
+    const first = new Date(calMonth.year, calMonth.month, 1);
+    const startOffset = first.getDay();
+    const daysInMonth = new Date(calMonth.year, calMonth.month + 1, 0).getDate();
+    const cells: Array<{ key: string; dayNum: number | null; dayKey: string | null }> = [];
+    for (let i = 0; i < startOffset; i++) {
+      cells.push({ key: `pad-${i}`, dayNum: null, dayKey: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const mm = String(calMonth.month + 1).padStart(2, "0");
+      const dd = String(d).padStart(2, "0");
+      cells.push({
+        key: `${calMonth.year}-${mm}-${dd}`,
+        dayNum: d,
+        dayKey: `${calMonth.year}-${mm}-${dd}`,
+      });
+    }
+    return cells;
+  }, [calMonth]);
+
+  const todayKey = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }, []);
+
+  const maxDailyTokens = useMemo(() => {
+    let max = 0;
+    for (const v of dailyMap.values()) {
+      if (v > max) max = v;
+    }
+    return max;
+  }, [dailyMap]);
 
   useEffect(() => {
     if (section === "account" && isAdmin && token) {
@@ -121,8 +168,11 @@ export function SettingsSection({
                 {authMe && (
                   <div className="row" style={{ gap: 6 }}>
                     {authMe.user.id !== "default" && (
-                      <span className="tag tag-auto">
-                        {authMe.user.tokens_used.toLocaleString()} tokens
+                      <span
+                        className="tag tag-auto"
+                        title={`All-time: ${authMe.user.tokens_used.toLocaleString()} tokens`}
+                      >
+                        {authMe.user.today_tokens_used.toLocaleString()} today
                       </span>
                     )}
                     <span className="tag tag-yellow">{authMe.user.role.toUpperCase()}</span>
@@ -194,6 +244,87 @@ export function SettingsSection({
                 </div>
               )}
             </div>
+
+            {authMe && authMe.user.id !== "default" && (
+              <div className="neo-card">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <div>
+                    <strong>Daily Token Usage</strong>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {selectedDay
+                        ? `${selectedDay}: ${(dailyMap.get(selectedDay) ?? 0).toLocaleString()} tokens`
+                        : `Today (${todayKey}): ${authMe.user.today_tokens_used.toLocaleString()} tokens · All-time: ${authMe.user.tokens_used.toLocaleString()}`}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        setCalMonth((prev) =>
+                          prev.month === 0
+                            ? { year: prev.year - 1, month: 11 }
+                            : { year: prev.year, month: prev.month - 1 },
+                        )
+                      }
+                    >
+                      ◀
+                    </button>
+                    <strong style={{ fontSize: 13, minWidth: 115, textAlign: "center" }}>
+                      {new Date(calMonth.year, calMonth.month, 1).toLocaleString(undefined, {
+                        month: "long",
+                        year: "numeric",
+                      })}
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        setCalMonth((prev) =>
+                          prev.month === 11
+                            ? { year: prev.year + 1, month: 0 }
+                            : { year: prev.year, month: prev.month + 1 },
+                        )
+                      }
+                    >
+                      ▶
+                    </button>
+                  </div>
+                </div>
+
+                <div className="token-calendar-grid">
+                  {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((wd) => (
+                    <div key={wd} className="token-cal-head">
+                      {wd}
+                    </div>
+                  ))}
+                  {calendarCells.map((cell) => {
+                    if (!cell.dayKey || cell.dayNum === null) {
+                      return <div key={cell.key} className="token-cal-cell empty" />;
+                    }
+                    const count = dailyMap.get(cell.dayKey) ?? 0;
+                    const ratio = maxDailyTokens > 0 ? count / maxDailyTokens : 0;
+                    const lvl =
+                      count === 0 ? "" : ratio >= 0.66 ? "lvl-3" : ratio >= 0.3 ? "lvl-2" : "lvl-1";
+                    const isToday = cell.dayKey === todayKey;
+                    return (
+                      <button
+                        key={cell.key}
+                        type="button"
+                        className={`token-cal-cell ${lvl} ${isToday ? "today" : ""}`}
+                        title={`${cell.dayKey}: ${count.toLocaleString()} tokens`}
+                        onClick={() => setSelectedDay(cell.dayKey)}
+                      >
+                        <span className="token-cal-day">{cell.dayNum}</span>
+                        <span className="token-cal-val">
+                          {count > 0 ? formatCompactCount(count) : "—"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="neo-card">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -448,7 +579,9 @@ export function SettingsSection({
                         <strong>{u.username}</strong>{" "}
                         {u.email && <span className="muted">({u.email}) </span>}
                         <span className="tag tag-auto">{u.role}</span>{" "}
-                        <span className="muted">· {u.tokens_used.toLocaleString()} tokens</span>{" "}
+                        <span className="muted">
+                          · {u.today_tokens_used.toLocaleString()} today
+                        </span>{" "}
                         {u.disabled && <span className="tag">disabled</span>}
                       </div>
                       {u.role !== "owner" && (
