@@ -13,6 +13,9 @@ import type {
   OperatingMode,
   PairedDevice,
   PolicyRule,
+  RagHit,
+  RagStats,
+  RagStatusResponse,
   SidecarStatus,
   StepState,
   UserAccount,
@@ -295,6 +298,24 @@ export class NexoraClient {
       method: "POST",
       body: JSON.stringify({ disabled }),
     });
+  }
+
+  ragStatus(): Promise<RagStatusResponse> {
+    return this.request("/api/v1/rag/status");
+  }
+
+  ragStart(): Promise<{ healthy: boolean }> {
+    return this.request("/api/v1/rag/start", { method: "POST" });
+  }
+
+  ragIndexDocs(): Promise<{ indexed_chunks: number; stats: RagStats }> {
+    return this.request("/api/v1/rag/index-docs", { method: "POST" });
+  }
+
+  ragSearch(q: string, limit = 8): Promise<RagHit[]> {
+    return this.request(
+      `/api/v1/rag/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    );
   }
 
   modelsStatus(): Promise<SidecarStatus> {

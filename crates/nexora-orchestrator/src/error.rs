@@ -12,4 +12,7 @@ pub enum OrchestratorError {
 
     #[error("invalid plan: {0}")]
     InvalidPlan(String),
+
+    #[error("embedding unavailable: {0}")]
+    EmbeddingUnavailable(String),
 }

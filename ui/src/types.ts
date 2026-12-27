@@ -217,6 +217,41 @@ export interface AuthMeResponse {
   daily_tokens: DailyTokenUsage[];
 }
 
+export interface EmbeddingStatus {
+  running: boolean;
+  healthy: boolean;
+  model_id: string;
+  model_path: string;
+  port: number;
+  compute_backend: "auto" | "cuda" | "cpu";
+}
+
+export interface RagKindCount {
+  source_kind: string;
+  count: number;
+}
+
+export interface RagStats {
+  total_chunks: number;
+  by_kind: RagKindCount[];
+}
+
+export interface RagStatusResponse {
+  sidecar: EmbeddingStatus;
+  stats: RagStats;
+}
+
+export interface RagHit {
+  chunk_id: string;
+  source_kind: string;
+  source_id: string;
+  title: string;
+  snippet: string;
+  rrf_score: number;
+  fts_rank: number | null;
+  vec_score: number | null;
+}
+
 export interface DiscoveredModel {
   path: string;
   name: string;

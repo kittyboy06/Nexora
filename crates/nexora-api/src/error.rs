@@ -28,6 +28,10 @@ impl From<OrchestratorError> for ApiError {
                 status: StatusCode::BAD_REQUEST,
                 message: m,
             },
+            OrchestratorError::EmbeddingUnavailable(m) => Self {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                message: m,
+            },
             OrchestratorError::Storage(StorageError::NotFound(m)) => Self {
                 status: StatusCode::NOT_FOUND,
                 message: m,

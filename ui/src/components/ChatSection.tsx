@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { NexoraClient } from "../api";
-import type { ArchiveMessage, Conversation, SidecarStatus } from "../types";
+import type { ArchiveMessage, Conversation, RagStatusResponse, SidecarStatus } from "../types";
 import { formatModelInfo } from "../utils/modelFormat";
 import { IconSidebar, NexoraLogo } from "./Icons";
 import { MarkdownText } from "./MarkdownText";
@@ -14,12 +14,15 @@ interface ChatSectionProps {
   chatMessages: ArchiveMessage[];
   chatBusy: boolean;
   sidecar: SidecarStatus | null;
+  ragStatus: RagStatusResponse | null;
   modelPath: string;
   error: string | null;
   onSelectConversation: (id: string | null) => void;
   onSetChatMessages: (msgs: ArchiveMessage[]) => void;
   onSendChat: (text: string, effort: EffortLevel) => Promise<void>;
   onSwitchModel: (modelPath: string, modelId: string) => Promise<void>;
+  onStartEmbeddings: () => Promise<void>;
+  onOpenModels: () => void;
   onCreateTask: (title: string, description: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onError: (msg: string | null) => void;
@@ -32,12 +35,15 @@ export function ChatSection({
   chatMessages,
   chatBusy,
   sidecar,
+  ragStatus,
   modelPath,
   error,
   onSelectConversation,
   onSetChatMessages,
   onSendChat,
   onSwitchModel,
+  onStartEmbeddings,
+  onOpenModels,
   onCreateTask,
   onRefresh,
   onError,
@@ -166,6 +172,64 @@ export function ChatSection({
             {error}
           </div>
         )}
+        {(() => {
+          const hasChatModel = Boolean(
+            modelPath || sidecar?.healthy || (sidecar?.discovered_models.length ?? 0) > 0,
+          );
+          const hasEmbeddingModel = Boolean(ragStatus?.sidecar.model_path);
+          const embeddingReady = Boolean(ragStatus?.sidecar.healthy);
+          if (!hasChatModel || !hasEmbeddingModel) {
+            return (
+              <div
+                className="error-banner"
+                style={{
+                  width: "100%",
+                  maxWidth: 720,
+                  marginBottom: 10,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <span>
+                  {!hasChatModel && !hasEmbeddingModel
+                    ? "Chat and Embedding RAG models are required to proceed. Add a chat GGUF and an embedding GGUF (e.g. Qwen3-Embedding-0.6B-Q8_0.gguf) in Models."
+                    : !hasChatModel
+                      ? "A chat GGUF model is required to proceed. Select a model in Models."
+                      : "An embedding GGUF model (e.g. Qwen3-Embedding-0.6B-Q8_0.gguf) is required for RAG before chatting."}
+                </span>
+                <button type="button" className="btn btn-blue" onClick={onOpenModels}>
+                  Open Models
+                </button>
+              </div>
+            );
+          }
+          if (!embeddingReady) {
+            return (
+              <div
+                className="error-banner"
+                style={{
+                  width: "100%",
+                  maxWidth: 720,
+                  marginBottom: 10,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <span>
+                  Embedding RAG sidecar ({ragStatus?.sidecar.model_id || "embedding model"}) must be running to proceed.
+                </span>
+                <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
+                  Start Embeddings
+                </button>
+              </div>
+            );
+          }
+          return null;
+        })()}
 
         {chatMessages.length === 0 ? (
           <div className="chat-hero">
@@ -278,7 +342,12 @@ export function ChatSection({
           autoComplete="off"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!chatInput.trim() || chatBusy) return;
+            const canProceed = Boolean(
+              (modelPath || sidecar?.healthy || (sidecar?.discovered_models.length ?? 0) > 0) &&
+                ragStatus?.sidecar.model_path &&
+                ragStatus?.sidecar.healthy,
+            );
+            if (!canProceed || !chatInput.trim() || chatBusy) return;
             const text = chatInput.trim();
             setChatInput("");
             void onSendChat(text, effort);
@@ -288,7 +357,20 @@ export function ChatSection({
             id="chat-composer-input"
             type="text"
             autoComplete="off"
-            placeholder="Ask NEXORA anything..."
+            disabled={
+              !Boolean(
+                (modelPath || sidecar?.healthy || (sidecar?.discovered_models.length ?? 0) > 0) &&
+                  ragStatus?.sidecar.model_path &&
+                  ragStatus?.sidecar.healthy,
+              )
+            }
+            placeholder={
+              !ragStatus?.sidecar.model_path || !ragStatus?.sidecar.healthy
+                ? "Embedding RAG model required to chat..."
+                : !(modelPath || sidecar?.healthy || (sidecar?.discovered_models.length ?? 0) > 0)
+                  ? "Select a chat model in Models..."
+                  : "Ask NEXORA anything..."
+            }
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
           />
@@ -340,7 +422,18 @@ export function ChatSection({
               </button>
             ))}
           </div>
-          <button className="btn btn-yellow" type="submit" disabled={chatBusy}>
+          <button
+            className="btn btn-yellow"
+            type="submit"
+            disabled={
+              chatBusy ||
+              !(
+                (modelPath || sidecar?.healthy || (sidecar?.discovered_models.length ?? 0) > 0) &&
+                ragStatus?.sidecar.model_path &&
+                ragStatus?.sidecar.healthy
+              )
+            }
+          >
             {chatBusy ? "Thinking..." : "Send"}
           </button>
         </form>

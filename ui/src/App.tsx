@@ -18,6 +18,7 @@ import type {
   ObjectiveDetail,
   OperatingMode,
   PolicyRule,
+  RagStatusResponse,
   SidecarStatus,
 } from "./types";
 
@@ -62,6 +63,7 @@ export function App() {
   const [authMe, setAuthMe] = useState<AuthMeResponse | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
+  const [ragStatus, setRagStatus] = useState<RagStatusResponse | null>(null);
   const [modelsDir, setModelsDir] = useState(
     () => localStorage.getItem("nexora_models_dir") ?? "models",
   );
@@ -257,8 +259,12 @@ export function App() {
         });
       }
 
-      const sc = await client.modelsStatus();
+      const [sc, rag] = await Promise.all([
+        client.modelsStatus(),
+        client.ragStatus().catch(() => null),
+      ]);
       applySidecarSnapshot(sc);
+      if (rag) setRagStatus(rag);
 
       if (selectedId) {
         const d = await client.getObjectiveDetail(selectedId);
@@ -577,6 +583,28 @@ export function App() {
     [applySidecarSnapshot, client, modelsDir, token, trackSidecarLoad],
   );
 
+  const handleStartEmbeddings = useCallback(async () => {
+    if (!token) return;
+    setError(null);
+    try {
+      await client.ragStart();
+      const rag = await client.ragStatus();
+      setRagStatus(rag);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [client, token]);
+
+  const handleRefreshRag = useCallback(async () => {
+    if (!token) return;
+    try {
+      const rag = await client.ragStatus();
+      setRagStatus(rag);
+    } catch {
+      // ignore transient poll failures
+    }
+  }, [client, token]);
+
   const isOnline = health?.status === "ok";
   const isAuthenticated = Boolean(token && authMe && authMe.user.id !== "default");
 
@@ -642,12 +670,15 @@ export function App() {
               chatMessages={chatMessages}
               chatBusy={chatBusy}
               sidecar={sidecar}
+              ragStatus={ragStatus}
               modelPath={modelPath}
               error={error}
               onSelectConversation={setActiveConvId}
               onSetChatMessages={setChatMessages}
               onSendChat={handleSendChat}
               onSwitchModel={handleSwitchModel}
+              onStartEmbeddings={handleStartEmbeddings}
+              onOpenModels={() => setTab("models")}
               onCreateTask={(title, desc) => createAndOpenTask(title, desc)}
               onRefresh={refreshAll}
               onError={setError}
@@ -690,6 +721,7 @@ export function App() {
                 client={client}
                 token={token}
                 sidecar={sidecar}
+                ragStatus={ragStatus}
                 modelsDir={modelsDir}
                 modelPath={modelPath}
                 error={error}
@@ -697,13 +729,22 @@ export function App() {
                 onSetModelsDir={setModelsDir}
                 onSetModelPath={setModelPath}
                 onSetModelId={setModelId}
+                onRefreshRag={handleRefreshRag}
+                onStartEmbeddings={handleStartEmbeddings}
                 onError={setError}
                 onTrackSidecarLoad={trackSidecarLoad}
               />
             )}
 
             {(tab === "tools" || tab === "skills" || tab === "mcp") && (
-              <ToolsSection mode={tab} />
+              <ToolsSection
+                mode={tab}
+                client={client}
+                token={token}
+                ragStatus={ragStatus}
+                onSetRagStatus={setRagStatus}
+                onOpenModels={() => setTab("models")}
+              />
             )}
 
             {tab === "settings" && (

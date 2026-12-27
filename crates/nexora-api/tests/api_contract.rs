@@ -2,10 +2,10 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use nexora_api::build_router;
-use nexora_llm::MockLlmProvider;
+use nexora_api::{build_router, build_router_with_all};
+use nexora_llm::{MockEmbeddingProvider, MockLlmProvider};
 use nexora_orchestrator::Orchestrator;
-use nexora_storage::SqliteStore;
+use nexora_storage::{SqliteStore, SystemStore, UserStorePool};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::util::ServiceExt;
@@ -202,4 +202,53 @@ async fn m4_multi_user_auth_and_per_user_isolation() {
         serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap())
             .unwrap();
     assert_eq!(bob_convs.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn chat_and_rag_require_embedding_model() {
+    let dir = std::env::temp_dir().join(format!("nexora_rag_req_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SqliteStore::open_in_memory().unwrap();
+    let orch = Orchestrator::new(store);
+    let system = SystemStore::open_in_memory().unwrap();
+    let user_pool = UserStorePool::new(dir.join("users"));
+    let llm = Arc::new(MockLlmProvider::new(vec![]));
+    let offline_emb = Arc::new(MockEmbeddingProvider { fail: true });
+
+    let app = build_router_with_all(
+        orch,
+        system,
+        user_pool,
+        llm,
+        offline_emb,
+        "mock-qwen".into(),
+        "test-token".into(),
+    );
+
+    for (method, uri, body) in [
+        ("GET", "/api/v1/rag/search?q=test", None),
+        ("POST", "/api/v1/rag/index-docs", Some(json!({}))),
+        ("POST", "/api/v1/chat", Some(json!({ "message": "hello" }))),
+        ("POST", "/api/v1/chat/stream", Some(json!({ "message": "hello" }))),
+    ] {
+        let req_body = body
+            .map(|v| Body::from(v.to_string()))
+            .unwrap_or_else(Body::empty);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("Authorization", "Bearer test-token")
+                    .header("Content-Type", "application/json")
+                    .body(req_body)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

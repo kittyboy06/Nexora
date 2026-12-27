@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { NexoraClient } from "../api";
-import type { SidecarStatus } from "../types";
+import type { RagStatusResponse, SidecarStatus } from "../types";
 import { formatModelInfo } from "../utils/modelFormat";
 import { IconInfo } from "./Icons";
 
@@ -8,6 +8,7 @@ interface ModelsSectionProps {
   client: NexoraClient;
   token: string;
   sidecar: SidecarStatus | null;
+  ragStatus: RagStatusResponse | null;
   modelsDir: string;
   modelPath: string;
   error: string | null;
@@ -15,6 +16,8 @@ interface ModelsSectionProps {
   onSetModelsDir: (v: string) => void;
   onSetModelPath: (v: string) => void;
   onSetModelId: (v: string) => void;
+  onRefreshRag: () => Promise<void>;
+  onStartEmbeddings: () => Promise<void>;
   onError: (msg: string | null) => void;
   onTrackSidecarLoad: (
     label: string,
@@ -26,6 +29,7 @@ export function ModelsSection({
   client,
   token,
   sidecar,
+  ragStatus,
   modelsDir,
   modelPath,
   error,
@@ -33,6 +37,8 @@ export function ModelsSection({
   onSetModelsDir,
   onSetModelPath,
   onSetModelId,
+  onRefreshRag,
+  onStartEmbeddings,
   onError,
   onTrackSidecarLoad,
 }: ModelsSectionProps) {
@@ -53,8 +59,34 @@ export function ModelsSection({
               {sidecar.nvidia_gpu_detected ? "NVIDIA CUDA Ready" : "CPU Mode"}
             </span>
           )}
+          {ragStatus && (
+            <span className="tag tag-auto">
+              {ragStatus.sidecar.healthy
+                ? `RAG: ${ragStatus.sidecar.model_id}`
+                : ragStatus.sidecar.model_path
+                  ? "RAG: Embedding Stopped"
+                  : "RAG: Embedding Model Missing"}
+            </span>
+          )}
         </div>
       </div>
+
+      {ragStatus && !ragStatus.sidecar.model_path && (
+        <div className="error-banner">
+          Embedding RAG is required: include an embedding GGUF model (e.g.{" "}
+          <code>Qwen3-Embedding-0.6B-Q8_0.gguf</code>) in your models folder to proceed.
+        </div>
+      )}
+      {ragStatus && ragStatus.sidecar.model_path && !ragStatus.sidecar.healthy && (
+        <div className="error-banner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <span>
+            Embedding RAG model (<code>{ragStatus.sidecar.model_id}</code>) is detected but not running.
+          </span>
+          <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
+            Start Embeddings
+          </button>
+        </div>
+      )}
 
       {error && <div className="error-banner">{error}</div>}
 
@@ -71,6 +103,7 @@ export function ModelsSection({
               .then((sc) => {
                 onSetSidecar(sc);
                 onSetModelsDir(sc.models_dir);
+                void onRefreshRag();
               })
               .catch((err) => onError(err instanceof Error ? err.message : String(err)));
           }}

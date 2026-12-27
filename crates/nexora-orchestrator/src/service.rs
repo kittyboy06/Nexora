@@ -656,11 +656,17 @@ impl Orchestrator {
         id: ConversationId,
         excluded: bool,
     ) -> Result<Conversation, OrchestratorError> {
-        Ok(self.store.set_conversation_learning_excluded(id, excluded)?)
+        let updated = self.store.set_conversation_learning_excluded(id, excluded)?;
+        if excluded {
+            let _ = self.store.delete_rag_source("chat", &id.to_string());
+        }
+        Ok(updated)
     }
 
     pub fn delete_conversation(&self, id: ConversationId) -> Result<(), OrchestratorError> {
-        Ok(self.store.delete_conversation(id)?)
+        self.store.delete_conversation(id)?;
+        let _ = self.store.delete_rag_source("chat", &id.to_string());
+        Ok(())
     }
 
     pub fn append_message(
@@ -758,7 +764,9 @@ impl Orchestrator {
     }
 
     pub fn delete_memory_item(&self, id: MemoryId) -> Result<(), OrchestratorError> {
-        Ok(self.store.delete_memory_item(id)?)
+        self.store.delete_memory_item(id)?;
+        let _ = self.store.delete_rag_source("memory", &id.to_string());
+        Ok(())
     }
 
     pub fn list_policy_rules(&self) -> Result<Vec<PolicyRule>, OrchestratorError> {
