@@ -14,6 +14,10 @@ pub struct PersistedModelSettings {
     pub context_size: u32,
     pub gpu_layers: i32,
     pub port: u16,
+    #[serde(default)]
+    pub rag_models_dir: String,
+    #[serde(default)]
+    pub rag_model_path: String,
 }
 
 impl SqliteStore {
@@ -23,8 +27,9 @@ impl SqliteStore {
         conn.execute(
             "INSERT INTO sidecar_settings (
                 id, compute_backend, binary_path, models_dir, model_path,
-                model_id, quantization, context_size, gpu_layers, port, updated_at
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                model_id, quantization, context_size, gpu_layers, port,
+                rag_models_dir, rag_model_path, updated_at
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                 compute_backend = excluded.compute_backend,
                 binary_path = excluded.binary_path,
@@ -35,6 +40,8 @@ impl SqliteStore {
                 context_size = excluded.context_size,
                 gpu_layers = excluded.gpu_layers,
                 port = excluded.port,
+                rag_models_dir = excluded.rag_models_dir,
+                rag_model_path = excluded.rag_model_path,
                 updated_at = excluded.updated_at",
             params![
                 s.compute_backend,
@@ -46,6 +53,8 @@ impl SqliteStore {
                 s.context_size as i64,
                 s.gpu_layers,
                 s.port as i64,
+                s.rag_models_dir,
+                s.rag_model_path,
                 now,
             ],
         )?;
@@ -56,7 +65,8 @@ impl SqliteStore {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         conn.query_row(
             "SELECT compute_backend, binary_path, models_dir, model_path,
-                    model_id, quantization, context_size, gpu_layers, port
+                    model_id, quantization, context_size, gpu_layers, port,
+                    rag_models_dir, rag_model_path
              FROM sidecar_settings WHERE id = 1",
             [],
             |row| {
@@ -72,6 +82,8 @@ impl SqliteStore {
                     context_size: ctx.max(512) as u32,
                     gpu_layers: row.get(7)?,
                     port: port.clamp(1, 65535) as u16,
+                    rag_models_dir: row.get(9)?,
+                    rag_model_path: row.get(10)?,
                 })
             },
         )
@@ -98,6 +110,8 @@ mod tests {
             context_size: 8192,
             gpu_layers: -1,
             port: 8081,
+            rag_models_dir: r"D:\Apps\AI and Models\Embeddings".into(),
+            rag_model_path: r"D:\Apps\AI and Models\Embeddings\Qwen3-Embedding-0.6B-Q8_0.gguf".into(),
         };
         {
             let store = SqliteStore::open(&db_path).unwrap();

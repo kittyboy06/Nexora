@@ -33,6 +33,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0005_hybrid_rag",
         sql: include_str!("../migrations/0005_hybrid_rag.sql"),
     },
+    Migration {
+        version: 6,
+        name: "0006_rag_model_settings",
+        sql: include_str!("../migrations/0006_rag_model_settings.sql"),
+    },
 ];
 
 /// Apply all pending SQLite schema migrations idempotently inside transactions.

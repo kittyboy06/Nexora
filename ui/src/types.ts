@@ -220,10 +220,25 @@ export interface AuthMeResponse {
 export interface EmbeddingStatus {
   running: boolean;
   healthy: boolean;
+  models_dir: string;
   model_id: string;
   model_path: string;
   port: number;
   compute_backend: "auto" | "cuda" | "cpu";
+  discovered_models: DiscoveredModel[];
+}
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface BrowseResponse {
+  current_path: string;
+  parent_path: string | null;
+  directories: BrowseEntry[];
+  gguf_files: BrowseEntry[];
 }
 
 export interface RagKindCount {

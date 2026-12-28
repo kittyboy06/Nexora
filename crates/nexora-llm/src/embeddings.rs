@@ -1,4 +1,4 @@
-use crate::{BoxFuture, ComputeBackend, LlamaServerProvider, LlmError};
+use crate::{BoxFuture, ComputeBackend, DiscoveredModel, LlamaServerProvider, LlmError};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,10 +17,12 @@ use std::os::windows::process::CommandExt;
 pub struct EmbeddingStatus {
     pub running: bool,
     pub healthy: bool,
+    pub models_dir: String,
     pub model_id: String,
     pub model_path: String,
     pub port: u16,
     pub compute_backend: ComputeBackend,
+    pub discovered_models: Vec<DiscoveredModel>,
 }
 
 pub trait EmbeddingProvider: Send + Sync {
@@ -28,6 +30,12 @@ pub trait EmbeddingProvider: Send + Sync {
     fn start_sidecar(&self) -> BoxFuture<'_, Result<(), LlmError>>;
     fn status(&self) -> BoxFuture<'_, EmbeddingStatus>;
     fn update_models_dir(&self, models_dir: &str) -> BoxFuture<'_, ()>;
+    fn configure(
+        &self,
+        models_dir: Option<String>,
+        model_path: Option<String>,
+        restart: bool,
+    ) -> BoxFuture<'_, Result<EmbeddingStatus, LlmError>>;
     fn unload(&self) -> BoxFuture<'_, Result<(), LlmError>>;
 }
 
@@ -54,14 +62,32 @@ pub struct LlamaEmbeddingSidecar {
 
 impl LlamaEmbeddingSidecar {
     pub fn new(compute_backend: ComputeBackend, models_dir: impl Into<String>, port: u16) -> Self {
+        Self::with_model(compute_backend, models_dir, "", port)
+    }
+
+    pub fn with_model(
+        compute_backend: ComputeBackend,
+        models_dir: impl Into<String>,
+        explicit_model_path: impl Into<String>,
+        port: u16,
+    ) -> Self {
         let dir = models_dir.into();
         let binary_path = LlamaServerProvider::resolve_binary_for(compute_backend);
-        let found = Self::find_embedding_model(&dir).unwrap_or_default();
-        let model_id = Path::new(&found)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("qwen3-embedding-0.6b")
-            .to_string();
+        let explicit = explicit_model_path.into();
+        let found = if !explicit.trim().is_empty() && Path::new(&explicit).is_file() {
+            explicit
+        } else {
+            Self::find_embedding_model(&dir).unwrap_or_default()
+        };
+        let model_id = if found.is_empty() {
+            String::new()
+        } else {
+            Path::new(&found)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("qwen3-embedding-0.6b")
+                .to_string()
+        };
         Self {
             client: Client::builder()
                 .timeout(Duration::from_secs(60))
@@ -205,13 +231,17 @@ impl EmbeddingProvider for LlamaEmbeddingSidecar {
                     None => false,
                 }
             } || healthy;
+            let dir = self.models_dir.lock().await.clone();
+            let discovered_models = LlamaServerProvider::scan_models_detailed(Path::new(&dir));
             EmbeddingStatus {
                 running,
                 healthy,
+                models_dir: dir,
                 model_id: self.model_id.lock().await.clone(),
                 model_path: self.model_path.lock().await.clone(),
                 port: self.port,
                 compute_backend: self.compute_backend,
+                discovered_models,
             }
         })
     }
@@ -221,6 +251,12 @@ impl EmbeddingProvider for LlamaEmbeddingSidecar {
         Box::pin(async move {
             *self.models_dir.lock().await = dir.clone();
             let current_path = self.model_path.lock().await.clone();
+            if !current_path.is_empty()
+                && Path::new(&current_path).is_file()
+                && Path::new(&current_path).starts_with(Path::new(&dir))
+            {
+                return;
+            }
             if let Some(found) = Self::find_embedding_model(&dir) {
                 if found != current_path {
                     let mut guard = self.child.lock().await;
@@ -245,6 +281,75 @@ impl EmbeddingProvider for LlamaEmbeddingSidecar {
                 *self.model_path.lock().await = String::new();
                 *self.model_id.lock().await = String::new();
             }
+        })
+    }
+
+    fn configure(
+        &self,
+        models_dir: Option<String>,
+        model_path: Option<String>,
+        restart: bool,
+    ) -> BoxFuture<'_, Result<EmbeddingStatus, LlmError>> {
+        Box::pin(async move {
+            let mut changed = false;
+            if let Some(dir) = models_dir {
+                let clean = dir.trim().to_string();
+                if !clean.is_empty() {
+                    *self.models_dir.lock().await = clean.clone();
+                    if model_path.is_none() {
+                        let current = self.model_path.lock().await.clone();
+                        if current.is_empty() || !Path::new(&current).starts_with(Path::new(&clean)) {
+                            if let Some(found) = Self::find_embedding_model(&clean) {
+                                let derived = Path::new(&found)
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("qwen3-embedding-0.6b")
+                                    .to_string();
+                                *self.model_path.lock().await = found;
+                                *self.model_id.lock().await = derived;
+                            } else {
+                                *self.model_path.lock().await = String::new();
+                                *self.model_id.lock().await = String::new();
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if let Some(mp) = model_path {
+                let clean = mp.trim().to_string();
+                if !clean.is_empty() {
+                    if !Path::new(&clean).is_file() {
+                        return Err(LlmError::Unavailable(format!(
+                            "embedding model file not found: '{clean}'"
+                        )));
+                    }
+                    let current = self.model_path.lock().await.clone();
+                    if current != clean {
+                        changed = true;
+                    }
+                    let derived = Path::new(&clean)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("qwen3-embedding-0.6b")
+                        .to_string();
+                    *self.model_path.lock().await = clean;
+                    *self.model_id.lock().await = derived;
+                }
+            }
+
+            if changed || restart {
+                let mut guard = self.child.lock().await;
+                if let Some(mut c) = guard.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+            }
+            if restart {
+                self.start_internal().await?;
+            }
+            Ok(self.status().await)
         })
     }
 
@@ -311,16 +416,27 @@ impl EmbeddingProvider for MockEmbeddingProvider {
             EmbeddingStatus {
                 running: !self.fail,
                 healthy: !self.fail,
+                models_dir: "models".into(),
                 model_id: "mock-qwen3-embedding-0.6b".into(),
                 model_path: "mock".into(),
                 port: 8082,
                 compute_backend: ComputeBackend::Cpu,
+                discovered_models: vec![],
             }
         })
     }
 
     fn update_models_dir(&self, _models_dir: &str) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+
+    fn configure(
+        &self,
+        _models_dir: Option<String>,
+        _model_path: Option<String>,
+        _restart: bool,
+    ) -> BoxFuture<'_, Result<EmbeddingStatus, LlmError>> {
+        Box::pin(async move { Ok(self.status().await) })
     }
 
     fn unload(&self) -> BoxFuture<'_, Result<(), LlmError>> {

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { NexoraClient } from "../api";
-import type { RagStatusResponse, SidecarStatus } from "../types";
+import type { BrowseResponse, RagStatusResponse, SidecarStatus } from "../types";
 import { formatModelInfo } from "../utils/modelFormat";
 import { IconInfo } from "./Icons";
 
@@ -43,6 +43,61 @@ export function ModelsSection({
   onTrackSidecarLoad,
 }: ModelsSectionProps) {
   const [expandedInfoPath, setExpandedInfoPath] = useState<string | null>(null);
+  const [ragDir, setRagDir] = useState(ragStatus?.sidecar.models_dir ?? "");
+  const [browseTarget, setBrowseTarget] = useState<"chat" | "rag" | null>(null);
+  const [browseData, setBrowseData] = useState<BrowseResponse | null>(null);
+  const [browseLoading, setBrowseLoading] = useState(false);
+
+  useEffect(() => {
+    if (ragStatus?.sidecar.models_dir) {
+      setRagDir(ragStatus.sidecar.models_dir);
+    }
+  }, [ragStatus?.sidecar.models_dir]);
+
+  const openBrowser = async (target: "chat" | "rag", initialPath: string) => {
+    setBrowseTarget(target);
+    setBrowseLoading(true);
+    onError(null);
+    try {
+      const res = await client.browseModelsDir(initialPath.trim());
+      setBrowseData(res);
+    } catch {
+      try {
+        const rootRes = await client.browseModelsDir("");
+        setBrowseData(rootRes);
+      } catch (err) {
+        onError(err instanceof Error ? err.message : String(err));
+        setBrowseTarget(null);
+      }
+    } finally {
+      setBrowseLoading(false);
+    }
+  };
+
+  const navigateBrowser = async (nextPath: string) => {
+    setBrowseLoading(true);
+    onError(null);
+    try {
+      const res = await client.browseModelsDir(nextPath);
+      setBrowseData(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBrowseLoading(false);
+    }
+  };
+
+  const activeRagPath = ragStatus?.sidecar.model_path ?? "";
+  const combinedDiscovered = (() => {
+    const map = new Map<string, { path: string; name: string; size_bytes: number }>();
+    for (const m of sidecar?.discovered_models ?? []) {
+      map.set(m.path, m);
+    }
+    for (const m of ragStatus?.sidecar.discovered_models ?? []) {
+      if (!map.has(m.path)) map.set(m.path, m);
+    }
+    return Array.from(map.values());
+  })();
 
   return (
     <div className="page-pad">
@@ -90,7 +145,7 @@ export function ModelsSection({
 
       {error && <div className="error-banner">{error}</div>}
 
-      <div className="neo-card">
+      <div className="neo-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <form
           className="row"
           onSubmit={(e) => {
@@ -108,33 +163,167 @@ export function ModelsSection({
               .catch((err) => onError(err instanceof Error ? err.message : String(err)));
           }}
         >
-          <strong style={{ whiteSpace: "nowrap" }}>Models folder</strong>
+          <strong style={{ whiteSpace: "nowrap", minWidth: 130 }}>Models folder</strong>
           <input
             id="models-dir-top"
             name="modelsDirTop"
             className="neo-input"
             style={{ flex: 1, minWidth: 220 }}
-            placeholder="Select or enter models folder path (e.g. D:\Models)"
+            placeholder="Backend folder path (e.g. /mnt/models or D:\Models)"
             value={modelsDir}
             onChange={(e) => onSetModelsDir(e.target.value)}
           />
+          <button
+            type="button"
+            className="btn"
+            disabled={!token}
+            onClick={() => void openBrowser("chat", modelsDir)}
+          >
+            Browse Server
+          </button>
           <button className="btn btn-blue" type="submit" disabled={!token}>
             Apply &amp; Scan
           </button>
         </form>
+
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!token) return;
+            const trimmed = ragDir.trim() || modelsDir.trim();
+            void client
+              .updateRagConfig({ models_dir: trimmed, restart: false })
+              .then(() => onRefreshRag())
+              .catch((err) => onError(err instanceof Error ? err.message : String(err)));
+          }}
+        >
+          <strong style={{ whiteSpace: "nowrap", minWidth: 130 }}>RAG folder</strong>
+          <input
+            id="rag-models-dir"
+            name="ragModelsDir"
+            className="neo-input"
+            style={{ flex: 1, minWidth: 220 }}
+            placeholder="Optional separate RAG folder (defaults to Models folder)"
+            value={ragDir}
+            onChange={(e) => setRagDir(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={!token}
+            onClick={() => void openBrowser("rag", ragDir || modelsDir)}
+          >
+            Browse Server
+          </button>
+          <button className="btn btn-blue" type="submit" disabled={!token}>
+            Apply RAG Folder
+          </button>
+        </form>
       </div>
 
+      {browseTarget && (
+        <div className="neo-card" style={{ borderColor: "var(--accent-blue)" }}>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+            <div>
+              <strong>
+                Browse Backend Folder ({browseTarget === "chat" ? "Chat Models" : "RAG Embeddings"})
+              </strong>
+              <div className="muted" style={{ fontSize: 12 }}>
+                <code>{browseData?.current_path || "Server Roots / Drives"}</code>
+              </div>
+            </div>
+            <div className="row">
+              {browseData?.parent_path !== null && browseData?.parent_path !== undefined && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={browseLoading}
+                  onClick={() => void navigateBrowser(browseData.parent_path ?? "")}
+                >
+                  Up
+                </button>
+              )}
+              {browseData?.current_path && (
+                <button
+                  type="button"
+                  className="btn btn-yellow"
+                  disabled={browseLoading}
+                  onClick={() => {
+                    const selected = browseData.current_path;
+                    if (browseTarget === "chat") {
+                      onSetModelsDir(selected);
+                      localStorage.setItem("nexora_models_dir", selected);
+                      void client
+                        .updateModelsConfig({ models_dir: selected, restart: false })
+                        .then((sc) => {
+                          onSetSidecar(sc);
+                          onSetModelsDir(sc.models_dir);
+                          void onRefreshRag();
+                        })
+                        .catch((err) => onError(err instanceof Error ? err.message : String(err)));
+                    } else {
+                      setRagDir(selected);
+                      void client
+                        .updateRagConfig({ models_dir: selected, restart: false })
+                        .then(() => onRefreshRag())
+                        .catch((err) => onError(err instanceof Error ? err.message : String(err)));
+                    }
+                    setBrowseTarget(null);
+                  }}
+                >
+                  Select This Folder
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setBrowseTarget(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          {browseLoading ? (
+            <div className="muted">Loading server directory...</div>
+          ) : (
+            <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+              {(browseData?.directories ?? []).map((d) => (
+                <button
+                  key={d.path}
+                  type="button"
+                  className="task-row"
+                  style={{ textAlign: "left" }}
+                  onClick={() => void navigateBrowser(d.path)}
+                >
+                  📁 {d.name}
+                </button>
+              ))}
+              {(browseData?.gguf_files ?? []).length > 0 && (
+                <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                  GGUF models in this folder ({browseData!.gguf_files.length}):{" "}
+                  {browseData!.gguf_files.map((f) => f.name).join(", ")}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="neo-card">
-        <strong>Installed Models ({sidecar?.discovered_models.length ?? 0})</strong>
+        <strong>Installed Models ({combinedDiscovered.length})</strong>
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-          {!sidecar || sidecar.discovered_models.length === 0 ? (
+          {combinedDiscovered.length === 0 ? (
             <div className="muted">
-              No <code>.gguf</code> files found in <code>{modelsDir}</code>. Enter a folder
-              containing <code>.gguf</code> files above and click <strong>Apply &amp; Scan</strong>.
+              No <code>.gguf</code> files found in <code>{modelsDir}</code>. Use{" "}
+              <strong>Browse Server</strong> or enter a backend folder path above and click{" "}
+              <strong>Apply &amp; Scan</strong>.
             </div>
           ) : (
-            sidecar.discovered_models.map((m) => {
+            combinedDiscovered.map((m) => {
               const isActive = m.path === modelPath;
+              const isRagActive = m.path === activeRagPath;
               const info = formatModelInfo(m.name, m.size_bytes);
               const showInfo = expandedInfoPath === m.path;
               return (
@@ -144,7 +333,7 @@ export function ModelsSection({
                     padding: "8px 10px",
                     border: "1.5px solid var(--border)",
                     borderRadius: 8,
-                    background: isActive ? "var(--surface-alt)" : "transparent",
+                    background: isActive || isRagActive ? "var(--surface-alt)" : "transparent",
                   }}
                 >
                   <div className="row" style={{ justifyContent: "space-between" }}>
@@ -162,31 +351,50 @@ export function ModelsSection({
                         <IconInfo />
                       </button>
                     </div>
-                    <button
-                      className={`btn ${isActive ? "btn-yellow" : "btn-blue"}`}
-                      disabled={!token}
-                      onClick={() => {
-                        const derivedId = m.name.replace(/\.gguf$/i, "");
-                        onSetModelPath(m.path);
-                        onSetModelId(derivedId);
-                        void onTrackSidecarLoad(`Loading ${info.shortName}`, () =>
-                          client
-                            .updateModelsConfig({
-                              compute_backend: "auto",
-                              models_dir: modelsDir,
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        className={`btn ${isRagActive ? "btn-yellow" : ""}`}
+                        disabled={!token}
+                        onClick={() => {
+                          onError(null);
+                          void client
+                            .updateRagConfig({
+                              models_dir: ragDir.trim() || undefined,
                               model_path: m.path,
-                              model_id: derivedId,
                               restart: true,
                             })
-                            .then((sc) => {
-                              onSetSidecar(sc);
-                              return sc;
-                            }),
-                        );
-                      }}
-                    >
-                      {isActive ? "Active ✓" : "Use Model"}
-                    </button>
+                            .then(() => onRefreshRag())
+                            .catch((err) => onError(err instanceof Error ? err.message : String(err)));
+                        }}
+                      >
+                        {isRagActive ? "RAG Active ✓" : "Use for RAG"}
+                      </button>
+                      <button
+                        className={`btn ${isActive ? "btn-yellow" : "btn-blue"}`}
+                        disabled={!token}
+                        onClick={() => {
+                          const derivedId = m.name.replace(/\.gguf$/i, "");
+                          onSetModelPath(m.path);
+                          onSetModelId(derivedId);
+                          void onTrackSidecarLoad(`Loading ${info.shortName}`, () =>
+                            client
+                              .updateModelsConfig({
+                                compute_backend: "auto",
+                                models_dir: modelsDir,
+                                model_path: m.path,
+                                model_id: derivedId,
+                                restart: true,
+                              })
+                              .then((sc) => {
+                                onSetSidecar(sc);
+                                return sc;
+                              }),
+                          );
+                        }}
+                      >
+                        {isActive ? "Active ✓" : "Use Model"}
+                      </button>
+                    </div>
                   </div>
                   {showInfo && (
                     <div className="model-info-box">

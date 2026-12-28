@@ -69,9 +69,7 @@ export function App() {
   const [needsSetup, setNeedsSetup] = useState(false);
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
   const [ragStatus, setRagStatus] = useState<RagStatusResponse | null>(null);
-  const [modelsDir, setModelsDir] = useState(
-    () => localStorage.getItem("nexora_models_dir") ?? "models",
-  );
+  const [modelsDir, setModelsDir] = useState("");
   const [modelPath, setModelPath] = useState("");
   const [modelId, setModelId] = useState("qwen3-8b");
   const [error, setError] = useState<string | null>(null);

@@ -211,17 +211,25 @@ pub fn build_router_with_stores(
     model_id: String,
     api_token: String,
 ) -> Router {
-    let models_dir = orchestrator
-        .store()
-        .load_model_settings()
-        .ok()
-        .flatten()
-        .map(|s| s.models_dir)
+    let saved_settings = orchestrator.store().load_model_settings().ok().flatten();
+    let models_dir = saved_settings
+        .as_ref()
+        .map(|s| s.models_dir.clone())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "models".to_string());
-    let embedding: Arc<dyn EmbeddingProvider> = Arc::new(LlamaEmbeddingSidecar::new(
+    let rag_models_dir = saved_settings
+        .as_ref()
+        .map(|s| s.rag_models_dir.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| models_dir.clone());
+    let rag_model_path = saved_settings
+        .as_ref()
+        .map(|s| s.rag_model_path.clone())
+        .unwrap_or_default();
+    let embedding: Arc<dyn EmbeddingProvider> = Arc::new(LlamaEmbeddingSidecar::with_model(
         ComputeBackend::Auto,
-        models_dir,
+        rag_models_dir,
+        rag_model_path,
         8082,
     ));
     let emb_boot = embedding.clone();
@@ -285,9 +293,11 @@ pub fn build_router_with_all(
         .route("/api/v1/admin/users", get(admin_list_users).post(admin_create_user))
         .route("/api/v1/admin/users/{id}/toggle", post(admin_toggle_user))
         .route("/api/v1/rag/status", get(rag_status))
+        .route("/api/v1/rag/config", post(rag_update_config))
         .route("/api/v1/rag/start", post(rag_start))
         .route("/api/v1/rag/index-docs", post(rag_index_docs))
         .route("/api/v1/rag/search", get(rag_search))
+        .route("/api/v1/models/browse", get(models_browse))
         .route("/api/v1/objectives", get(list_objectives).post(create_objective))
         .route("/api/v1/objectives/{id}", get(get_objective_detail))
         .route("/api/v1/objectives/{id}/run", post(run_objective))
@@ -1115,6 +1125,15 @@ async fn models_update_config(
         status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
         message: e.to_string(),
     })?;
+    let prev = state.orchestrator.store().load_model_settings().ok().flatten();
+    let rag_models_dir = prev
+        .as_ref()
+        .map(|p| p.rag_models_dir.clone())
+        .unwrap_or_default();
+    let rag_model_path = prev
+        .as_ref()
+        .map(|p| p.rag_model_path.clone())
+        .unwrap_or_default();
     let persisted = nexora_storage::PersistedModelSettings {
         compute_backend: match status.compute_backend {
             nexora_llm::ComputeBackend::Auto => "auto",
@@ -1135,14 +1154,186 @@ async fn models_update_config(
         context_size: status.context_size,
         gpu_layers: status.gpu_layers,
         port: status.port,
+        rag_models_dir: rag_models_dir.clone(),
+        rag_model_path,
     };
     let _ = state.orchestrator.store().save_model_settings(&persisted);
-    state.embedding.update_models_dir(&status.models_dir).await;
+    if rag_models_dir.trim().is_empty() {
+        state.embedding.update_models_dir(&status.models_dir).await;
+    }
     let emb_bg = state.embedding.clone();
     tokio::spawn(async move {
         let _ = emb_bg.start_sidecar().await;
     });
     Ok(Json(status))
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Serialize)]
+struct BrowseEntry {
+    name: String,
+    path: String,
+    size_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct BrowseResponse {
+    current_path: String,
+    parent_path: Option<String>,
+    directories: Vec<BrowseEntry>,
+    gguf_files: Vec<BrowseEntry>,
+}
+
+async fn models_browse(
+    Extension(user): Extension<AuthenticatedUser>,
+    Query(q): Query<BrowseQuery>,
+) -> Result<Json<BrowseResponse>, ApiError> {
+    require_admin(&user)?;
+    let raw = q.path.trim();
+    if raw.is_empty() {
+        let mut directories = Vec::new();
+        #[cfg(windows)]
+        {
+            for letter in b'A'..=b'Z' {
+                let drive = format!("{}:\\", letter as char);
+                if std::path::Path::new(&drive).exists() {
+                    directories.push(BrowseEntry {
+                        name: drive.clone(),
+                        path: drive,
+                        size_bytes: 0,
+                    });
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            directories.push(BrowseEntry {
+                name: "/".into(),
+                path: "/".into(),
+                size_bytes: 0,
+            });
+            if let Ok(home) = std::env::var("HOME")
+                && std::path::Path::new(&home).is_dir()
+            {
+                directories.push(BrowseEntry {
+                    name: format!("Home ({home})"),
+                    path: home,
+                    size_bytes: 0,
+                });
+            }
+        }
+        return Ok(Json(BrowseResponse {
+            current_path: String::new(),
+            parent_path: None,
+            directories,
+            gguf_files: Vec::new(),
+        }));
+    }
+
+    let target = std::path::Path::new(raw);
+    let entries = std::fs::read_dir(target).map_err(|e| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        message: format!("Cannot read directory '{}': {e}", raw),
+    })?;
+
+    let mut directories = Vec::new();
+    let mut gguf_files = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if p.is_dir() {
+            directories.push(BrowseEntry {
+                name,
+                path: p.to_string_lossy().to_string(),
+                size_bytes: 0,
+            });
+        } else if name.to_ascii_lowercase().ends_with(".gguf") {
+            let size_bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            gguf_files.push(BrowseEntry {
+                name,
+                path: p.to_string_lossy().to_string(),
+                size_bytes,
+            });
+        }
+    }
+    directories.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    gguf_files.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+
+    let parent_path = target
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .or_else(|| Some(String::new()));
+
+    Ok(Json(BrowseResponse {
+        current_path: target.to_string_lossy().to_string(),
+        parent_path,
+        directories,
+        gguf_files,
+    }))
+}
+
+#[derive(Deserialize)]
+struct UpdateRagConfigRequest {
+    models_dir: Option<String>,
+    model_path: Option<String>,
+    restart: Option<bool>,
+}
+
+async fn rag_update_config(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Json(req): Json<UpdateRagConfigRequest>,
+) -> Result<Json<EmbeddingStatus>, ApiError> {
+    require_admin(&user)?;
+    let emb_status = state
+        .embedding
+        .configure(req.models_dir, req.model_path, req.restart.unwrap_or(false))
+        .await
+        .map_err(|e| ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: e.to_string(),
+        })?;
+
+    let llm_status = state.llm.sidecar_status().await;
+    let mut persisted = state
+        .orchestrator
+        .store()
+        .load_model_settings()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| nexora_storage::PersistedModelSettings {
+            compute_backend: match llm_status.compute_backend {
+                nexora_llm::ComputeBackend::Auto => "auto",
+                nexora_llm::ComputeBackend::Cuda => "cuda",
+                nexora_llm::ComputeBackend::Cpu => "cpu",
+            }
+            .to_string(),
+            binary_path: llm_status.binary_path.clone(),
+            models_dir: llm_status.models_dir.clone(),
+            model_path: llm_status.model_path.clone(),
+            model_id: llm_status.model_id.clone(),
+            quantization: match llm_status.quantization {
+                nexora_llm::QuantizationTier::Q4KM => "Q4_K_M",
+                nexora_llm::QuantizationTier::Iq4Xs => "IQ4_XS",
+                nexora_llm::QuantizationTier::UdIq3Xxs => "UD-IQ3_XXS",
+            }
+            .to_string(),
+            context_size: llm_status.context_size,
+            gpu_layers: llm_status.gpu_layers,
+            port: llm_status.port,
+            rag_models_dir: String::new(),
+            rag_model_path: String::new(),
+        });
+    persisted.rag_models_dir = emb_status.models_dir.clone();
+    persisted.rag_model_path = emb_status.model_path.clone();
+    let _ = state.orchestrator.store().save_model_settings(&persisted);
+
+    Ok(Json(emb_status))
 }
 
 async fn ensure_embedding_ready(state: &AppState) -> Result<(), ApiError> {

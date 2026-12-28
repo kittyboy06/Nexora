@@ -2,9 +2,11 @@ import type {
   Approval,
   AuthMeResponse,
   AuthSessionResponse,
+  BrowseResponse,
   ChatTurnResponse,
   CombinedLearning,
   Conversation,
+  EmbeddingStatus,
   HealthResponse,
   MemoryItem,
   Objective,
@@ -302,6 +304,21 @@ export class NexoraClient {
 
   ragStatus(): Promise<RagStatusResponse> {
     return this.request("/api/v1/rag/status");
+  }
+
+  updateRagConfig(cfg: {
+    models_dir?: string;
+    model_path?: string;
+    restart?: boolean;
+  }): Promise<EmbeddingStatus> {
+    return this.request("/api/v1/rag/config", {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    });
+  }
+
+  browseModelsDir(path = ""): Promise<BrowseResponse> {
+    return this.request(`/api/v1/models/browse?path=${encodeURIComponent(path)}`);
   }
 
   ragStart(): Promise<{ healthy: boolean }> {

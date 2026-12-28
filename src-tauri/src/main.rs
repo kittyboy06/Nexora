@@ -49,6 +49,8 @@ impl LocalBackendManager {
 
         let mut compute_backend = ComputeBackend::Auto;
         let mut models_dir = "models".to_string();
+        let mut rag_models_dir = String::new();
+        let mut rag_model_path = String::new();
         let mut model_cfg = ModelConfig::default();
         let mut llama_bin = LlamaServerProvider::resolve_binary();
 
@@ -59,6 +61,8 @@ impl LocalBackendManager {
                 _ => ComputeBackend::Auto,
             };
             models_dir = saved.models_dir;
+            rag_models_dir = saved.rag_models_dir;
+            rag_model_path = saved.rag_model_path;
             model_cfg.model_path = saved.model_path;
             model_cfg.model_id = saved.model_id;
             model_cfg.quantization = match saved.quantization.as_str() {
@@ -76,15 +80,22 @@ impl LocalBackendManager {
             };
         }
 
+        if rag_models_dir.trim().is_empty() {
+            rag_models_dir = models_dir.clone();
+        }
         let model_id = model_cfg.model_id.clone();
         let llm: Arc<dyn LlmProvider> = Arc::new(LlamaServerProvider::with_settings(
             compute_backend,
             llama_bin,
-            models_dir.clone(),
+            models_dir,
             model_cfg,
         ));
-        let embedding: Arc<dyn EmbeddingProvider> =
-            Arc::new(LlamaEmbeddingSidecar::new(compute_backend, models_dir, 8082));
+        let embedding: Arc<dyn EmbeddingProvider> = Arc::new(LlamaEmbeddingSidecar::with_model(
+            compute_backend,
+            rag_models_dir,
+            rag_model_path,
+            8082,
+        ));
 
         let orchestrator = Orchestrator::new(store.clone());
         let system = SystemStore::open(self.data_dir.join("system.db"))
