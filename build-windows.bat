@@ -21,12 +21,16 @@ call npm run build
 if errorlevel 1 goto :fail_popd
 popd
 
-echo [3/4] Building native desktop binary (nexora-desktop)...
+echo [3/5] Packing embedded llama-server runtime...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%scripts\pack-llama.ps1"
+if errorlevel 1 goto :fail_popd
+
+echo [4/5] Building native desktop binary (nexora-desktop)...
 pushd "%ROOT%"
 cargo build --release -p nexora-desktop
 if errorlevel 1 goto :fail_popd
 
-echo [4/4] Packaging dist-windows\NEXORA.exe...
+echo [5/5] Packaging dist-windows\NEXORA.exe...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%scripts\build-windows.ps1"
 if errorlevel 1 goto :fail_popd
 popd

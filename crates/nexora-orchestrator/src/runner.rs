@@ -1,7 +1,7 @@
 use crate::{Orchestrator, OrchestratorError, RecordEvidenceInput, RequestApprovalInput};
 use nexora_context::{ContextAssembler, ContextInput};
 use nexora_domain::{ObjectiveId, ObjectiveState, RiskTier, StepState};
-use nexora_llm::{ChatMessage, InferenceRequest, LlmProvider};
+use nexora_llm::{ChatMessage, EmbeddingProvider, InferenceRequest, LlmProvider};
 use nexora_tools::{ExecutionRuntime, ToolError, ToolInvocation};
 use nexora_verify::{CompletionGate, LoopGuard};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ pub enum AgentProposal {
 pub struct AgentRunner {
     orchestrator: Orchestrator,
     llm: Arc<dyn LlmProvider>,
+    embedder: Option<Arc<dyn EmbeddingProvider>>,
     runtime: ExecutionRuntime,
     model_id: String,
 }
@@ -36,9 +37,15 @@ impl AgentRunner {
         Self {
             orchestrator,
             llm,
+            embedder: None,
             runtime,
             model_id: model_id.into(),
         }
+    }
+
+    pub fn with_embedder(mut self, embedder: Arc<dyn EmbeddingProvider>) -> Self {
+        self.embedder = Some(embedder);
+        self
     }
 
     pub async fn run_objective(&self, objective_id: ObjectiveId) -> Result<ObjectiveState, OrchestratorError> {
@@ -97,10 +104,27 @@ impl AgentRunner {
             let mut observations: Vec<String> = Vec::new();
             let tools = self.runtime.registry().list();
             let policy_rules = self.orchestrator.list_policy_rules().unwrap_or_default();
+            let query_text = format!("{} {}", current_obj.title, step.goal);
             let memories = self
                 .orchestrator
-                .retrieve_relevant_memories(&format!("{} {}", current_obj.title, step.goal), Some(&current_obj.workspace_scope), 5)
+                .retrieve_relevant_memories(&query_text, Some(&current_obj.workspace_scope), 5)
                 .unwrap_or_default();
+            let rag_excerpts: Vec<String> = match &self.embedder {
+                Some(emb) => self
+                    .orchestrator
+                    .hybrid_rag_search(emb.as_ref(), &query_text, None, 5)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| {
+                        format!(
+                            "[{} | {} | rrf:{:.4}] {}",
+                            h.source_kind, h.title, h.rrf_score, h.snippet
+                        )
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             let assembler = ContextAssembler;
 
             loop {
@@ -110,6 +134,7 @@ impl AgentRunner {
                     policy_rules: &policy_rules,
                     memories: &memories,
                     conversation_excerpts: &[],
+                    rag_excerpts: &rag_excerpts,
                     tools: &tools,
                     observations: &observations,
                     max_chars: 16_000,

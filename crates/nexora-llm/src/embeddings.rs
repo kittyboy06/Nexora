@@ -155,10 +155,13 @@ impl LlamaEmbeddingSidecar {
         } else {
             "0"
         };
-        let bin = if Path::new(&self.binary_path).is_file() {
+        let resolved = LlamaServerProvider::resolve_binary_for(self.compute_backend);
+        let bin = if Path::new(&resolved).is_file() {
+            resolved
+        } else if Path::new(&self.binary_path).is_file() {
             self.binary_path.clone()
         } else {
-            LlamaServerProvider::resolve_binary_for(self.compute_backend)
+            resolved
         };
         let mut cmd = Command::new(&bin);
         #[cfg(unix)]

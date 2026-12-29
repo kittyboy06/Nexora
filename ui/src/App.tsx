@@ -336,6 +336,45 @@ export function App() {
       applySidecarSnapshot(sc);
       if (rag) setRagStatus(rag);
 
+      // In local mode on initial boot, automatically start the chat model and
+      // embedding model sidecars if they are available but not yet running.
+      if (isInitialBoot && backendMode === "local") {
+        const shouldStartChat =
+          !sc.running &&
+          !sc.healthy &&
+          (Boolean(sc.model_path) || sc.available_models.length > 0);
+        const shouldStartRag =
+          Boolean(rag) &&
+          !rag!.sidecar.running &&
+          !rag!.sidecar.healthy &&
+          Boolean(rag!.sidecar.model_path);
+
+        if (shouldStartChat || shouldStartRag) {
+          if (!loadingDismissedRef.current) {
+            setProcessLoading({
+              title: "Starting NEXORA",
+              detail: "Starting local chat and embedding models...",
+              progress: 92,
+              steps: makeSteps("done", "done", "done", "active"),
+            });
+          }
+          await Promise.all([
+            shouldStartChat
+              ? client
+                  .startSidecar()
+                  .then((nextSc) => applySidecarSnapshot(nextSc))
+                  .catch(() => undefined)
+              : Promise.resolve(),
+            shouldStartRag
+              ? client
+                  .ragStart()
+                  .then(() => client.ragStatus().then(setRagStatus))
+                  .catch(() => undefined)
+              : Promise.resolve(),
+          ]);
+        }
+      }
+
       if (selectedId) {
         const d = await client.getObjectiveDetail(selectedId);
         setDetail(d);
@@ -361,7 +400,7 @@ export function App() {
         setProcessLoading(null);
       }
     }
-  }, [applySidecarSnapshot, client, selectedId, token]);
+  }, [applySidecarSnapshot, backendMode, client, selectedId, token]);
 
   const trackSidecarLoad = useCallback(
     async (label: string, action: () => Promise<SidecarStatus>) => {

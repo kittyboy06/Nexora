@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::{header, StatusCode, Uri},
+    http::{header, HeaderValue, Method, StatusCode, Uri},
     middleware,
     response::{
         sse::{Event as SseEvent, KeepAlive, Sse},
@@ -23,9 +23,9 @@ use nexora_domain::{
     PolicyRule, StepId, StepState, TaskStep, UserAccount, UserRole,
 };
 use nexora_llm::{
-    ChatMessage, ComputeBackend, EmbeddingProvider, EmbeddingStatus, FairInferenceQueue,
-    InferenceRequest, LlamaEmbeddingSidecar, LlmProvider, MockEmbeddingProvider, SidecarStatus,
-    UpdateSidecarConfig,
+    download_runtime, runtime_status, ChatMessage, ComputeBackend, EmbeddingProvider,
+    EmbeddingStatus, FairInferenceQueue, InferenceRequest, LlamaEmbeddingSidecar, LlmProvider,
+    MockEmbeddingProvider, RuntimeStatus, SidecarStatus, UpdateSidecarConfig,
 };
 use nexora_orchestrator::{
     AgentRunner, CombinedLearning, CreateObjectiveInput, Orchestrator, ProposePlanInput,
@@ -40,7 +40,7 @@ use std::{
     convert::Infallible,
     sync::{Arc, Mutex},
 };
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 #[derive(RustEmbed)]
 #[folder = "../../ui/dist"]
@@ -113,7 +113,8 @@ impl AppState {
             self.llm.clone(),
             runtime,
             self.default_model_id.clone(),
-        ))
+        )
+        .with_embedder(self.embedding.clone()))
     }
 }
 
@@ -259,7 +260,8 @@ pub fn build_router_with_all(
     api_token: String,
 ) -> Router {
     let runtime = ExecutionRuntime::new(ToolRegistry::m2_readonly());
-    let runner = AgentRunner::new(orchestrator.clone(), llm.clone(), runtime, model_id.clone());
+    let runner = AgentRunner::new(orchestrator.clone(), llm.clone(), runtime, model_id.clone())
+        .with_embedder(embedding.clone());
     let jwt_secret = std::env::var("NEXORA_JWT_SECRET")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -339,6 +341,8 @@ pub fn build_router_with_all(
         .route("/api/v1/rules", get(list_rules).post(create_rule))
         .route("/api/v1/rules/{id}/toggle", post(toggle_rule))
         .route("/api/v1/models/status", get(models_status))
+        .route("/api/v1/models/runtime", get(models_runtime_status))
+        .route("/api/v1/models/runtime/download", post(models_runtime_download))
         .route("/api/v1/models/config", post(models_update_config))
         .route("/api/v1/models/start", post(models_start))
         .route("/api/v1/models/stop", post(models_stop))
@@ -358,12 +362,64 @@ pub fn build_router_with_all(
         .merge(protected)
         .with_state(state)
         .fallback(serve_embedded_ui)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
+        .layer(build_cors_layer())
+}
+
+fn is_allowed_cors_origin(origin: &str, configured: &[String]) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    if configured.iter().any(|c| c == "*") {
+        return true;
+    }
+    if configured.iter().any(|c| c.eq_ignore_ascii_case(&lower)) {
+        return true;
+    }
+    if matches!(
+        lower.as_str(),
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) {
+        return true;
+    }
+    let without_scheme = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"));
+    if let Some(rest) = without_scheme {
+        let host = rest.split('/').next().unwrap_or(rest);
+        if host == "localhost"
+            || host.starts_with("localhost:")
+            || host == "127.0.0.1"
+            || host.starts_with("127.0.0.1:")
+            || host == "[::1]"
+            || host.starts_with("[::1]:")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_cors_layer() -> CorsLayer {
+    let configured: Vec<String> = std::env::var("NEXORA_CORS_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
+            origin
+                .to_str()
+                .map(|o| is_allowed_cors_origin(o, &configured))
+                .unwrap_or(false)
+        }))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
 }
 
 async fn serve_embedded_ui(uri: Uri) -> Response {
@@ -475,6 +531,51 @@ async fn auth_status(State(state): State<AppState>) -> Result<Json<AuthStatusRes
     Ok(Json(AuthStatusResponse {
         needs_setup: !state.system.has_any_users()?,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RuntimeDownloadRequest {
+    variant: String,
+    #[serde(default)]
+    tag: Option<String>,
+}
+
+async fn models_runtime_status(
+    State(state): State<AppState>,
+) -> Json<RuntimeStatus> {
+    let sc = state.llm.sidecar_status().await;
+    Json(runtime_status(sc.compute_backend))
+}
+
+async fn models_runtime_download(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Json(req): Json<RuntimeDownloadRequest>,
+) -> Result<Json<RuntimeStatus>, ApiError> {
+    require_admin(&user)?;
+    let status = download_runtime(&req.variant, req.tag.as_deref())
+        .await
+        .map_err(|e| ApiError {
+            status: StatusCode::BAD_GATEWAY,
+            message: e.to_string(),
+        })?;
+    // Point active LLM sidecar config at the newly installed runtime binary
+    let _ = state
+        .llm
+        .update_config(UpdateSidecarConfig {
+            compute_backend: None,
+            binary_path: Some(status.active_binary.clone()),
+            models_dir: None,
+            model_path: None,
+            model_id: None,
+            quantization: None,
+            context_size: None,
+            gpu_layers: None,
+            port: None,
+            restart: false,
+        })
+        .await;
+    Ok(Json(status))
 }
 
 async fn auth_setup(

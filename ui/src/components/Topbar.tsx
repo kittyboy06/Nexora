@@ -1,6 +1,6 @@
 import type { UserAccount } from "../types";
 import { formatTokens } from "../utils/modelFormat";
-import { NexoraLogo } from "./Icons";
+import { IconPlus, NexoraLogo } from "./Icons";
 
 export type ThemeMode = "light" | "dark" | "high-contrast";
 
@@ -32,7 +32,8 @@ export function Topbar({
         </div>
         <div className="divider-v" />
         <button className="btn btn-yellow" onClick={onNewAction}>
-          + New
+          <IconPlus />
+          <span>New</span>
         </button>
       </div>
 
@@ -43,8 +44,8 @@ export function Topbar({
             title={`${user.username} (${user.role}) · Today: ${user.today_tokens_used.toLocaleString()} tokens · All-time: ${user.tokens_used.toLocaleString()} tokens`}
             onClick={onOpenAccount}
           >
-            <strong>{user.username}</strong>
-            <span className="muted">· {formatTokens(user.today_tokens_used)} today</span>
+            <span style={{ fontWeight: 500 }}>{user.username}</span>
+            <span className="muted mono">· {formatTokens(user.today_tokens_used)} today</span>
           </button>
         )}
         <button className="btn" onClick={onRefresh}>

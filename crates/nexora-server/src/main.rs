@@ -15,7 +15,6 @@ async fn main() {
         )
         .init();
 
-    let _ = std::fs::create_dir_all("bin");
     let _ = std::fs::create_dir_all("models");
 
     let bind_addr = std::env::var("NEXORA_BIND")
@@ -89,12 +88,15 @@ async fn main() {
         model_cfg,
     ));
 
+    // Extract embedded llama-server runtime once before launching chat & embedding sidecars
+    let _ = nexora_llm::ensure_embedded_runtime();
+
     // Auto-start embedded llama-server sidecar alongside backend startup
     let llm_boot = llm.clone();
     tokio::spawn(async move {
         if let Err(e) = llm_boot.start().await {
             tracing::warn!(
-                "Embedded llama-server sidecar not started on boot ({}). Place llama-server in bin/ and a .gguf model in models/, then click Start Sidecar in Models.",
+                "Embedded llama-server sidecar not started on boot ({}). Download the embedded runtime from Models -> Embedded Runtime and ensure a .gguf model is selected.",
                 e
             );
         }

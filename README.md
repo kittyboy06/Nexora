@@ -4,7 +4,7 @@
 
 ---
 
-## Key Capabilities (Implemented: M0–M4)
+## Key Capabilities (Implemented: M0–M5)
 
 ### 1. Local Inference & Hardware-Aware Sidecar (`nexora-llm`)
 - **Managed `llama-server` Sidecar**: Automatically starts, monitors, and unloads `llama-server` alongside the backend (hidden background process on Windows via `CREATE_NO_WINDOW`).
@@ -34,7 +34,12 @@
 - **Verification & Loop Guard**: Blocks false completion without recorded evidence and halts repeated identical actions.
 - **Durable Event Stream**: Append-only event log with WebSocket replay (`/api/v1/events/ws?since_sequence=...`).
 
-### 5. Desktop & Web Workspace (`src-tauri`, `ui/`)
+### 5. Hybrid RAG & Vector Retrieval (`nexora-llm`, `nexora-storage`, `nexora-orchestrator`)
+- **Dedicated Embedding Sidecar**: `LlamaEmbeddingSidecar` (`llama-server --embeddings` on port `8082`, CUDA-first with CPU fallback) supporting auto-discovery or explicit **Use for RAG** model selection in an optional separate RAG folder (`/api/v1/rag/config`, Admin-only `/api/v1/models/browse`).
+- **Per-User Hybrid Index**: `rag_chunks` + `rag_chunks_fts` (SQLite FTS5 `porter unicode61` + vector cosine similarity fused with Reciprocal Rank Fusion `k=60`) inside `users/<username>/user.db` across chats, memories, local docs, and tool discovery. *(Vector similarity currently runs as a pure-Rust cosine scan over `f32` blobs stored in SQLite; `sqlite-vec` can be introduced later if chunk volume warrants it.)*
+- **Atomic Hygiene & Agent Integration**: Deleting or excluding a conversation from learning purges its RAG chunks atomically. `AgentRunner` injects top Hybrid RAG excerpts inside `<untrusted_data>` during autonomous step execution.
+
+### 6. Desktop & Web Workspace (`src-tauri`, `ui/`)
 - **Standalone Native Windows App**: Tauri v2 desktop binary (`dist-windows/NEXORA.exe`) with `ui/dist` embedded directly into the Axum server via `rust-embed`.
 - **Modular React + TypeScript UI**: Code-split lazy-loaded sections (`ChatSection`, `TasksSection`, `ModelsSection`, `ToolsSection`, `SettingsSection`, `AuthGate`, `LoadingScreen`).
 - **Chat Experience**:
@@ -56,13 +61,13 @@ Nexora/
 │   └── build-windows.ps1       # Packages target/release/nexora-desktop.exe -> dist-windows/NEXORA.exe
 ├── crates/
 │   ├── nexora-domain/          # Core IDs, entities, state machines, auth & continuity types
-│   ├── nexora-storage/         # SQLite migrations, SystemStore (system.db), UserStorePool (users/<name>/user.db)
-│   ├── nexora-llm/             # LlmProvider trait, LlamaServerProvider (CPU/CUDA), FairInferenceQueue, MockLlmProvider
+│   ├── nexora-storage/         # SQLite migrations, SystemStore, UserStorePool, Hybrid RAG (rag.rs)
+│   ├── nexora-llm/             # LlmProvider, LlamaServerProvider, LlamaEmbeddingSidecar, FairInferenceQueue, MockLlmProvider
 │   ├── nexora-policy/          # Deterministic path-escape & policy gate
 │   ├── nexora-tools/           # ExecutionRuntime & M2 read-only filesystem tools
 │   ├── nexora-verify/          # Evidence completion gate & loop guard
-│   ├── nexora-context/         # 9-layer ContextAssembler
-│   ├── nexora-orchestrator/    # AgentRunner, DAG planning, Combined Learning compiler
+│   ├── nexora-context/         # 9-layer ContextAssembler (with untrusted RAG & chat wrappers)
+│   ├── nexora-orchestrator/    # AgentRunner, DAG planning, Combined Learning compiler, Hybrid RAG (rag.rs)
 │   ├── nexora-api/             # Axum HTTP/SSE/WS router, JWT/Bearer middleware, embedded UI assets
 │   └── nexora-server/          # Standalone HTTP server + `enroll_user` CLI utility
 ├── src-tauri/                  # Tauri v2 native desktop wrapper (nexora-desktop)
@@ -142,6 +147,6 @@ npm run build
 | **M2** | Embedded `llama-server` sidecar (CPU/CUDA), agent loop, read-only tools, evidence & policy gates | Complete |
 | **M3** | Conversation archive, Combined Learning + explicit memories, behavioral brain, `ContextAssembler`, native Tauri v2 app | Complete |
 | **M4** | Multi-user Argon2id + JWT auth, `system.db` + `users/<username>/user.db` isolation, `FairInferenceQueue`, daily token calendar | Complete |
-| **M5** | Hybrid RAG & vector retrieval (`llama-server --embeddings`, `sqlite-vec` + FTS5 RRF) | Next |
-| **M6** | Per-user skills registry & MCP servers with trust controls | Planned |
+| **M5** | Hybrid RAG & vector retrieval (`llama-server --embeddings`, FTS5 + cosine vector RRF `k=60`; pure-Rust blob scan today, `sqlite-vec` optional for scale) | Complete |
+| **M6** | Per-user skills registry & MCP servers with trust controls | Next |
 | **M7–M10** | Persistent background scheduler, model capability routing, bounded replanning, product polish | Planned |

@@ -18,6 +18,7 @@ import type {
   RagHit,
   RagStats,
   RagStatusResponse,
+  RuntimeStatus,
   SidecarStatus,
   StepState,
   UserAccount,
@@ -337,6 +338,17 @@ export class NexoraClient {
 
   modelsStatus(): Promise<SidecarStatus> {
     return this.request("/api/v1/models/status");
+  }
+
+  runtimeStatus(): Promise<RuntimeStatus> {
+    return this.request("/api/v1/models/runtime");
+  }
+
+  downloadRuntime(variant: "cpu" | "cuda", tag?: string): Promise<RuntimeStatus> {
+    return this.request("/api/v1/models/runtime/download", {
+      method: "POST",
+      body: JSON.stringify({ variant, tag }),
+    });
   }
 
   updateModelsConfig(cfg: {

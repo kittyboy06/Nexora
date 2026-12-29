@@ -60,34 +60,59 @@ impl LlamaServerProvider {
         {
             return p;
         }
-        let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
-        let cuda_bin = format!("bin/cuda/llama-server{exe_suffix}");
-        let cpu_bin = format!("bin/cpu/llama-server{exe_suffix}");
-        let root_bin = format!("bin/llama-server{exe_suffix}");
+
+        // Ensure any compile-time embedded llama-server payload is extracted
+        // into the app-managed runtime directory.
+        let embedded_bin = crate::runtime::ensure_embedded_runtime();
+
+        let exe_suffix = crate::runtime::exe_suffix();
+        let cuda_bin = crate::runtime::variant_binary_path("cuda");
+        let cpu_bin = crate::runtime::variant_binary_path("cpu");
 
         match mode {
             ComputeBackend::Cuda => {
-                if Path::new(&cuda_bin).is_file() {
-                    return cuda_bin;
+                if cuda_bin.is_file() {
+                    return cuda_bin.to_string_lossy().to_string();
                 }
             }
             ComputeBackend::Cpu => {
-                if Path::new(&cpu_bin).is_file() {
-                    return cpu_bin;
+                if cpu_bin.is_file() {
+                    return cpu_bin.to_string_lossy().to_string();
                 }
             }
             ComputeBackend::Auto => {
-                if Self::has_nvidia_gpu() && Path::new(&cuda_bin).is_file() {
-                    return cuda_bin;
+                if Self::has_nvidia_gpu() && cuda_bin.is_file() {
+                    return cuda_bin.to_string_lossy().to_string();
                 }
-                if Path::new(&cpu_bin).is_file() {
-                    return cpu_bin;
+                if cpu_bin.is_file() {
+                    return cpu_bin.to_string_lossy().to_string();
                 }
             }
         }
-        if Path::new(&root_bin).is_file() {
-            return root_bin;
+
+        if let Some(bin) = embedded_bin {
+            return bin.to_string_lossy().to_string();
         }
+
+        // Optional fallback: runtime/ folder next to the executable
+        if let Ok(exe_path) = std::env::current_exe()
+            && let Some(exe_dir) = exe_path.parent()
+        {
+            for sub in ["cuda", "cpu", "embedded", ""] {
+                let candidate = if sub.is_empty() {
+                    exe_dir.join("runtime").join(format!("llama-server{exe_suffix}"))
+                } else {
+                    exe_dir
+                        .join("runtime")
+                        .join(sub)
+                        .join(format!("llama-server{exe_suffix}"))
+                };
+                if candidate.is_file() {
+                    return candidate.to_string_lossy().to_string();
+                }
+            }
+        }
+
         format!("llama-server{exe_suffix}")
     }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { NexoraClient } from "../api";
-import type { BrowseResponse, RagStatusResponse, SidecarStatus } from "../types";
+import type { BrowseResponse, RagStatusResponse, RuntimeStatus, SidecarStatus } from "../types";
 import { formatModelInfo } from "../utils/modelFormat";
 import { IconInfo } from "./Icons";
 
@@ -47,6 +47,31 @@ export function ModelsSection({
   const [browseTarget, setBrowseTarget] = useState<"chat" | "rag" | null>(null);
   const [browseData, setBrowseData] = useState<BrowseResponse | null>(null);
   const [browseLoading, setBrowseLoading] = useState(false);
+  const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
+  const [runtimeDownloading, setRuntimeDownloading] = useState<"cpu" | "cuda" | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    void client
+      .runtimeStatus()
+      .then(setRuntime)
+      .catch(() => undefined);
+  }, [client, token]);
+
+  const handleDownloadRuntime = async (variant: "cpu" | "cuda") => {
+    setRuntimeDownloading(variant);
+    onError(null);
+    try {
+      const updated = await client.downloadRuntime(variant);
+      setRuntime(updated);
+      const sc = await client.modelsStatus();
+      onSetSidecar(sc);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRuntimeDownloading(null);
+    }
+  };
 
   useEffect(() => {
     if (ragStatus?.sidecar.models_dir) {
@@ -144,6 +169,55 @@ export function ModelsSection({
       )}
 
       {error && <div className="error-banner">{error}</div>}
+
+      {runtime && (
+        <div className="neo-card" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 240 }}>
+            <strong>Embedded llama-server Runtime</strong>
+            <span className="muted" style={{ fontSize: 12, wordBreak: "break-all" }}>
+              {runtime.active_binary}
+            </span>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 2 }}>
+              {runtime.embedded_bundled && (
+                <span className="tag tag-auto">Bundled in build</span>
+              )}
+              {runtime.embedded_installed && (
+                <span className="tag tag-auto">Embedded extracted</span>
+              )}
+              {runtime.cpu_installed && (
+                <span className="tag tag-auto">
+                  CPU {runtime.installed_cpu_tag ? `(${runtime.installed_cpu_tag})` : "installed"}
+                </span>
+              )}
+              {runtime.cuda_installed && (
+                <span className="tag tag-auto">
+                  CUDA {runtime.installed_cuda_tag ? `(${runtime.installed_cuda_tag})` : "installed"}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={!token || runtimeDownloading !== null}
+              onClick={() => void handleDownloadRuntime("cpu")}
+            >
+              {runtimeDownloading === "cpu" ? "Downloading CPU..." : runtime.cpu_installed ? "Update CPU Runtime" : "Download CPU Runtime"}
+            </button>
+            {runtime.nvidia_gpu_detected && (
+              <button
+                type="button"
+                className="btn btn-blue"
+                disabled={!token || runtimeDownloading !== null}
+                onClick={() => void handleDownloadRuntime("cuda")}
+              >
+                {runtimeDownloading === "cuda" ? "Downloading CUDA..." : runtime.cuda_installed ? "Update CUDA Runtime" : "Download CUDA Runtime"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="neo-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <form

@@ -40,7 +40,6 @@ impl LocalBackendManager {
             return Ok(());
         }
 
-        let _ = std::fs::create_dir_all("bin");
         let _ = std::fs::create_dir_all("models");
         let _ = std::fs::create_dir_all(&self.data_dir);
 
@@ -116,12 +115,19 @@ impl LocalBackendManager {
         let emb_boot = embedding.clone();
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
+        // Extract embedded llama-server runtime once before launching both sidecars
+        let _ = nexora_llm::ensure_embedded_runtime();
+
         let server_task = tauri::async_runtime::spawn(async move {
             tokio::spawn(async move {
-                let _ = llm_boot.start_sidecar().await;
+                if let Err(e) = llm_boot.start_sidecar().await {
+                    tracing::warn!("Local chat llama-server failed to auto-start on boot: {e}");
+                }
             });
             tokio::spawn(async move {
-                let _ = emb_boot.start_sidecar().await;
+                if let Err(e) = emb_boot.start_sidecar().await {
+                    tracing::warn!("Local embedding llama-server failed to auto-start on boot: {e}");
+                }
             });
             if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8420").await {
                 let _ = axum::serve(listener, app_router)

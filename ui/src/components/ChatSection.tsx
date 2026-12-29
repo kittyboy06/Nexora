@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { NexoraClient } from "../api";
 import type { ArchiveMessage, Conversation, RagStatusResponse, SidecarStatus } from "../types";
 import { formatModelInfo } from "../utils/modelFormat";
-import { IconSidebar, NexoraLogo } from "./Icons";
+import { IconClose, IconPlus, IconSidebar, NexoraLogo } from "./Icons";
 import { MarkdownText } from "./MarkdownText";
 
 export type EffortLevel = "low" | "medium" | "high";
@@ -82,21 +82,24 @@ export function ChatSection({
       >
         <div className="chat-history-inner">
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
-            <strong>Chats ({conversations.length})</strong>
-            <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+            <span style={{ fontWeight: 500, fontSize: 13 }}>
+              Chats <span className="mono muted">({conversations.length})</span>
+            </span>
+            <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
               <button
-                className="btn btn-yellow"
+                className="btn btn-yellow btn-sm"
                 onClick={() => {
                   onSelectConversation(null);
                   onSetChatMessages([]);
                 }}
               >
-                + New
+                <IconPlus />
+                <span>New</span>
               </button>
               <button
                 type="button"
-                className="btn"
-                style={{ padding: "5px 7px", display: "inline-flex", alignItems: "center" }}
+                className="btn btn-icon"
+                style={{ width: 28, height: 28 }}
                 title="Close chat history"
                 aria-label="Close chat history"
                 onClick={() => setChatSidebarOpen(false)}
@@ -130,7 +133,7 @@ export function ChatSection({
                 >
                   <div
                     style={{
-                      fontWeight: 700,
+                      fontWeight: 500,
                       fontSize: 13,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -144,8 +147,9 @@ export function ChatSection({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-red"
-                    style={{ padding: "2px 7px", fontSize: 10, flexShrink: 0 }}
+                    className="btn btn-red btn-icon"
+                    style={{ width: 24, height: 24, flexShrink: 0 }}
+                    aria-label="Delete conversation"
                     onClick={(e) => {
                       e.stopPropagation();
                       void client.deleteConversation(c.id).then(() => {
@@ -157,7 +161,7 @@ export function ChatSection({
                       });
                     }}
                   >
-                    ×
+                    <IconClose />
                   </button>
                 </div>
               </div>
@@ -194,10 +198,10 @@ export function ChatSection({
               >
                 <span>
                   {!hasChatModel && !hasEmbeddingModel
-                    ? "Chat and Embedding RAG models are required to proceed. Add a chat GGUF and an embedding GGUF (e.g. Qwen3-Embedding-0.6B-Q8_0.gguf) in Models."
+                    ? "Select a chat model and an embedding model in Models to continue"
                     : !hasChatModel
-                      ? "A chat GGUF model is required to proceed. Select a model in Models."
-                      : "An embedding GGUF model (e.g. Qwen3-Embedding-0.6B-Q8_0.gguf) is required for RAG before chatting."}
+                      ? "Select a chat model in Models to continue"
+                      : "Select an embedding model in Models to enable RAG before chatting"}
                 </span>
                 <button type="button" className="btn btn-blue" onClick={onOpenModels}>
                   Open Models
@@ -234,9 +238,9 @@ export function ChatSection({
         {chatMessages.length === 0 ? (
           <div className="chat-hero">
             <div className="hero-title">
-              <NexoraLogo size={52} />
+              <NexoraLogo size={40} />
               <div>
-                <div style={{ fontSize: 22, fontWeight: 800 }}>NEXORA</div>
+                <div style={{ fontSize: 22, fontWeight: 500, lineHeight: 1.2 }}>NEXORA</div>
                 <div className="muted">Local autonomous intelligence</div>
               </div>
             </div>
@@ -246,15 +250,15 @@ export function ChatSection({
                 className="prompt-card"
                 onClick={() =>
                   void onCreateTask(
-                    "Organize Workspace",
+                    "Organize workspace",
                     "Inspect and organize files in my workspace",
                   )
                 }
               >
-                <span className="tag tag-workspace">WORKSPACE</span>
-                <div style={{ fontWeight: 700, marginTop: 8 }}>Organize Workspace</div>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Organize files in my workspace
+                <div className="prompt-card-meta">Workspace</div>
+                <div className="prompt-card-title">Organize workspace</div>
+                <div className="prompt-card-desc">
+                  Inspect files and tidy folders under policy
                 </div>
               </button>
 
@@ -262,15 +266,15 @@ export function ChatSection({
                 className="prompt-card"
                 onClick={() =>
                   void onCreateTask(
-                    "Search Knowledge",
+                    "Search knowledge",
                     "Search my indexed notes and summarize key architecture decisions",
                   )
                 }
               >
-                <span className="tag tag-memory">MEMORY &amp; RAG</span>
-                <div style={{ fontWeight: 700, marginTop: 8 }}>Search Knowledge</div>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Search my indexed notes and summarize key architecture decisions
+                <div className="prompt-card-meta">Memory and RAG</div>
+                <div className="prompt-card-title">Search knowledge</div>
+                <div className="prompt-card-desc">
+                  Retrieve notes and summarize architecture decisions
                 </div>
               </button>
 
@@ -278,15 +282,15 @@ export function ChatSection({
                 className="prompt-card"
                 onClick={() =>
                   void onCreateTask(
-                    "Run Governed Command",
+                    "Run diagnostics",
                     "Check the workspace directory and run diagnostics",
                   )
                 }
               >
-                <span className="tag tag-auto">AUTOMATION</span>
-                <div style={{ fontWeight: 700, marginTop: 8 }}>Run Governed Command</div>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Check the workspace directory and run diagnostics
+                <div className="prompt-card-meta">Automation</div>
+                <div className="prompt-card-title">Run diagnostics</div>
+                <div className="prompt-card-desc">
+                  Inspect workspace health and verify tool access
                 </div>
               </button>
 
@@ -294,15 +298,15 @@ export function ChatSection({
                 className="prompt-card"
                 onClick={() =>
                   void onCreateTask(
-                    "Local Code Research",
+                    "Read local docs",
                     "Read and summarize local documentation safely",
                   )
                 }
               >
-                <span className="tag tag-research">RESEARCH</span>
-                <div style={{ fontWeight: 700, marginTop: 8 }}>Local Code Research</div>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Read and summarize local documentation safely
+                <div className="prompt-card-meta">Research</div>
+                <div className="prompt-card-title">Read local docs</div>
+                <div className="prompt-card-desc">
+                  Summarize local documentation with citations
                 </div>
               </button>
             </div>
@@ -315,19 +319,16 @@ export function ChatSection({
                   key={m.id}
                   className={`chat-bubble ${m.role === "user" ? "user" : "assistant"}`}
                 >
-                  <div
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      letterSpacing: "0.04em",
-                      marginBottom: 6,
-                      color: m.role === "user" ? "#111827" : "var(--ink)",
-                    }}
-                  >
+                  <div className="chat-role-label">
                     {m.role === "user" ? (
-                      <strong>YOU</strong>
+                      <span>You</span>
                     ) : (
-                      <strong>NEXORA{m.model_id ? ` · ${m.model_id}` : ""}</strong>
+                      <span>
+                        NEXORA
+                        {m.model_id ? (
+                          <span className="mono"> · {m.model_id}</span>
+                        ) : null}
+                      </span>
                     )}
                   </div>
                   <MarkdownText text={m.content} />

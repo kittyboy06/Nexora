@@ -98,4 +98,5 @@ models/
 data/
 
 dist-windows/
+crates/nexora-llm/embedded/*.zip
 

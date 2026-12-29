@@ -289,3 +289,16 @@ export interface SidecarStatus {
   available_models: string[];
   discovered_models: DiscoveredModel[];
 }
+
+export interface RuntimeStatus {
+  runtime_dir: string;
+  embedded_bundled: boolean;
+  embedded_installed: boolean;
+  cpu_installed: boolean;
+  cuda_installed: boolean;
+  active_binary: string;
+  nvidia_gpu_detected: boolean;
+  default_tag: string;
+  installed_cpu_tag: string | null;
+  installed_cuda_tag: string | null;
+}
