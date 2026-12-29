@@ -494,6 +494,32 @@ export function App() {
   }, [backendMode, refreshAll]);
 
   useEffect(() => {
+    if (!token) return;
+    const chatStarting = Boolean(sidecar && sidecar.running && !sidecar.healthy);
+    const ragStarting = Boolean(
+      ragStatus && ragStatus.sidecar.model_path && !ragStatus.sidecar.healthy,
+    );
+    if (!chatStarting && !ragStarting) return;
+
+    const timer = setInterval(() => {
+      if (chatStarting) {
+        void client
+          .modelsStatus()
+          .then(applySidecarSnapshot)
+          .catch(() => undefined);
+      }
+      if (ragStarting) {
+        void client
+          .ragStatus()
+          .then(setRagStatus)
+          .catch(() => undefined);
+      }
+    }, 1500);
+
+    return () => clearInterval(timer);
+  }, [applySidecarSnapshot, client, ragStatus, sidecar, token]);
+
+  useEffect(() => {
     if (!selectedId || !token) {
       setDetail(null);
       return;

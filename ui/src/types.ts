@@ -225,6 +225,7 @@ export interface EmbeddingStatus {
   model_path: string;
   port: number;
   compute_backend: "auto" | "cuda" | "cpu";
+  active_backend: string;
   discovered_models: DiscoveredModel[];
 }
 
@@ -277,6 +278,7 @@ export interface SidecarStatus {
   running: boolean;
   healthy: boolean;
   compute_backend: "auto" | "cuda" | "cpu";
+  active_backend: string;
   nvidia_gpu_detected: boolean;
   binary_path: string;
   models_dir: string;
@@ -297,6 +299,7 @@ export interface RuntimeStatus {
   cpu_installed: boolean;
   cuda_installed: boolean;
   active_binary: string;
+  active_backend: string;
   nvidia_gpu_detected: boolean;
   default_tag: string;
   installed_cpu_tag: string | null;

@@ -136,15 +136,17 @@ export function ModelsSection({
           </span>
           {sidecar && (
             <span className="tag tag-auto">
-              {sidecar.nvidia_gpu_detected ? "NVIDIA CUDA Ready" : "CPU Mode"}
+              Chat: {sidecar.active_backend || (sidecar.nvidia_gpu_detected ? "GPU" : "CPU")}
             </span>
           )}
           {ragStatus && (
             <span className="tag tag-auto">
               {ragStatus.sidecar.healthy
-                ? `RAG: ${ragStatus.sidecar.model_id}`
+                ? `RAG: ${ragStatus.sidecar.model_id} · ${ragStatus.sidecar.active_backend || "CPU"}`
                 : ragStatus.sidecar.model_path
-                  ? "RAG: Embedding Stopped"
+                  ? ragStatus.sidecar.running
+                    ? `RAG: Starting (${ragStatus.sidecar.active_backend || "CPU"})`
+                    : "RAG: Embedding Stopped"
                   : "RAG: Embedding Model Missing"}
             </span>
           )}
@@ -160,11 +162,15 @@ export function ModelsSection({
       {ragStatus && ragStatus.sidecar.model_path && !ragStatus.sidecar.healthy && (
         <div className="error-banner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <span>
-            Embedding RAG model (<code>{ragStatus.sidecar.model_id}</code>) is detected but not running.
+            {ragStatus.sidecar.running
+              ? `Starting embedding model (${ragStatus.sidecar.model_id})…`
+              : `Embedding RAG model (${ragStatus.sidecar.model_id}) is detected but not running.`}
           </span>
-          <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
-            Start Embeddings
-          </button>
+          {!ragStatus.sidecar.running && (
+            <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
+              Start Embeddings
+            </button>
+          )}
         </div>
       )}
 
@@ -178,6 +184,9 @@ export function ModelsSection({
               {runtime.active_binary}
             </span>
             <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 2 }}>
+              <span className="tag tag-yellow">
+                Running on {runtime.active_backend || (sidecar?.active_backend ?? "CPU")}
+              </span>
               {runtime.embedded_bundled && (
                 <span className="tag tag-auto">Bundled in build</span>
               )}

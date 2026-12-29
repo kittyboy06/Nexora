@@ -210,6 +210,7 @@ export function ChatSection({
             );
           }
           if (!embeddingReady) {
+            const embeddingStarting = Boolean(ragStatus?.sidecar.running);
             return (
               <div
                 className="error-banner"
@@ -224,11 +225,15 @@ export function ChatSection({
                 }}
               >
                 <span>
-                  Embedding RAG sidecar ({ragStatus?.sidecar.model_id || "embedding model"}) must be running to proceed.
+                  {embeddingStarting
+                    ? `Starting embedding sidecar (${ragStatus?.sidecar.model_id || "embedding model"})…`
+                    : `Embedding RAG sidecar (${ragStatus?.sidecar.model_id || "embedding model"}) must be running to proceed.`}
                 </span>
-                <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
-                  Start Embeddings
-                </button>
+                {!embeddingStarting && (
+                  <button type="button" className="btn btn-blue" onClick={() => void onStartEmbeddings()}>
+                    Start Embeddings
+                  </button>
+                )}
               </div>
             );
           }

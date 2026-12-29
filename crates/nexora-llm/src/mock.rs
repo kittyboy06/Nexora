@@ -61,6 +61,7 @@ impl LlmProvider for MockLlmProvider {
                 running: true,
                 healthy: true,
                 compute_backend: ComputeBackend::Auto,
+                active_backend: "CPU".into(),
                 nvidia_gpu_detected: false,
                 binary_path: "mock".into(),
                 models_dir: "models".into(),

@@ -18,10 +18,39 @@ pub struct RuntimeStatus {
     pub cpu_installed: bool,
     pub cuda_installed: bool,
     pub active_binary: String,
+    pub active_backend: String,
     pub nvidia_gpu_detected: bool,
     pub default_tag: String,
     pub installed_cpu_tag: Option<String>,
     pub installed_cuda_tag: Option<String>,
+}
+
+/// Inspects the runtime directory next to `binary_path` and `gpu_layers` to report
+/// whether `llama-server` runs on `"GPU (CUDA)"`, `"GPU (Vulkan)"`, or `"CPU"`.
+pub fn detect_active_backend(binary_path: &str, gpu_layers: i32) -> String {
+    if gpu_layers == 0 {
+        return "CPU".to_string();
+    }
+    let dir = Path::new(binary_path).parent();
+    if let Some(d) = dir {
+        let has_cuda = d.join("ggml-cuda.dll").is_file()
+            || d.join("libggml-cuda.so").is_file()
+            || d.join("libggml-cuda.dylib").is_file();
+        if has_cuda && LlamaServerProvider::has_nvidia_gpu() {
+            return "GPU (CUDA)".to_string();
+        }
+        let has_vulkan = d.join("ggml-vulkan.dll").is_file()
+            || d.join("libggml-vulkan.so").is_file()
+            || d.join("libggml-vulkan.dylib").is_file();
+        if has_vulkan {
+            return "GPU (Vulkan)".to_string();
+        }
+        let has_metal = d.join("libggml-metal.dylib").is_file();
+        if has_metal {
+            return "GPU (Metal)".to_string();
+        }
+    }
+    "CPU".to_string()
 }
 
 pub fn exe_suffix() -> &'static str {
@@ -187,13 +216,17 @@ pub fn runtime_status(mode: ComputeBackend) -> RuntimeStatus {
     let embedded_bin = variant_binary_path("embedded");
     let cpu_bin = variant_binary_path("cpu");
     let cuda_bin = variant_binary_path("cuda");
+    let active_binary = LlamaServerProvider::resolve_binary_for(mode);
+    let ngl = if mode == ComputeBackend::Cpu { 0 } else { -1 };
+    let active_backend = detect_active_backend(&active_binary, ngl);
     RuntimeStatus {
         runtime_dir: dir.to_string_lossy().to_string(),
         embedded_bundled: is_embedded_bundled(),
         embedded_installed: embedded_bin.is_file(),
         cpu_installed: cpu_bin.is_file(),
         cuda_installed: cuda_bin.is_file(),
-        active_binary: LlamaServerProvider::resolve_binary_for(mode),
+        active_binary,
+        active_backend,
         nvidia_gpu_detected: LlamaServerProvider::has_nvidia_gpu(),
         default_tag: DEFAULT_LLAMA_TAG.to_string(),
         installed_cpu_tag: read_stamp(&variant_dir("cpu"), ".version"),

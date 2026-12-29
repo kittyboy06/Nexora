@@ -22,6 +22,7 @@ pub struct EmbeddingStatus {
     pub model_path: String,
     pub port: u16,
     pub compute_backend: ComputeBackend,
+    pub active_backend: String,
     pub discovered_models: Vec<DiscoveredModel>,
 }
 
@@ -253,6 +254,15 @@ impl EmbeddingProvider for LlamaEmbeddingSidecar {
             } || healthy;
             let dir = self.models_dir.lock().await.clone();
             let discovered_models = LlamaServerProvider::scan_models_detailed(Path::new(&dir));
+            let bin = LlamaServerProvider::resolve_binary_for(self.compute_backend);
+            let ngl = if LlamaServerProvider::has_nvidia_gpu()
+                && self.compute_backend != ComputeBackend::Cpu
+            {
+                -1
+            } else {
+                0
+            };
+            let active_backend = crate::runtime::detect_active_backend(&bin, ngl);
             EmbeddingStatus {
                 running,
                 healthy,
@@ -261,6 +271,7 @@ impl EmbeddingProvider for LlamaEmbeddingSidecar {
                 model_path: self.model_path.lock().await.clone(),
                 port: self.port,
                 compute_backend: self.compute_backend,
+                active_backend,
                 discovered_models,
             }
         })
@@ -441,6 +452,7 @@ impl EmbeddingProvider for MockEmbeddingProvider {
                 model_path: "mock".into(),
                 port: 8082,
                 compute_backend: ComputeBackend::Cpu,
+                active_backend: "CPU".into(),
                 discovered_models: vec![],
             }
         })

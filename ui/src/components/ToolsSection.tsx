@@ -45,9 +45,11 @@ export function ToolsSection({
             {ragStatus && (
               <span className="tag tag-auto">
                 {embeddingHealthy
-                  ? `Embeddings: ${ragStatus.sidecar.model_id}`
+                  ? `Embeddings: ${ragStatus.sidecar.model_id} · ${ragStatus.sidecar.active_backend || "CPU"}`
                   : hasEmbeddingModel
-                    ? "Embeddings Required (Stopped)"
+                    ? ragStatus.sidecar.running
+                      ? `Embeddings Starting (${ragStatus.sidecar.active_backend || "CPU"})`
+                      : "Embeddings Required (Stopped)"
                     : "Embedding Model Missing"}
               </span>
             )}

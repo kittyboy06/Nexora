@@ -455,10 +455,17 @@ impl LlmProvider for LlamaServerProvider {
             let cfg = self.config.lock().await;
             let discovered_models = Self::scan_models_detailed(&models_dir);
             let available_models = discovered_models.iter().map(|m| m.path.clone()).collect();
+            let effective_ngl = if bin.contains("cpu") || (compute_backend == ComputeBackend::Cpu) {
+                0
+            } else {
+                cfg.gpu_layers
+            };
+            let active_backend = crate::runtime::detect_active_backend(&bin, effective_ngl);
             SidecarStatus {
                 running: running || healthy,
                 healthy,
                 compute_backend,
+                active_backend,
                 nvidia_gpu_detected: Self::has_nvidia_gpu(),
                 binary_path: bin,
                 models_dir: models_dir.to_string_lossy().to_string(),

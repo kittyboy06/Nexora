@@ -104,6 +104,7 @@ pub struct SidecarStatus {
     pub running: bool,
     pub healthy: bool,
     pub compute_backend: ComputeBackend,
+    pub active_backend: String,
     pub nvidia_gpu_detected: bool,
     pub binary_path: String,
     pub models_dir: String,
