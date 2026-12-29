@@ -155,7 +155,24 @@ impl LlamaEmbeddingSidecar {
         } else {
             "0"
         };
-        let mut cmd = Command::new(&self.binary_path);
+        let bin = if Path::new(&self.binary_path).is_file() {
+            self.binary_path.clone()
+        } else {
+            LlamaServerProvider::resolve_binary_for(self.compute_backend)
+        };
+        let mut cmd = Command::new(&bin);
+        #[cfg(unix)]
+        if let Some(parent) = Path::new(&bin).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let combined = if existing.is_empty() {
+                parent.to_string_lossy().to_string()
+            } else {
+                format!("{}:{existing}", parent.to_string_lossy())
+            };
+            cmd.env("LD_LIBRARY_PATH", combined);
+        }
         cmd.arg("--embeddings")
             .arg("-m")
             .arg(&path)

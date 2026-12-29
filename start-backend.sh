@@ -20,6 +20,13 @@ if [ ! -d "ui/dist" ]; then
   fi
 fi
 
+if [ ! -f "bin/cpu/llama-server" ] || [ ! -f "bin/cuda/llama-server" ]; then
+  if [ -f "scripts/fetch-llama.sh" ]; then
+    echo "Downloading Linux CPU and CUDA llama-server binaries..."
+    bash scripts/fetch-llama.sh
+  fi
+fi
+
 export NEXORA_API_TOKEN="${NEXORA_API_TOKEN:-dev-token}"
 export NEXORA_BIND="${NEXORA_BIND:-0.0.0.0:8420}"
 

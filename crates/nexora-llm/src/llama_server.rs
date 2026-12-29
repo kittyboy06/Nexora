@@ -168,7 +168,14 @@ impl LlamaServerProvider {
         }
 
         let backend_mode = *self.compute_backend.lock().await;
-        let bin = self.binary_path.lock().await.clone();
+        let mut bin = self.binary_path.lock().await.clone();
+        if !Path::new(&bin).is_file() {
+            let resolved = Self::resolve_binary_for(backend_mode);
+            if Path::new(&resolved).is_file() {
+                *self.binary_path.lock().await = resolved.clone();
+                bin = resolved;
+            }
+        }
         let effective_ngl = if bin.contains("cpu") || (backend_mode == ComputeBackend::Cpu) {
             0
         } else {
@@ -176,6 +183,18 @@ impl LlamaServerProvider {
         };
 
         let mut cmd = Command::new(&bin);
+        #[cfg(unix)]
+        if let Some(parent) = Path::new(&bin).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let combined = if existing.is_empty() {
+                parent.to_string_lossy().to_string()
+            } else {
+                format!("{}:{existing}", parent.to_string_lossy())
+            };
+            cmd.env("LD_LIBRARY_PATH", combined);
+        }
         cmd.arg("--model")
             .arg(&cfg.model_path)
             .arg("--host")
