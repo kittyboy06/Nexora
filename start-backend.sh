@@ -10,6 +10,16 @@ if command -v rustup >/dev/null 2>&1; then
   fi
 fi
 
+if [ ! -d "ui/dist" ]; then
+  if command -v npm >/dev/null 2>&1 && [ -f "ui/package.json" ]; then
+    echo "Building ui/dist for embedded web assets..."
+    (cd ui && ([ -d node_modules ] || npm install) && npm run build)
+  else
+    echo "Creating empty ui/dist placeholder for backend-only build..."
+    mkdir -p ui/dist
+  fi
+fi
+
 export NEXORA_API_TOKEN="${NEXORA_API_TOKEN:-dev-token}"
 export NEXORA_BIND="${NEXORA_BIND:-0.0.0.0:8420}"
 
