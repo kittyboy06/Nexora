@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if command -v rustup >/dev/null 2>&1; then
-  if ! rustup show active-toolchain >/dev/null 2>&1; then
+  if ! cargo --version >/dev/null 2>&1; then
     echo "Setting default rustup toolchain to stable..."
     rustup default stable
   fi
